@@ -7,11 +7,13 @@ import {
   Dumbbell,
   Filter,
   Pencil,
+  RefreshCw,
   Search,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
+import type { HevyAutoSyncResult } from '../services/hevyAutoSync';
 import type {
   CustomExerciseMapping,
   CustomExerciseMappings,
@@ -50,6 +52,7 @@ interface HevyWorkoutsPageProps {
     exerciseTitle: string,
     mapping: CustomExerciseMapping | null,
   ) => Promise<void>;
+  onCheckHevyDownloads?: () => Promise<HevyAutoSyncResult | null>;
 }
 
 interface ImportFeedback {
@@ -84,6 +87,7 @@ export function HevyWorkoutsPage({
   customExerciseMappings,
   onSaveWorkouts,
   onSaveCustomExerciseMapping,
+  onCheckHevyDownloads,
 }: HevyWorkoutsPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<string>('');
@@ -92,6 +96,7 @@ export function HevyWorkoutsPage({
     WorkoutEnvironment | 'all'
   >('all');
   const [importing, setImporting] = useState(false);
+  const [checkingDownloads, setCheckingDownloads] = useState(false);
   const [feedback, setFeedback] = useState<ImportFeedback | null>(null);
   const [collapsedIds, setCollapsedIds] = useState<Record<string, boolean>>({});
   const [editingExerciseTitle, setEditingExerciseTitle] = useState<string | null>(
@@ -137,6 +142,34 @@ export function HevyWorkoutsPage({
 
   function triggerFileDialog() {
     fileInputRef.current?.click();
+  }
+
+  async function handleRefreshDownloads() {
+    if (!onCheckHevyDownloads) return;
+    setCheckingDownloads(true);
+    setFeedback(null);
+    try {
+      const res = await onCheckHevyDownloads();
+      if (!res) return;
+      if (res.synced && res.filename) {
+        setFeedback({
+          type: res.addedCount > 0 ? 'success' : 'info',
+          message:
+            res.addedCount > 0
+              ? `Засечен „${res.filename}“ — добавени ${res.addedCount} нови тренировки (пропуснати ${res.skippedCount} дубликата).`
+              : `Засечен „${res.filename}“ — 0 нови тренировки (всички ${res.totalParsed} вече са в базата данни).`,
+        });
+      } else {
+        setFeedback({
+          type: 'info',
+          message: res.filename
+            ? `Файлът „${res.filename}“ в Downloads не съдържа валидни Hevy тренировки.`
+            : 'Няма намерен нов Hevy/workout CSV файл в папка Downloads.',
+        });
+      }
+    } finally {
+      setCheckingDownloads(false);
+    }
   }
 
   async function handleFileSelected(e: React.ChangeEvent<HTMLInputElement>) {
@@ -300,6 +333,25 @@ export function HevyWorkoutsPage({
               <span>Библиотека с упражнения</span>
             </button>
           </div>
+
+          {onCheckHevyDownloads && (
+            <button
+              type="button"
+              data-testid="hevy-check-downloads-btn"
+              disabled={checkingDownloads || importing}
+              onClick={() => void handleRefreshDownloads()}
+              title="Провери папка Downloads за най-новия Hevy / workout CSV файл"
+              className="inline-flex h-10 items-center gap-2 rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-3.5 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-400 hover:bg-emerald-900/40 hover:text-white disabled:cursor-not-allowed disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <RefreshCw
+                className={`h-3.5 w-3.5 shrink-0 ${checkingDownloads ? 'animate-spin' : ''}`}
+                aria-hidden="true"
+              />
+              <span>
+                {checkingDownloads ? 'Проверка…' : 'Провери Downloads'}
+              </span>
+            </button>
+          )}
 
           <button
             type="button"

@@ -14,6 +14,7 @@ import {
   HeartPulse,
   Moon,
   Plus,
+  RefreshCw,
   Scale,
   StickyNote,
   Sun,
@@ -22,6 +23,7 @@ import {
   Utensils,
   Watch,
 } from 'lucide-react';
+import type { HevyAutoSyncResult } from '../services/hevyAutoSync';
 import type {
   DailyBiometricLog,
   HevyWorkout,
@@ -87,6 +89,7 @@ interface DailyCheckInPageProps {
   onUpdateHabitItems: (nextHabits: string[]) => Promise<void>;
   onUpdateStepsGoal: (nextGoal: number) => Promise<void>;
   onSaveHevyWorkouts: (nextWorkouts: HevyWorkout[]) => Promise<void>;
+  onCheckHevyDownloads?: () => Promise<HevyAutoSyncResult | null>;
 }
 
 const FRESHNESS_LABELS: Record<number, string> = {
@@ -130,6 +133,7 @@ export function DailyCheckInPage({
   onUpdateHabitItems,
   onUpdateStepsGoal,
   onSaveHevyWorkouts,
+  onCheckHevyDownloads,
 }: DailyCheckInPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -171,6 +175,7 @@ export function DailyCheckInPage({
 
   // Default date on every open is ALWAYS YESTERDAY
   const [selectedDate, setSelectedDate] = useState<string>(yesterdayKey);
+  const [hydratedFormDate, setHydratedFormDate] = useState<string>(selectedDate);
 
   // Unified form fields (all optional)
   const [weightStr, setWeightStr] = useState('');
@@ -201,7 +206,7 @@ export function DailyCheckInPage({
   const [savingWatchKey, setSavingWatchKey] = useState(false);
   const [watchSyncing, setWatchSyncing] = useState(false);
   const [watchNotice, setWatchNotice] = useState<string | null>(null);
-  const attemptedWatchSyncDatesRef = useRef<Set<string>>(new Set());
+  const attemptedWatchSyncDatesRef = useRef<Map<string, number>>(new Map());
 
   const [editingStepsGoal, setEditingStepsGoal] = useState(false);
   const [stepsGoalDraft, setStepsGoalDraft] = useState(String(effectiveStepsGoal));
@@ -232,6 +237,8 @@ export function DailyCheckInPage({
   );
   const existingEntryRef = useRef<DailyBiometricLog | null>(existingEntry);
   existingEntryRef.current = existingEntry;
+  const onSaveDailyLogRef = useRef(onSaveDailyLog);
+  onSaveDailyLogRef.current = onSaveDailyLog;
 
   useEffect(() => {
     if (!isLocalServerHost()) return;
@@ -299,6 +306,96 @@ export function DailyCheckInPage({
     return mergeUnifiedDailyLog(baseExisting, draftEntry, cleared);
   }
 
+  const nonWatchFieldsRef = useRef({
+    caloriesStr,
+    proteinStr,
+    completedHabits,
+    notesStr,
+  });
+  nonWatchFieldsRef.current = {
+    caloriesStr,
+    proteinStr,
+    completedHabits,
+    notesStr,
+  };
+
+  function applySyncedEntryToForm(syncedEntry: DailyBiometricLog) {
+    if (hydratedDateRef.current !== syncedEntry.date) return;
+
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    pendingAutoSaveRef.current = null;
+
+    setWeightStr(toInputStr(syncedEntry.weightKg));
+    setSleepHoursStr(toInputStr(syncedEntry.sleepHours));
+    setSleepQuality(syncedEntry.sleepQuality);
+    setRestingHrStr(toInputStr(syncedEntry.restingHr));
+    setHrvStr(toInputStr(syncedEntry.hrv));
+    setCardioKmStr(toInputStr(syncedEntry.cardioDistanceKm));
+    setCardioMinStr(toInputStr(syncedEntry.cardioDurationMinutes));
+    setCardioElevationStr(toInputStr(syncedEntry.cardioElevationGainM));
+    setStepsStr(toInputStr(syncedEntry.steps));
+    setActiveCaloriesStr(toInputStr(syncedEntry.activeCalories));
+    setRestingCaloriesStr(toInputStr(syncedEntry.restingCalories));
+
+    const watchFieldKeys = [
+      'weightKg',
+      'sleepHours',
+      'sleepQuality',
+      'restingHr',
+      'hrv',
+      'cardioDistanceKm',
+      'cardioDurationMinutes',
+      'cardioElevationGainM',
+      'steps',
+      'activeCalories',
+      'restingCalories',
+    ] as const;
+    setClearedFields((prev) => {
+      let changed = false;
+      const next = new Set(prev);
+      for (const key of watchFieldKeys) {
+        if (next.has(key)) {
+          next.delete(key);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+
+    const liveNonWatch = nonWatchFieldsRef.current;
+    const syncedDraft: DailyBiometricLog = {
+      date: syncedEntry.date,
+      weightKg: parseNumInput(toInputStr(syncedEntry.weightKg)),
+      sleepHours: parseNumInput(toInputStr(syncedEntry.sleepHours)),
+      sleepQuality: syncedEntry.sleepQuality,
+      restingHr: parseNumInput(toInputStr(syncedEntry.restingHr)),
+      hrv: parseNumInput(toInputStr(syncedEntry.hrv)),
+      caloriesKcal: parseNumInput(liveNonWatch.caloriesStr),
+      proteinGrams: parseNumInput(liveNonWatch.proteinStr),
+      cardioDistanceKm: parseNumInput(toInputStr(syncedEntry.cardioDistanceKm)),
+      cardioDurationMinutes: parseNumInput(
+        toInputStr(syncedEntry.cardioDurationMinutes),
+      ),
+      cardioElevationGainM: parseNumInput(
+        toInputStr(syncedEntry.cardioElevationGainM),
+      ),
+      steps: parseNumInput(toInputStr(syncedEntry.steps)),
+      activeCalories: parseNumInput(toInputStr(syncedEntry.activeCalories)),
+      restingCalories: parseNumInput(toInputStr(syncedEntry.restingCalories)),
+      completedHabits: liveNonWatch.completedHabits,
+      notes: liveNonWatch.notesStr.trim() || undefined,
+    };
+    const mergedSnapshot = mergeUnifiedDailyLog(
+      syncedEntry,
+      syncedDraft,
+      new Set(),
+    );
+    lastSavedSnapshotRef.current = JSON.stringify(mergedSnapshot);
+  }
+
   // Sync form fields on date switch or external sync without overwriting active edits
   useEffect(() => {
     const dateChanged = hydratedDateRef.current !== selectedDate;
@@ -311,10 +408,11 @@ export function DailyCheckInPage({
       const pending = pendingAutoSaveRef.current;
       if (pending) {
         pendingAutoSaveRef.current = null;
-        void onSaveDailyLog(pending.entry);
+        void onSaveDailyLogRef.current(pending.entry);
       }
     } else {
       if (existingEntry && JSON.stringify(existingEntry) === lastSavedSnapshotRef.current) {
+        setHydratedFormDate(selectedDate);
         return;
       }
       const currentSnapshot = JSON.stringify(
@@ -325,6 +423,7 @@ export function DailyCheckInPage({
         (lastSavedSnapshotRef.current !== '' &&
           currentSnapshot !== lastSavedSnapshotRef.current)
       ) {
+        setHydratedFormDate(selectedDate);
         return;
       }
     }
@@ -390,11 +489,12 @@ export function DailyCheckInPage({
     const initialMerged = mergeUnifiedDailyLog(existingEntry, initialDraft, new Set());
     lastSavedSnapshotRef.current = JSON.stringify(initialMerged);
     hydratedDateRef.current = selectedDate;
+    setHydratedFormDate(selectedDate);
   }, [selectedDate, existingEntry]);
 
   // Auto-save form and habit changes to disk (400ms debounce)
   useEffect(() => {
-    if (hydratedDateRef.current !== selectedDate) return;
+    if (hydratedDateRef.current !== selectedDate || hydratedFormDate !== selectedDate) return;
 
     const mergedEntry = buildDraftEntryForDate(
       selectedDate,
@@ -421,7 +521,7 @@ export function DailyCheckInPage({
       pendingAutoSaveRef.current = null;
       lastSavedSnapshotRef.current = pending.snapshot;
 
-      void onSaveDailyLog(pending.entry)
+      void onSaveDailyLogRef.current(pending.entry)
         .then(() => {
           setClearedFields((prev) => (prev.size > 0 ? new Set() : prev));
           if (isLocalServerHost()) {
@@ -468,6 +568,7 @@ export function DailyCheckInPage({
     };
   }, [
     selectedDate,
+    hydratedFormDate,
     weightStr,
     sleepHoursStr,
     sleepQuality,
@@ -484,7 +585,6 @@ export function DailyCheckInPage({
     completedHabits,
     notesStr,
     clearedFields,
-    onSaveDailyLog,
   ]);
 
   // Flush any pending auto-save immediately if user switches tabs/pages
@@ -498,20 +598,39 @@ export function DailyCheckInPage({
       if (pending) {
         pendingAutoSaveRef.current = null;
         lastSavedSnapshotRef.current = pending.snapshot;
-        void onSaveDailyLog(pending.entry);
+        void onSaveDailyLogRef.current(pending.entry);
       }
     };
-  }, [onSaveDailyLog]);
+  }, []);
 
-  // 0 ms неблокираща фонова синхронизация от Huawei Watch (Intervals.icu) за избраната дата
+  // 0 ms неблокираща фонова синхронизация от Huawei Watch (Intervals.icu) за днешната дата
   useEffect(() => {
     const cleanKey = intervalsApiKey.trim();
     if (!cleanKey) return;
-    // Ако датата вече е синхронизирана и записана в database.json, не тегли повторно
-    if (existingEntryRef.current?.watchSyncedAt) return;
+    if (selectedDate !== todayKey) return;
+
+    const WATCH_SYNC_COOLDOWN_MS = 15 * 60 * 1000;
+    const nowMs = Date.now();
+    const syncedAtStr =
+      existingEntryRef.current?.date === selectedDate
+        ? existingEntryRef.current.watchSyncedAt
+        : undefined;
+    if (syncedAtStr) {
+      const syncedAtMs = Date.parse(syncedAtStr);
+      if (Number.isFinite(syncedAtMs) && nowMs - syncedAtMs < WATCH_SYNC_COOLDOWN_MS) {
+        return;
+      }
+    }
+
     const sessionKey = `${selectedDate}::${cleanKey}`;
-    if (attemptedWatchSyncDatesRef.current.has(sessionKey)) return;
-    attemptedWatchSyncDatesRef.current.add(sessionKey);
+    const lastAttemptMs = attemptedWatchSyncDatesRef.current.get(sessionKey);
+    if (
+      lastAttemptMs !== undefined &&
+      nowMs - lastAttemptMs < WATCH_SYNC_COOLDOWN_MS
+    ) {
+      return;
+    }
+    attemptedWatchSyncDatesRef.current.set(sessionKey, nowMs);
 
     let active = true;
     const targetDate = selectedDate;
@@ -530,13 +649,21 @@ export function DailyCheckInPage({
         existing: currentExisting,
         dateKey: targetDate,
         watchData: res.data,
-        overwriteExisting: false,
+        overwriteExisting: targetDate === todayKey,
       });
 
-      if (changedFieldsCount > 0 || !currentExisting?.watchSyncedAt) {
+      const isSyncStale = (() => {
+        if (!currentExisting?.watchSyncedAt) return true;
+        const prevMs = Date.parse(currentExisting.watchSyncedAt);
+        return !Number.isFinite(prevMs) || Date.now() - prevMs >= WATCH_SYNC_COOLDOWN_MS;
+      })();
+
+      if (changedFieldsCount > 0 || isSyncStale) {
         try {
-          await onSaveDailyLog(nextEntry);
-          if (active && changedFieldsCount > 0) {
+          await onSaveDailyLogRef.current(nextEntry);
+          if (!active) return;
+          applySyncedEntryToForm(nextEntry);
+          if (changedFieldsCount > 0) {
             const targetBadge = formatSelectedDateBadge(targetDate, todayKey);
             setWatchNotice(
               `⌚ Синхронизирано от часовника за ${targetBadge.shortContext} (${targetBadge.numericDate})`,
@@ -551,7 +678,7 @@ export function DailyCheckInPage({
     return () => {
       active = false;
     };
-  }, [selectedDate, intervalsApiKey, onSaveDailyLog, todayKey]);
+  }, [selectedDate, intervalsApiKey, todayKey]);
 
   function markFieldTouched(field: string, isNowEmpty: boolean) {
     setClearedFields((prev) => {
@@ -953,14 +1080,20 @@ export function DailyCheckInPage({
         return;
       }
 
+      const latestExisting =
+        existingEntryRef.current?.date === targetDate
+          ? existingEntryRef.current
+          : targetExisting;
+
       const { nextEntry } = mergeWatchDataIntoDailyLog({
-        existing: targetExisting,
+        existing: latestExisting,
         dateKey: targetDate,
         watchData: res.data,
         overwriteExisting: true,
       });
 
       await onSaveDailyLog(nextEntry);
+      applySyncedEntryToForm(nextEntry);
       setWatchNotice(
         `⌚ Синхронизирано от часовника за ${targetBadge.shortContext} (${targetBadge.numericDate})`,
       );
@@ -2116,16 +2249,60 @@ export function DailyCheckInPage({
                   onChange={(e) => void handleHevyFileSelected(e)}
                   className="sr-only"
                 />
-                <a
-                  href="https://hevy.com/settings?export"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-testid="checkin-open-hevy-export-btn"
-                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-400 hover:bg-emerald-900/40 hover:text-white whitespace-nowrap shrink-0 md:min-h-[34px]"
-                >
-                  <span>⚡ Отвори Hevy Export</span>
-                  <ExternalLink className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
-                </a>
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {onCheckHevyDownloads && (
+                    <button
+                      type="button"
+                      data-testid="checkin-check-downloads-btn"
+                      disabled={importingHevy}
+                      onClick={async () => {
+                        setImportingHevy(true);
+                        setHevyFeedback(null);
+                        try {
+                          const res = await onCheckHevyDownloads();
+                          if (!res) return;
+                          if (res.synced && res.filename) {
+                            setHevyFeedback({
+                              type: res.addedCount > 0 ? 'success' : 'info',
+                              message:
+                                res.addedCount > 0
+                                  ? `Засечен „${res.filename}“ — добавени ${res.addedCount} нови тренировки.`
+                                  : `Засечен „${res.filename}“ — 0 нови (всички ${res.totalParsed} вече са в базата).`,
+                            });
+                          } else {
+                            setHevyFeedback({
+                              type: 'info',
+                              message: res.filename
+                                ? `Файлът „${res.filename}“ не съдържа валидни Hevy тренировки.`
+                                : 'Няма намерен Hevy/workout CSV файл в Downloads.',
+                            });
+                          }
+                        } finally {
+                          setImportingHevy(false);
+                        }
+                      }}
+                      title="Провери Downloads за най-новия Hevy / workout CSV файл"
+                      className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#141B27] px-3 text-xs font-semibold text-slate-200 transition-colors hover:border-emerald-400/60 hover:text-white disabled:opacity-60 whitespace-nowrap shrink-0 md:min-h-[34px]"
+                    >
+                      <RefreshCw
+                        className={`h-3 w-3 shrink-0 ${importingHevy ? 'animate-spin' : ''}`}
+                        aria-hidden="true"
+                      />
+                      <span>Провери Downloads</span>
+                    </button>
+                  )}
+
+                  <a
+                    href="https://hevy.com/settings?export"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    data-testid="checkin-open-hevy-export-btn"
+                    className="inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-950/30 px-3 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-400 hover:bg-emerald-900/40 hover:text-white whitespace-nowrap shrink-0 md:min-h-[34px]"
+                  >
+                    <span>⚡ Отвори Hevy Export</span>
+                    <ExternalLink className="h-3 w-3 shrink-0 opacity-75" aria-hidden="true" />
+                  </a>
+                </div>
               </div>
 
               {/* Голям бутон за директен избор на Hevy CSV файл от телефона (Downloads) */}

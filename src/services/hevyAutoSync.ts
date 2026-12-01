@@ -26,7 +26,10 @@ export function isValidHevyDownloadFilename(filename: string): boolean {
     return false;
   }
   const lower = filename.trim().toLowerCase();
-  return lower.startsWith('workouts') && lower.endsWith('.csv');
+  return (
+    (lower.includes('workout') || lower.includes('hevy')) &&
+    lower.endsWith('.csv')
+  );
 }
 
 export async function checkHevyDownloads(

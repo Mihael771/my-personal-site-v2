@@ -1,0 +1,10 @@
+$projectDir = "C:\Users\Admin\Desktop\nov-17-2026-11-18-49-pm"
+$backupDir = Join-Path $projectDir "backups"
+if (-not (Test-Path $backupDir)) { New-Item -ItemType Directory -Path $backupDir | Out-Null }
+
+$dbFile = Join-Path $projectDir "database.json"
+if (Test-Path $dbFile) {
+    $stamp = Get-Date -Format "yyyy-MM-dd_HH-mm"
+    Copy-Item -Force $dbFile (Join-Path $projectDir "backups\database_backup.json")
+    Copy-Item -Force $dbFile (Join-Path $backupDir "database_$stamp.json")
+}

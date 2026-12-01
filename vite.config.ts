@@ -160,8 +160,11 @@ function isSafeHevyWorkoutsFilename(name: string): boolean {
   ) {
     return false;
   }
-  const lower = name.toLowerCase();
-  return lower.startsWith('workouts') && lower.endsWith('.csv');
+  const lower = name.trim().toLowerCase();
+  return (
+    (lower.includes('workout') || lower.includes('hevy')) &&
+    lower.endsWith('.csv')
+  );
 }
 
 function findLatestHevyWorkoutsCsv(): {
@@ -192,7 +195,9 @@ function findLatestHevyWorkoutsCsv(): {
   }
 
   if (candidates.length === 0) return null;
-  candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
+  candidates.sort(
+    (a, b) => b.mtimeMs - a.mtimeMs || b.filename.localeCompare(a.filename),
+  );
   const newest = candidates[0];
   const content = fs.readFileSync(newest.fullPath, 'utf-8');
   return {

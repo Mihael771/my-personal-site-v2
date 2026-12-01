@@ -12,10 +12,14 @@ const SAMPLE_HEVY_CSV = [
   '"Upper A","10 May 2026, 09:00","10 May 2026, 10:00","","Bench Press (Barbell)","","",1,normal,90,8,,,8.5',
 ].join('\n');
 
-test('isValidHevyDownloadFilename accepts workouts*.csv and rejects traversal or unrelated files', () => {
+test('isValidHevyDownloadFilename accepts *.csv containing workout or hevy and rejects traversal or unrelated files', () => {
   assert.equal(isValidHevyDownloadFilename('workouts.csv'), true);
   assert.equal(isValidHevyDownloadFilename('workouts (1).csv'), true);
+  assert.equal(isValidHevyDownloadFilename('workouts (2).csv'), true);
   assert.equal(isValidHevyDownloadFilename('Workouts_2026.CSV'), true);
+  assert.equal(isValidHevyDownloadFilename('hevy_export.csv'), true);
+  assert.equal(isValidHevyDownloadFilename('Hevy Workouts (3).CSV'), true);
+  assert.equal(isValidHevyDownloadFilename('my-workout-log.csv'), true);
 
   assert.equal(isValidHevyDownloadFilename('../workouts.csv'), false);
   assert.equal(isValidHevyDownloadFilename('sub/workouts.csv'), false);

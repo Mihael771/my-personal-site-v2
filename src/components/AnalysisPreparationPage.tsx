@@ -4,6 +4,7 @@ import type {
   DailyBiometricLog,
   HevyWorkout,
   SupplementCycleConfig,
+  TrainingGoalPhase,
   UserProfile,
 } from '../types/fitness';
 import {
@@ -26,6 +27,7 @@ import { EnduranceHillScoreCard } from './analysis/EnduranceHillScoreCard';
 import { HrvStatusCard } from './analysis/HrvStatusCard';
 import { HypertrophyVolumeMevMrvPanel } from './analysis/HypertrophyVolumeMevMrvPanel';
 import { MountainCardioPanel } from './analysis/MountainCardioPanel';
+import { MuscleAndHealthStatusCard } from './analysis/MuscleAndHealthStatusCard';
 import { MuscleRecoveryTab } from './analysis/MuscleRecoveryTab';
 import { OptimalTrainingTimePanel } from './analysis/OptimalTrainingTimePanel';
 import { RelativeStrengthBoxingPanel } from './analysis/RelativeStrengthBoxingPanel';
@@ -46,6 +48,7 @@ interface AnalysisPreparationPageProps {
   supplementCycles: Record<string, SupplementCycleConfig>;
   profile: UserProfile;
   dailyStepsGoal?: number;
+  trainingGoal?: TrainingGoalPhase;
   analysisManualWeightKg?: number;
   targetWeight?: number;
   customExerciseMappings?: CustomExerciseMappings;
@@ -74,6 +77,7 @@ export function AnalysisPreparationPage({
   supplementCycles,
   profile,
   dailyStepsGoal = 10000,
+  trainingGoal = 'hypertrophy',
   analysisManualWeightKg,
   targetWeight,
   customExerciseMappings,
@@ -203,6 +207,17 @@ export function AnalysisPreparationPage({
         {/* 3.2 ⏰ Биоритъм, Сън и Тяло */}
         {activeSubTab === 'biorhythm-body' && (
           <div data-testid="analysis-panel-biorhythm-body" className="space-y-6">
+            <MuscleAndHealthStatusCard
+              dailyLogs={dailyLogs}
+              hevyWorkouts={hevyWorkouts}
+              habitItems={habitItems}
+              profile={profile}
+              todayKey={todayKey}
+              dailyStepsGoal={dailyStepsGoal}
+              trainingGoal={trainingGoal}
+              customExerciseMappings={customExerciseMappings}
+            />
+
             <HrvStatusCard dailyLogs={dailyLogs} todayKey={todayKey} />
 
             <SleepArchitectureCard dailyLogs={dailyLogs} todayKey={todayKey} />
@@ -234,6 +249,17 @@ export function AnalysisPreparationPage({
         {/* 3.3 🏆 Неделен обзор */}
         {activeSubTab === 'weekly-review' && (
           <div data-testid="analysis-panel-weekly-review" className="space-y-6">
+            <MuscleAndHealthStatusCard
+              dailyLogs={dailyLogs}
+              hevyWorkouts={hevyWorkouts}
+              habitItems={habitItems}
+              profile={profile}
+              todayKey={todayKey}
+              dailyStepsGoal={dailyStepsGoal}
+              trainingGoal={trainingGoal}
+              customExerciseMappings={customExerciseMappings}
+            />
+
             <WeeklyScorecardPanel
               dailyLogs={dailyLogs}
               hevyWorkouts={hevyWorkouts}

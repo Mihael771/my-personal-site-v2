@@ -18,7 +18,10 @@ import { WeeklyScorecardBanner } from './components/WeeklyScorecardBanner';
 import { WeeklyScorecardPanel } from './components/coach/WeeklyScorecardPanel';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { OfflineStatusBanner } from './components/PWAInstallButton';
-import { processHevyAutoSync } from './services/hevyAutoSync';
+import {
+  processHevyAutoSync,
+  type HevyAutoSyncResult,
+} from './services/hevyAutoSync';
 import {
   checkForNewerGistVersionOnStartup,
   isBrowserOnline,
@@ -337,45 +340,65 @@ export default function App() {
     return () => window.clearInterval(timerId);
   }, [loaded, state.autoAccrueDaily]);
 
-  // Автоматично засичане и импорт на workouts*.csv от Downloads САМО на локалния сървър (localhost/127.0.0.1)
+  function showHevySyncBanner(message: string, isNew: boolean) {
+    setHevyAutoSyncNotice({ message, isNew });
+    if (hevyAutoSyncToastTimerRef.current !== null) {
+      window.clearTimeout(hevyAutoSyncToastTimerRef.current);
+    }
+    hevyAutoSyncToastTimerRef.current = window.setTimeout(() => {
+      setHevyAutoSyncNotice(null);
+    }, 12000);
+  }
+
+  async function triggerHevyDownloadsSync(
+    manual: boolean = false,
+  ): Promise<HevyAutoSyncResult | null> {
+    if (typeof window === 'undefined' || !isLocalServerHost()) return null;
+    if (hevyAutoSyncInFlightRef.current) return null;
+    if (!manual && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+      return null;
+    }
+
+    hevyAutoSyncInFlightRef.current = true;
+    try {
+      const result = await processHevyAutoSync({
+        existingWorkouts: stateRef.current.hevyWorkouts ?? [],
+        onSaveWorkouts: handleSaveHevyWorkouts,
+      });
+
+      if (result.synced && result.filename) {
+        const message =
+          result.addedCount > 0
+            ? `⚡ Засечен „${result.filename}“ — автоматично добавени ${result.addedCount} нови тренировки в Hevy!`
+            : `⚡ Засечен „${result.filename}“ — 0 нови (всички ${result.totalParsed} тренировки вече са синхронизирани).`;
+        showHevySyncBanner(message, result.addedCount > 0);
+      } else if (manual) {
+        const message = result.filename
+          ? `Файлът „${result.filename}“ в Downloads не съдържа валидни Hevy тренировки.`
+          : 'Няма намерен Hevy/workout CSV файл в папка Downloads.';
+        showHevySyncBanner(message, false);
+      }
+
+      return result;
+    } catch (err) {
+      console.error('Hevy auto-sync error:', err);
+      if (manual) {
+        showHevySyncBanner('Грешка при проверка на папка Downloads за Hevy CSV.', false);
+      }
+      return null;
+    } finally {
+      hevyAutoSyncInFlightRef.current = false;
+    }
+  }
+
+  // Автоматично засичане и импорт на workout/hevy *.csv от Downloads САМО на локалния сървър (localhost/127.0.0.1)
   useEffect(() => {
     if (!loaded || typeof window === 'undefined' || !isLocalServerHost()) return;
     let active = true;
 
     async function runHevyDownloadsCheck() {
-      if (!active || hevyAutoSyncInFlightRef.current) return;
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-        return;
-      }
-      hevyAutoSyncInFlightRef.current = true;
-      try {
-        const result = await processHevyAutoSync({
-          existingWorkouts: stateRef.current.hevyWorkouts ?? [],
-          onSaveWorkouts: handleSaveHevyWorkouts,
-        });
-        if (!active || !result.synced) return;
-
-        const message =
-          result.addedCount > 0
-            ? `⚡ Автоматично синхронизирани ${result.addedCount} нови тренировки от Hevy!`
-            : `⚡ Hevy файлът (${result.filename}) е проверен — всички ${result.totalParsed} тренировки вече са синхронизирани.`;
-
-        setHevyAutoSyncNotice({
-          message,
-          isNew: result.addedCount > 0,
-        });
-
-        if (hevyAutoSyncToastTimerRef.current !== null) {
-          window.clearTimeout(hevyAutoSyncToastTimerRef.current);
-        }
-        hevyAutoSyncToastTimerRef.current = window.setTimeout(() => {
-          setHevyAutoSyncNotice(null);
-        }, 12000);
-      } catch (err) {
-        console.error('Hevy auto-sync error:', err);
-      } finally {
-        hevyAutoSyncInFlightRef.current = false;
-      }
+      if (!active) return;
+      await triggerHevyDownloadsSync(false);
     }
 
     // Проверка веднага при зареждане
@@ -1547,6 +1570,11 @@ export default function App() {
             customExerciseMappings={state.customExerciseMappings}
             onSaveWorkouts={handleSaveHevyWorkouts}
             onSaveCustomExerciseMapping={handleSaveCustomExerciseMapping}
+            onCheckHevyDownloads={
+              isLocalServerHost()
+                ? () => triggerHevyDownloadsSync(true)
+                : undefined
+            }
           />
         )}
 
@@ -1567,6 +1595,11 @@ export default function App() {
             onUpdateHabitItems={handleUpdateHabitItems}
             onUpdateStepsGoal={handleUpdateDailyStepsGoal}
             onSaveHevyWorkouts={handleSaveHevyWorkouts}
+            onCheckHevyDownloads={
+              isLocalServerHost()
+                ? () => triggerHevyDownloadsSync(true)
+                : undefined
+            }
           />
         )}
 
@@ -1617,6 +1650,7 @@ export default function App() {
             supplementCycles={state.supplementCycles ?? {}}
             profile={state.profile}
             dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
+            trainingGoal={activeTrainingGoal}
             analysisManualWeightKg={state.analysisManualWeightKg}
             targetWeight={state.userSettings?.targetWeight}
             customExerciseMappings={state.customExerciseMappings}

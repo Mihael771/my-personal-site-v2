@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useMemo, useState } from 'react';
 import { Calendar, CheckCircle2, Clock, Pencil, Plus, Target, Trash2, TrendingUp } from 'lucide-react';
 import type {
   DiaryState,
@@ -9,14 +9,23 @@ import type {
   MuscleGoalUnit,
 } from '../types/fitness';
 import {
+  DEFAULT_DAILY_STEPS_GOAL,
+  DEFAULT_HABIT_ITEMS,
+  getLatestDailyWeight,
+} from '../utils/dailyLogs';
+import {
   GOAL_TIME_MODE_LABELS,
   GOAL_TYPE_LABELS,
   createEmptyGoal,
-  evaluateGoal,
   formatBgDate,
   getCurrentWeightKg,
   shiftDateKey,
 } from '../utils/fitnessMath';
+import {
+  computeMuscleAndHealthReport,
+  evaluateGoalWithMuscleEngine,
+} from '../utils/muscleAndHealthEngine';
+import { MuscleAndHealthStatusCard } from './analysis/MuscleAndHealthStatusCard';
 
 interface GoalsSectionProps {
   state: DiaryState;
@@ -28,7 +37,33 @@ export function GoalsSection({ state, todayKey, onUpdateGoal }: GoalsSectionProp
   const [editingSlot, setEditingSlot] = useState<number | null>(null);
   const [draftGoal, setDraftGoal] = useState<FitnessGoal | null>(null);
 
-  const currentWeight = getCurrentWeightKg(state, todayKey);
+  const muscleAndHealthReport = useMemo(
+    () =>
+      computeMuscleAndHealthReport({
+        dailyLogs: state.dailyLogs ?? [],
+        hevyWorkouts: state.hevyWorkouts ?? [],
+        habitItems: state.habitItems ?? DEFAULT_HABIT_ITEMS,
+        profile: state.profile,
+        todayKey,
+        dailyStepsGoal: state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL,
+        trainingGoal: state.userSettings?.goal ?? 'hypertrophy',
+        customExerciseMappings: state.customExerciseMappings,
+      }),
+    [
+      state.dailyLogs,
+      state.hevyWorkouts,
+      state.habitItems,
+      state.profile,
+      todayKey,
+      state.dailyStepsGoal,
+      state.userSettings?.goal,
+      state.customExerciseMappings,
+    ],
+  );
+
+  const currentWeight =
+    getLatestDailyWeight(state.dailyLogs ?? [], state.profile.weightKg) ??
+    getCurrentWeightKg(state, todayKey);
   const activeCount = state.goals.filter((g) => g.enabled).length;
 
   function startEdit(goal: FitnessGoal, presetType?: GoalType, presetMode?: GoalTimeMode) {
@@ -116,7 +151,12 @@ export function GoalsSection({ state, todayKey, onUpdateGoal }: GoalsSectionProp
           const isEditing = editingSlot === goal.slotIndex && draftGoal !== null;
 
           if (isEditing && draftGoal) {
-            const livePreview = evaluateGoal({ ...draftGoal, enabled: true }, state, todayKey);
+            const livePreview = evaluateGoalWithMuscleEngine(
+              { ...draftGoal, enabled: true },
+              state,
+              todayKey,
+              muscleAndHealthReport,
+            );
             return (
               <form
                 key={goal.id}
@@ -483,7 +523,12 @@ export function GoalsSection({ state, todayKey, onUpdateGoal }: GoalsSectionProp
             );
           }
 
-          const ev = evaluateGoal(goal, state, todayKey);
+          const ev = evaluateGoalWithMuscleEngine(
+            goal,
+            state,
+            todayKey,
+            muscleAndHealthReport,
+          );
 
           return (
             <article
@@ -659,6 +704,13 @@ export function GoalsSection({ state, todayKey, onUpdateGoal }: GoalsSectionProp
             </article>
           );
         })}
+      </div>
+
+      <div className="mt-8">
+        <MuscleAndHealthStatusCard
+          reportOverride={muscleAndHealthReport}
+          todayKey={todayKey}
+        />
       </div>
     </section>
   );

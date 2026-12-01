@@ -1,0 +1,4396 @@
+{
+  "profile": {
+    "name": "Михаел",
+    "heightCm": 186,
+    "weightKg": 87.7
+  },
+  "themeAccent": "blue",
+  "dailyMuscleGainGrams": 16,
+  "autoAccrueDaily": true,
+  "accrueOnRestDays": true,
+  "muscleAllocationMode": "custom_percent",
+  "muscleAllocationScope": "all_groups",
+  "muscleAllocations": {
+    "chest": 22,
+    "back": 28,
+    "shoulders": 15,
+    "biceps": 9,
+    "triceps": 11,
+    "abs": 6,
+    "legs": 9
+  },
+  "logs": {
+    "2026-09-28": {
+      "date": "2026-09-28",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "recoveryMode": "manual",
+      "manualRecoveryPercent": 100,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-09-29": {
+      "date": "2026-09-29",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-09-30": {
+      "date": "2026-09-30",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "recoveryMode": "auto",
+      "muscleGainMode": "manual",
+      "manualGainGrams": 9
+    },
+    "2026-10-01": {
+      "date": "2026-10-01",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "recoveryMode": "auto",
+      "muscleGainMode": "manual",
+      "manualGainGrams": 10
+    },
+    "2026-10-02": {
+      "date": "2026-10-02",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "recoveryMode": "auto",
+      "muscleGainMode": "manual",
+      "manualGainGrams": 8.5
+    },
+    "2026-10-03": {
+      "date": "2026-10-03",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "recoveryMode": "auto",
+      "muscleGainMode": "manual",
+      "manualGainGrams": 8.5
+    },
+    "2026-10-04": {
+      "date": "2026-10-04",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-05": {
+      "date": "2026-10-05",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-06": {
+      "date": "2026-10-06",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-07": {
+      "date": "2026-10-07",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-08": {
+      "date": "2026-10-08",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-09": {
+      "date": "2026-10-09",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-10": {
+      "date": "2026-10-10",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-11": {
+      "date": "2026-10-11",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-12": {
+      "date": "2026-10-12",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-13": {
+      "date": "2026-10-13",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-14": {
+      "date": "2026-10-14",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-15": {
+      "date": "2026-10-15",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-16": {
+      "date": "2026-10-16",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-17": {
+      "date": "2026-10-17",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-18": {
+      "date": "2026-10-18",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-19": {
+      "date": "2026-10-19",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-20": {
+      "date": "2026-10-20",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-21": {
+      "date": "2026-10-21",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-22": {
+      "date": "2026-10-22",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-23": {
+      "date": "2026-10-23",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-24": {
+      "date": "2026-10-24",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-25": {
+      "date": "2026-10-25",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-26": {
+      "date": "2026-10-26",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-27": {
+      "date": "2026-10-27",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-28": {
+      "date": "2026-10-28",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-29": {
+      "date": "2026-10-29",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-30": {
+      "date": "2026-10-30",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-10-31": {
+      "date": "2026-10-31",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-01": {
+      "date": "2026-11-01",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-02": {
+      "date": "2026-11-02",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-03": {
+      "date": "2026-11-03",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-04": {
+      "date": "2026-11-04",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-05": {
+      "date": "2026-11-05",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-06": {
+      "date": "2026-11-06",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-07": {
+      "date": "2026-11-07",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-08": {
+      "date": "2026-11-08",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-09": {
+      "date": "2026-11-09",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-10": {
+      "date": "2026-11-10",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-11": {
+      "date": "2026-11-11",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-12": {
+      "date": "2026-11-12",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-13": {
+      "date": "2026-11-13",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-14": {
+      "date": "2026-11-14",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-15": {
+      "date": "2026-11-15",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-16": {
+      "date": "2026-11-16",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-17": {
+      "date": "2026-11-17",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": true,
+      "muscleGainMode": "manual",
+      "manualGainGrams": 13
+    },
+    "2026-11-18": {
+      "date": "2026-11-18",
+      "sleepHours": 8.5,
+      "muscles": [],
+      "trained": false,
+      "huaweiSleepScore": 91,
+      "recoveryMode": "auto",
+      "muscleGainMode": "auto",
+      "manualGainGrams": 13
+    },
+    "2026-11-19": {
+      "date": "2026-11-19",
+      "sleepHours": 8.5,
+      "muscles": [
+        "chest",
+        "triceps",
+        "shoulders",
+        "abs"
+      ],
+      "trained": true,
+      "huaweiSleepScore": 91,
+      "recoveryMode": "auto",
+      "muscleGainMode": "auto"
+    },
+    "2026-11-20": {
+      "date": "2026-11-20",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false
+    },
+    "2026-11-21": {
+      "date": "2026-11-21",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false
+    },
+    "2026-11-22": {
+      "date": "2026-11-22",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false
+    },
+    "2026-11-23": {
+      "date": "2026-11-23",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false
+    },
+    "2026-11-24": {
+      "date": "2026-11-24",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false
+    },
+    "2026-11-25": {
+      "date": "2026-11-25",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false
+    },
+    "2026-11-26": {
+      "date": "2026-11-26",
+      "sleepHours": 8,
+      "muscles": [],
+      "trained": false
+    }
+  },
+  "goals": [
+    {
+      "id": "goal-1",
+      "slotIndex": 1,
+      "enabled": true,
+      "title": "20 години",
+      "type": "muscle_mass_gain",
+      "timeMode": "until_date",
+      "targetValue": 2,
+      "muscleUnit": "kg",
+      "startDate": "2026-09-28",
+      "startWeightKg": 87.7,
+      "durationValue": 8,
+      "durationUnit": "weeks",
+      "targetDate": "2027-02-23"
+    },
+    {
+      "id": "goal-2",
+      "slotIndex": 2,
+      "enabled": false,
+      "title": "",
+      "type": "muscle_mass_gain",
+      "timeMode": "estimate_time",
+      "targetValue": 500,
+      "muscleUnit": "g",
+      "startDate": "2026-11-18",
+      "durationValue": 8,
+      "durationUnit": "weeks",
+      "targetDate": "2027-01-17"
+    },
+    {
+      "id": "goal-3",
+      "slotIndex": 3,
+      "enabled": false,
+      "title": "",
+      "type": "weight_loss",
+      "timeMode": "calendar_duration",
+      "targetValue": 4,
+      "muscleUnit": "g",
+      "startDate": "2026-11-18",
+      "durationValue": 8,
+      "durationUnit": "weeks",
+      "targetDate": "2027-01-17"
+    }
+  ],
+  "hevyWorkouts": [
+    {
+      "id": "hevy-nov-24-2026-5-36-pm-push-outside",
+      "title": "push outside",
+      "startTime": "Nov 24, 2026, 5:36 PM",
+      "endTime": "Nov 24, 2026, 6:27 PM",
+      "date": "2026-11-24",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 300
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 8
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "1.5-Rep Pause Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 9,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 7.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 15,
+              "rpe": 8
+            },
+            {
+              "setIndex": 1,
+              "setType": "failure",
+              "reps": 15,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 12
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Running",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "distanceKm": 0.2,
+              "durationSeconds": 100
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "distanceKm": 0.4,
+              "durationSeconds": 260
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 16,
+      "importedAt": "2026-11-24T21:03:15.506Z"
+    },
+    {
+      "id": "hevy-nov-20-2026-7-31-pm-pull-outside",
+      "title": "pull outside",
+      "startTime": "Nov 20, 2026, 7:31 PM",
+      "endTime": "Nov 20, 2026, 8:27 PM",
+      "date": "2026-11-20",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 4,
+              "setType": "warmup",
+              "reps": 3
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Chin Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Inverted Row",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 12,
+      "importedAt": "2026-11-21T06:57:16.141Z"
+    },
+    {
+      "id": "hevy-nov-19-2026-6-14-pm-push-outside",
+      "title": "push outside",
+      "startTime": "Nov 19, 2026, 6:14 PM",
+      "endTime": "Nov 19, 2026, 7:08 PM",
+      "date": "2026-11-19",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "1.5-Rep Pause Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 9,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 7
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "failure",
+              "reps": 10,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 14,
+      "importedAt": "2026-11-19T21:36:45.507Z"
+    },
+    {
+      "id": "hevy-nov-17-2026-6-58-pm-pull-outside",
+      "title": "pull outside",
+      "startTime": "Nov 17, 2026, 6:58 PM",
+      "endTime": "Nov 17, 2026, 7:38 PM",
+      "date": "2026-11-17",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 4
+            },
+            {
+              "setIndex": 3,
+              "setType": "warmup",
+              "reps": 4
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Chin Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Inverted Row",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 10,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-nov-16-2026-6-30-pm-push-outside",
+      "title": "push outside",
+      "startTime": "Nov 16, 2026, 6:30 PM",
+      "endTime": "Nov 16, 2026, 7:25 PM",
+      "date": "2026-11-16",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "1.5-Rep Pause Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 14,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "failure",
+              "reps": 9,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 13,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-nov-13-2026-5-57-pm-pull-outside",
+      "title": "pull outside",
+      "startTime": "Nov 13, 2026, 5:57 PM",
+      "endTime": "Nov 13, 2026, 6:49 PM",
+      "date": "2026-11-13",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 300
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9
+            },
+            {
+              "setIndex": 3,
+              "setType": "warmup",
+              "reps": 3
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Chin Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Inverted Row",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 10,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-nov-12-2026-2-04-pm-afternoon-workout",
+      "title": "Afternoon workout 💪",
+      "startTime": "Nov 12, 2026, 2:04 PM",
+      "endTime": "Nov 12, 2026, 3:26 PM",
+      "date": "2026-11-12",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 300
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 9
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Bench Press (Barbell)",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "weightKg": 20,
+              "reps": 5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 20,
+              "reps": 5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 38,
+              "reps": 5,
+              "rpe": 9
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "weightKg": 38,
+              "reps": 4,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 542,
+          "maxWeightKg": 38
+        },
+        {
+          "title": "Triceps Pushdown",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 30,
+              "reps": 10,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 30,
+              "reps": 10,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 30,
+              "reps": 10,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 900,
+          "maxWeightKg": 30
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 7.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 14,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "failure",
+              "reps": 12,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Push Up",
+          "notes": "1s широки",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "failure",
+              "reps": 10,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "failure",
+              "reps": 10,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 1442,
+      "maxWeightKg": 38,
+      "totalSets": 17,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-nov-10-2026-7-01-pm-pull-outside",
+      "title": "pull outside",
+      "startTime": "Nov 10, 2026, 7:01 PM",
+      "endTime": "Nov 10, 2026, 7:38 PM",
+      "date": "2026-11-10",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 300
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 10
+            },
+            {
+              "setIndex": 3,
+              "setType": "warmup",
+              "reps": 3
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Chin Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 4
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Inverted Row",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 12
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Neutral Pull Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 11,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-nov-9-2026-4-53-pm-push-outside",
+      "title": "push outside",
+      "startTime": "Nov 9, 2026, 4:53 PM",
+      "endTime": "Nov 9, 2026, 5:47 PM",
+      "date": "2026-11-09",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Running",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "distanceKm": 0.2,
+              "durationSeconds": 90
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 10
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "1.5-Rep Pause Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 15,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "failure",
+              "reps": 15,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 14,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-nov-7-2026-6-11-pm-pull-outside",
+      "title": "pull outside",
+      "startTime": "Nov 7, 2026, 6:11 PM",
+      "endTime": "Nov 7, 2026, 6:50 PM",
+      "date": "2026-11-07",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 300
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "notes": "3тата много широка",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 10
+            },
+            {
+              "setIndex": 3,
+              "setType": "warmup",
+              "reps": 3
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Chin Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Inverted Row",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 10,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-nov-5-2026-6-18-pm-push-outside",
+      "title": "push outside",
+      "startTime": "Nov 5, 2026, 6:18 PM",
+      "endTime": "Nov 5, 2026, 7:10 PM",
+      "date": "2026-11-05",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Running",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "distanceKm": 0.2,
+              "durationSeconds": 90
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "1.5-Rep Pause Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 7
+            },
+            {
+              "setIndex": 1,
+              "setType": "failure",
+              "reps": 16,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 14,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-nov-4-2026-5-56-pm-pull-outside",
+      "title": "pull outside",
+      "startTime": "Nov 4, 2026, 5:56 PM",
+      "endTime": "Nov 4, 2026, 6:23 PM",
+      "date": "2026-11-04",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 10
+            },
+            {
+              "setIndex": 3,
+              "setType": "warmup",
+              "reps": 3
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Inverted Row",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 8,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-nov-2-2026-6-43-pm-push-inside",
+      "title": "push inside",
+      "startTime": "Nov 2, 2026, 6:43 PM",
+      "endTime": "Nov 2, 2026, 6:45 PM",
+      "date": "2026-11-02",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 1,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-nov-2-2026-6-43-pm-push-outside",
+      "title": "push outside",
+      "startTime": "Nov 2, 2026, 6:43 PM",
+      "endTime": "Nov 2, 2026, 7:25 PM",
+      "date": "2026-11-02",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "1.5-Rep Pause Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "failure",
+              "reps": 8,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 13,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-30-2026-3-46-pm-pull-inside",
+      "title": "Pull inside",
+      "startTime": "Oct 30, 2026, 3:46 PM",
+      "endTime": "Oct 30, 2026, 4:40 PM",
+      "date": "2026-10-30",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Seated Cable Row - V Grip (Cable)",
+          "notes": "Задържане 2 сек и бавно дърпане/ пускане",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 20,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 15,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 15,
+              "rpe": 9
+            },
+            {
+              "setIndex": 3,
+              "setType": "warmup",
+              "weightKg": 25,
+              "reps": 10
+            }
+          ],
+          "totalVolumeKg": 2250,
+          "maxWeightKg": 40
+        },
+        {
+          "title": "Band Pullaparts",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 7
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Seated Cable Row - Bar Grip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 10,
+              "rpe": 8
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 10,
+              "rpe": 7
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 10,
+              "rpe": 8.5
+            }
+          ],
+          "totalVolumeKg": 1200,
+          "maxWeightKg": 40
+        },
+        {
+          "title": "Romanian Deadlift (Barbell)",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 12,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 12,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 12,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 1440,
+          "maxWeightKg": 40
+        },
+        {
+          "title": "Bicep Curl (Barbell)",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 20,
+              "reps": 12,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 20,
+              "reps": 12,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "failure",
+              "weightKg": 20,
+              "reps": 12,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 720,
+          "maxWeightKg": 20
+        }
+      ],
+      "totalVolumeKg": 5610,
+      "maxWeightKg": 40,
+      "totalSets": 17,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-29-2026-6-11-pm-monday",
+      "title": "Monday",
+      "startTime": "Oct 29, 2026, 6:11 PM",
+      "endTime": "Oct 29, 2026, 7:05 PM",
+      "date": "2026-10-29",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 8
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 8.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "1.5-Rep Pause Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "failure",
+              "reps": 6,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 13,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-27-2026-6-03-pm-friday",
+      "title": "Friday",
+      "startTime": "Oct 27, 2026, 6:03 PM",
+      "endTime": "Oct 27, 2026, 6:37 PM",
+      "date": "2026-10-27",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 3,
+              "setType": "warmup",
+              "reps": 3
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Chin Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Inverted Row",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 10,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-26-2026-6-23-pm-monday",
+      "title": "Monday",
+      "startTime": "Oct 26, 2026, 6:23 PM",
+      "endTime": "Oct 26, 2026, 7:11 PM",
+      "date": "2026-10-26",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 10
+            },
+            {
+              "setIndex": 4,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Push Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 12,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-22-2026-3-26-pm-friday",
+      "title": "Friday",
+      "startTime": "Oct 22, 2026, 3:26 PM",
+      "endTime": "Oct 22, 2026, 3:59 PM",
+      "date": "2026-10-22",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 0,
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "weightKg": 0,
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 5,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 4,
+              "rpe": 10
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 4,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Chin Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 4,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 2,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Inverted Row",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 12,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 10,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 10,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 10,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-21-2026-2-41-pm-monday",
+      "title": "Monday",
+      "startTime": "Oct 21, 2026, 2:41 PM",
+      "endTime": "Oct 21, 2026, 3:31 PM",
+      "date": "2026-10-21",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 0,
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "weightKg": 0,
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 8,
+              "rpe": 7.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 8,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 7,
+              "rpe": 9
+            },
+            {
+              "setIndex": 4,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 6,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 10,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 10,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 8,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Push Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 8,
+              "rpe": 8
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 7,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 11,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-17-2026-7-56-am-thursday",
+      "title": "Thursday",
+      "startTime": "Oct 17, 2026, 7:56 AM",
+      "endTime": "Oct 17, 2026, 8:32 AM",
+      "date": "2026-10-17",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Banded Push Ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 12,
+              "rpe": 7
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 11
+            },
+            {
+              "setIndex": 2,
+              "setType": "warmup",
+              "weightKg": 15,
+              "reps": 2
+            }
+          ],
+          "totalVolumeKg": 375,
+          "maxWeightKg": 15
+        },
+        {
+          "title": "Diamonds Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 16,
+              "rpe": 8
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 20,
+              "rpe": 6
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 15,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 8
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 375,
+      "maxWeightKg": 15,
+      "totalSets": 12,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-15-2026-6-36-pm-friday",
+      "title": "Friday",
+      "startTime": "Oct 15, 2026, 6:36 PM",
+      "endTime": "Oct 15, 2026, 7:04 PM",
+      "date": "2026-10-15",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "notes": "3та серия е с широк хват",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 10
+            },
+            {
+              "setIndex": 3,
+              "setType": "warmup",
+              "reps": 2
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Chin Up",
+          "notes": "Фелнах на 3тото на chin up на 2та серия",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 2,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Inverted Row",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 10,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-14-2026-12-43-pm-thursday",
+      "title": "Thursday",
+      "startTime": "Oct 14, 2026, 12:43 PM",
+      "endTime": "Oct 14, 2026, 1:24 PM",
+      "date": "2026-10-14",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Banded Push Ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 10,
+              "rpe": 7.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 11,
+              "rpe": 7
+            },
+            {
+              "setIndex": 2,
+              "setType": "warmup",
+              "weightKg": 15,
+              "reps": 2
+            }
+          ],
+          "totalVolumeKg": 345,
+          "maxWeightKg": 15
+        },
+        {
+          "title": "Diamonds Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 15,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 11,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 8.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 20,
+              "rpe": 7
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 15,
+              "rpe": 8
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 7.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 345,
+      "maxWeightKg": 15,
+      "totalSets": 13,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-13-2026-2-33-pm-tuesday1",
+      "title": "Tuesday1",
+      "startTime": "Oct 13, 2026, 2:33 PM",
+      "endTime": "Oct 13, 2026, 3:31 PM",
+      "date": "2026-10-13",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Romanian Deadlift (Barbell)",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "weightKg": 25,
+              "reps": 5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 12
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 12
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 12
+            }
+          ],
+          "totalVolumeKg": 1565,
+          "maxWeightKg": 40
+        },
+        {
+          "title": "Bicep Curl (Barbell)",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 12.5,
+              "reps": 25,
+              "rpe": 7
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 12.5,
+              "reps": 20,
+              "rpe": 8
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 12.5,
+              "reps": 20,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 3,
+              "setType": "failure",
+              "weightKg": 12.5,
+              "reps": 20,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 1062.5,
+          "maxWeightKg": 12.5
+        },
+        {
+          "title": "Seated Cable Row - V Grip (Cable)",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 15,
+              "rpe": 7
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 15,
+              "rpe": 7
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 20,
+              "rpe": 8
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 20,
+              "rpe": 7.5
+            }
+          ],
+          "totalVolumeKg": 2800,
+          "maxWeightKg": 40
+        },
+        {
+          "title": "Band Pullaparts",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 8
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 8
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 8
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Seated Cable Row - Bar Grip",
+          "notes": "10-20",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 10
+            }
+          ],
+          "totalVolumeKg": 800,
+          "maxWeightKg": 40
+        }
+      ],
+      "totalVolumeKg": 6227.5,
+      "maxWeightKg": 40,
+      "totalSets": 18,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-9-2026-7-18-pm-friday",
+      "title": "Friday",
+      "startTime": "Oct 9, 2026, 7:18 PM",
+      "endTime": "Oct 9, 2026, 7:44 PM",
+      "date": "2026-10-09",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 8.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Neutral Push Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Chin Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 7,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-8-2026-6-12-pm-thursday",
+      "title": "Thursday",
+      "startTime": "Oct 8, 2026, 6:12 PM",
+      "endTime": "Oct 8, 2026, 6:43 PM",
+      "date": "2026-10-08",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Banded Push Ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 6,
+              "rpe": 6
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 8,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 7,
+              "rpe": 9
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 13,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 315,
+          "maxWeightKg": 15
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Diamonds Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 13,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 315,
+      "maxWeightKg": 15,
+      "totalSets": 11,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-6-2026-4-18-pm-tuesday1",
+      "title": "Tuesday1",
+      "startTime": "Oct 6, 2026, 4:18 PM",
+      "endTime": "Oct 6, 2026, 4:56 PM",
+      "date": "2026-10-06",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Romanian Deadlift (Barbell)",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 25,
+              "reps": 5,
+              "rpe": 6
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 12,
+              "rpe": 7
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 12,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "weightKg": 25,
+              "reps": 20,
+              "rpe": 6
+            }
+          ],
+          "totalVolumeKg": 1585,
+          "maxWeightKg": 40
+        },
+        {
+          "title": "Bicep Curl (Barbell)",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 12.5,
+              "reps": 20,
+              "rpe": 8
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 12.5,
+              "reps": 20,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 12.5,
+              "reps": 20,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 750,
+          "maxWeightKg": 12.5
+        },
+        {
+          "title": "Seated Cable Row - V Grip (Cable)",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 15,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 15,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 40,
+              "reps": 10,
+              "rpe": 7
+            }
+          ],
+          "totalVolumeKg": 1600,
+          "maxWeightKg": 40
+        },
+        {
+          "title": "Face Pull",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 5,
+              "rpe": 8
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 8
+            }
+          ],
+          "totalVolumeKg": 195,
+          "maxWeightKg": 15
+        }
+      ],
+      "totalVolumeKg": 4130,
+      "maxWeightKg": 40,
+      "totalSets": 13,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-5-2026-6-48-pm-monday",
+      "title": "Monday",
+      "startTime": "Oct 5, 2026, 6:48 PM",
+      "endTime": "Oct 5, 2026, 7:25 PM",
+      "date": "2026-10-05",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 8
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 7.5
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 4,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 13,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 8,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 9,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-2-2026-6-51-pm-friday",
+      "title": "Friday",
+      "startTime": "Oct 2, 2026, 6:51 PM",
+      "endTime": "Oct 2, 2026, 7:21 PM",
+      "date": "2026-10-02",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pull Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Chin Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 2,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 1,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Neutral Push Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 3,
+              "rpe": 10
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 2,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 2,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 10,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-oct-1-2026-3-33-pm-thursday",
+      "title": "Thursday",
+      "startTime": "Oct 1, 2026, 3:33 PM",
+      "endTime": "Oct 1, 2026, 4:08 PM",
+      "date": "2026-10-01",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Banded Push Ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 6,
+              "rpe": 6
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 8,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 6,
+              "rpe": 9
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "weightKg": 0,
+              "reps": 10,
+              "rpe": 9
+            }
+          ],
+          "totalVolumeKg": 300,
+          "maxWeightKg": 15
+        },
+        {
+          "title": "Lateral Raise (Band)",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 5,
+              "rpe": 9
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 5,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 4,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 4,
+              "rpe": 9
+            },
+            {
+              "setIndex": 4,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 4,
+              "rpe": 9
+            },
+            {
+              "setIndex": 5,
+              "setType": "normal",
+              "weightKg": 15,
+              "reps": 4,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 390,
+          "maxWeightKg": 15
+        },
+        {
+          "title": "Diamonds Push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 9,
+              "rpe": 9.5
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 690,
+      "maxWeightKg": 15,
+      "totalSets": 14,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    },
+    {
+      "id": "hevy-sep-28-2026-3-57-pm-monday",
+      "title": "Monday",
+      "startTime": "Sep 28, 2026, 3:57 PM",
+      "endTime": "Sep 28, 2026, 4:30 PM",
+      "date": "2026-09-28",
+      "exercises": [
+        {
+          "title": "Warm Up",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "durationSeconds": 120
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Triceps Dip",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "warmup",
+              "reps": 3
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 9
+            },
+            {
+              "setIndex": 3,
+              "setType": "normal",
+              "reps": 4,
+              "rpe": 9.5
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "Pike Pushup",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 8
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 10,
+              "rpe": 9
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 5,
+              "rpe": 8
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        },
+        {
+          "title": "wide push-ups",
+          "sets": [
+            {
+              "setIndex": 0,
+              "setType": "normal",
+              "reps": 12,
+              "rpe": 8.5
+            },
+            {
+              "setIndex": 1,
+              "setType": "normal",
+              "reps": 6,
+              "rpe": 10
+            },
+            {
+              "setIndex": 2,
+              "setType": "normal",
+              "reps": 7,
+              "rpe": 10
+            }
+          ],
+          "totalVolumeKg": 0,
+          "maxWeightKg": 0
+        }
+      ],
+      "totalVolumeKg": 0,
+      "maxWeightKg": 0,
+      "totalSets": 11,
+      "importedAt": "2026-11-19T09:15:17.971Z"
+    }
+  ],
+  "dailyLogs": [
+    {
+      "date": "2026-11-26",
+      "weightKg": 87.3,
+      "sleepHours": 9.7,
+      "sleepQuality": 4,
+      "restingHr": 65,
+      "steps": 7839,
+      "activeCalories": 345,
+      "completedHabits": [],
+      "watchSyncedAt": "2026-11-26T16:09:01.416Z",
+      "updatedAt": "2026-11-26T16:09:01.855Z"
+    },
+    {
+      "date": "2026-11-25",
+      "weightKg": 87.3,
+      "sleepHours": 9.7,
+      "sleepQuality": 4,
+      "restingHr": 65,
+      "steps": 7839,
+      "activeCalories": 345,
+      "completedHabits": [],
+      "watchSyncedAt": "2026-11-26T15:09:43.393Z",
+      "updatedAt": "2026-11-26T15:09:47.980Z"
+    },
+    {
+      "date": "2026-11-24",
+      "weightKg": 87.3,
+      "sleepHours": 9.7,
+      "sleepQuality": 4,
+      "restingHr": 65,
+      "steps": 7839,
+      "activeCalories": 345,
+      "completedHabits": [
+        "Бабини зъби (Tribulus terrestris)",
+        "2.5+ л вода",
+        "Креатин",
+        "ashvaganda",
+        "Никотин / Цигари",
+        "Късно лягане"
+      ],
+      "watchSyncedAt": "2026-11-24T21:10:20.777Z",
+      "updatedAt": "2026-11-25T21:56:23.041Z"
+    },
+    {
+      "date": "2026-11-23",
+      "weightKg": 87,
+      "sleepHours": 7.5,
+      "sleepQuality": 5,
+      "restingHr": 68,
+      "steps": 3455,
+      "activeCalories": 364,
+      "completedHabits": [
+        "Бабини зъби (Tribulus terrestris)",
+        "2.5+ л вода",
+        "Креатин",
+        "ashvaganda",
+        "Никотин / Цигари",
+        "Късно лягане"
+      ],
+      "watchSyncedAt": "2026-11-24T21:10:11.644Z",
+      "updatedAt": "2026-11-24T21:10:25.764Z"
+    },
+    {
+      "date": "2026-11-22",
+      "weightKg": 87,
+      "sleepHours": 8.3,
+      "sleepQuality": 5,
+      "restingHr": 61,
+      "cardioDistanceKm": 0.44,
+      "cardioDurationMinutes": 3,
+      "cardioElevationGainM": 6,
+      "watchActivities": [
+        {
+          "id": "i213296986",
+          "type": "Run",
+          "name": "Evening Run",
+          "distance": 440,
+          "moving_time": 202,
+          "total_elevation_gain": 6,
+          "average_heartrate": 141,
+          "max_heartrate": 162,
+          "max_speed": 5.1,
+          "calories": 32,
+          "start_date_local": "2026-11-22T18:10:49"
+        }
+      ],
+      "steps": 14213,
+      "activeCalories": 267,
+      "completedHabits": [],
+      "watchSyncedAt": "2026-11-22T22:05:39.097Z",
+      "updatedAt": "2026-11-22T22:05:39.098Z"
+    },
+    {
+      "date": "2026-11-21",
+      "weightKg": 87.4,
+      "sleepHours": 7.7,
+      "sleepQuality": 5,
+      "restingHr": 63,
+      "steps": 5655,
+      "completedHabits": [
+        "2.5+ л вода",
+        "Джънк / Захар"
+      ],
+      "watchSyncedAt": "2026-11-22T13:22:17.679Z",
+      "updatedAt": "2026-11-22T13:44:10.288Z"
+    },
+    {
+      "date": "2026-11-20",
+      "weightKg": 87.4,
+      "sleepHours": 7.7,
+      "sleepQuality": 5,
+      "restingHr": 63,
+      "steps": 5655,
+      "activeCalories": 559,
+      "completedHabits": [
+        "2.5+ л вода",
+        "Джънк / Захар"
+      ],
+      "watchSyncedAt": "2026-11-21T07:08:19.286Z",
+      "updatedAt": "2026-11-22T13:45:45.627Z"
+    },
+    {
+      "date": "2026-11-19",
+      "weightKg": 87.3,
+      "sleepHours": 8.6,
+      "sleepQuality": 5,
+      "restingHr": 66,
+      "steps": 7631,
+      "activeCalories": 488,
+      "completedHabits": [],
+      "watchSyncedAt": "2026-11-20T13:04:07.012Z",
+      "updatedAt": "2026-11-20T13:04:07.012Z"
+    },
+    {
+      "date": "2026-11-18",
+      "weightKg": 87.7,
+      "sleepHours": 8.7,
+      "sleepQuality": 5,
+      "restingHr": 67,
+      "proteinGrams": 160,
+      "cardioDistanceKm": 3.53,
+      "cardioDurationMinutes": 45,
+      "cardioElevationGainM": 9,
+      "steps": 15024,
+      "activeCalories": 242,
+      "completedHabits": [
+        "Креатин",
+        "2.5+ л вода",
+        "Никотин / Цигари",
+        "Късно лягане",
+        "Джънк / Захар",
+        "L-carnitine",
+        "ashvaganda"
+      ],
+      "notes": "почивка",
+      "watchSyncedAt": "2026-11-19T21:33:35.798Z",
+      "updatedAt": "2026-11-19T21:33:35.798Z"
+    },
+    {
+      "date": "2026-11-17",
+      "weightKg": 87.9,
+      "sleepHours": 8.5,
+      "sleepQuality": 5,
+      "restingHr": 62,
+      "cardioDistanceKm": 3.44,
+      "cardioDurationMinutes": 64,
+      "cardioElevationGainM": 68,
+      "watchActivities": [
+        {
+          "id": "i211408057",
+          "type": "Walk",
+          "name": "Night Walk",
+          "distance": 2680,
+          "moving_time": 3059,
+          "total_elevation_gain": 68,
+          "average_heartrate": 104,
+          "max_heartrate": 114,
+          "max_speed": 1.7,
+          "calories": 150,
+          "start_date_local": "2026-11-17T21:15:28"
+        },
+        {
+          "id": "i211152095",
+          "type": "Walk",
+          "name": "Lunch Walk",
+          "distance": 760,
+          "moving_time": 785,
+          "average_heartrate": 94,
+          "max_heartrate": 103,
+          "max_speed": 1.3,
+          "calories": 35,
+          "start_date_local": "2026-11-17T12:17:53"
+        }
+      ],
+      "steps": 16554,
+      "activeCalories": 451,
+      "completedHabits": [],
+      "watchSyncedAt": "2026-11-22T09:46:28.414Z",
+      "updatedAt": "2026-11-22T09:46:28.415Z"
+    },
+    {
+      "date": "2026-11-16",
+      "weightKg": 88.7,
+      "sleepHours": 8,
+      "sleepQuality": 5,
+      "restingHr": 63,
+      "steps": 13770,
+      "activeCalories": 307,
+      "completedHabits": [],
+      "watchSyncedAt": "2026-11-22T09:46:33.351Z",
+      "updatedAt": "2026-11-22T09:46:33.351Z"
+    },
+    {
+      "date": "2026-11-15",
+      "sleepHours": 7.2,
+      "sleepQuality": 4,
+      "restingHr": 67,
+      "steps": 14259,
+      "completedHabits": [],
+      "watchSyncedAt": "2026-11-22T09:46:34.829Z",
+      "updatedAt": "2026-11-22T09:46:34.829Z"
+    }
+  ],
+  "habitItems": [
+    "Креатин",
+    "2.5+ л вода",
+    "Разтягане / Мобилност",
+    "Без захар / джънк",
+    "L-carnitine",
+    "ashvaganda"
+  ],
+  "customExerciseMappings": {
+    "Band Pullaparts": {
+      "primary": [
+        "rear_delts"
+      ],
+      "secondary": [
+        "chest",
+        "side_delts"
+      ]
+    },
+    "Warm Up": {
+      "primary": [
+        "glutes"
+      ],
+      "secondary": [
+        "lower_back"
+      ]
+    },
+    "Running": {
+      "primary": [
+        "quads",
+        "hamstrings",
+        "calves"
+      ],
+      "secondary": []
+    }
+  },
+  "userSettings": {
+    "goal": "hypertrophy",
+    "intervalsApiKey": "5twb1cvf8n0xol5viq4b91d0j"
+  }
+}
