@@ -27,6 +27,8 @@ import type { HevyAutoSyncResult } from '../services/hevyAutoSync';
 import type {
   DailyBiometricLog,
   HevyWorkout,
+  MorningErectionQuality,
+  PerformanceStaminaLevel,
   TrainingGoalPhase,
 } from '../types/fitness';
 import {
@@ -193,6 +195,24 @@ export function DailyCheckInPage({
   const [restingCaloriesStr, setRestingCaloriesStr] = useState('');
   const [completedHabits, setCompletedHabits] = useState<string[]>([]);
   const [notesStr, setNotesStr] = useState('');
+  const [sexCount, setSexCount] = useState<number | undefined>(undefined);
+  const [masturbationCount, setMasturbationCount] = useState<number | undefined>(undefined);
+  const [masturbationTimeHm, setMasturbationTimeHm] = useState<string>('');
+  const [pornFree, setPornFree] = useState<boolean | undefined>(undefined);
+  const [morningErection, setMorningErection] = useState<
+    MorningErectionQuality | undefined
+  >(undefined);
+  const [libidoScore, setLibidoScore] = useState<number | undefined>(undefined);
+  const [pelvicFloorDone, setPelvicFloorDone] = useState<boolean | undefined>(undefined);
+  const [vascularStressors, setVascularStressors] = useState<boolean | undefined>(
+    undefined,
+  );
+  const [performanceHardness, setPerformanceHardness] = useState<number | undefined>(
+    undefined,
+  );
+  const [performanceStamina, setPerformanceStamina] = useState<
+    PerformanceStaminaLevel | undefined
+  >(undefined);
   const [clearedFields, setClearedFields] = useState<Set<string>>(() => new Set());
 
   const [backupStatus, setBackupStatus] = useState<{
@@ -285,6 +305,7 @@ export function DailyCheckInPage({
     cleared: Set<string>,
   ): DailyBiometricLog {
     const trimmedNotes = notesStr.trim();
+    const hasSex = (sexCount ?? 0) >= 1;
     const draftEntry: DailyBiometricLog = {
       date: targetDate,
       weightKg: parseNumInput(weightStr),
@@ -302,6 +323,19 @@ export function DailyCheckInPage({
       restingCalories: parseNumInput(restingCaloriesStr),
       completedHabits,
       notes: trimmedNotes ? trimmedNotes : undefined,
+      sexCount,
+      masturbationCount,
+      masturbationTimeHm:
+        (masturbationCount ?? 0) > 0 && masturbationTimeHm.trim()
+          ? masturbationTimeHm.trim()
+          : undefined,
+      pornFree,
+      morningErection,
+      libidoScore,
+      pelvicFloorDone,
+      vascularStressors,
+      performanceHardness: hasSex ? performanceHardness : undefined,
+      performanceStamina: hasSex ? performanceStamina : undefined,
     };
     return mergeUnifiedDailyLog(baseExisting, draftEntry, cleared);
   }
@@ -311,12 +345,32 @@ export function DailyCheckInPage({
     proteinStr,
     completedHabits,
     notesStr,
+    sexCount,
+    masturbationCount,
+    masturbationTimeHm,
+    pornFree,
+    morningErection,
+    libidoScore,
+    pelvicFloorDone,
+    vascularStressors,
+    performanceHardness,
+    performanceStamina,
   });
   nonWatchFieldsRef.current = {
     caloriesStr,
     proteinStr,
     completedHabits,
     notesStr,
+    sexCount,
+    masturbationCount,
+    masturbationTimeHm,
+    pornFree,
+    morningErection,
+    libidoScore,
+    pelvicFloorDone,
+    vascularStressors,
+    performanceHardness,
+    performanceStamina,
   };
 
   function applySyncedEntryToForm(syncedEntry: DailyBiometricLog) {
@@ -387,6 +441,21 @@ export function DailyCheckInPage({
       restingCalories: parseNumInput(toInputStr(syncedEntry.restingCalories)),
       completedHabits: liveNonWatch.completedHabits,
       notes: liveNonWatch.notesStr.trim() || undefined,
+      sexCount: liveNonWatch.sexCount,
+      masturbationCount: liveNonWatch.masturbationCount,
+      masturbationTimeHm:
+        (liveNonWatch.masturbationCount ?? 0) > 0 && liveNonWatch.masturbationTimeHm.trim()
+          ? liveNonWatch.masturbationTimeHm.trim()
+          : undefined,
+      pornFree: liveNonWatch.pornFree,
+      morningErection: liveNonWatch.morningErection,
+      libidoScore: liveNonWatch.libidoScore,
+      pelvicFloorDone: liveNonWatch.pelvicFloorDone,
+      vascularStressors: liveNonWatch.vascularStressors,
+      performanceHardness:
+        (liveNonWatch.sexCount ?? 0) >= 1 ? liveNonWatch.performanceHardness : undefined,
+      performanceStamina:
+        (liveNonWatch.sexCount ?? 0) >= 1 ? liveNonWatch.performanceStamina : undefined,
     };
     const mergedSnapshot = mergeUnifiedDailyLog(
       syncedEntry,
@@ -444,6 +513,16 @@ export function DailyCheckInPage({
       setRestingCaloriesStr(toInputStr(existingEntry.restingCalories));
       setCompletedHabits(existingEntry.completedHabits);
       setNotesStr(existingEntry.notes ?? '');
+      setSexCount(existingEntry.sexCount);
+      setMasturbationCount(existingEntry.masturbationCount);
+      setMasturbationTimeHm(existingEntry.masturbationTimeHm ?? '');
+      setPornFree(existingEntry.pornFree);
+      setMorningErection(existingEntry.morningErection);
+      setLibidoScore(existingEntry.libidoScore);
+      setPelvicFloorDone(existingEntry.pelvicFloorDone);
+      setVascularStressors(existingEntry.vascularStressors);
+      setPerformanceHardness(existingEntry.performanceHardness);
+      setPerformanceStamina(existingEntry.performanceStamina);
     } else {
       setWeightStr('');
       setSleepHoursStr('');
@@ -460,6 +539,16 @@ export function DailyCheckInPage({
       setRestingCaloriesStr('');
       setCompletedHabits([]);
       setNotesStr('');
+      setSexCount(undefined);
+      setMasturbationCount(undefined);
+      setMasturbationTimeHm('');
+      setPornFree(undefined);
+      setMorningErection(undefined);
+      setLibidoScore(undefined);
+      setPelvicFloorDone(undefined);
+      setVascularStressors(undefined);
+      setPerformanceHardness(undefined);
+      setPerformanceStamina(undefined);
     }
     setClearedFields(new Set());
 
@@ -481,6 +570,16 @@ export function DailyCheckInPage({
           restingCalories: parseNumInput(toInputStr(existingEntry.restingCalories)),
           completedHabits: existingEntry.completedHabits,
           notes: (existingEntry.notes ?? '').trim() || undefined,
+          sexCount: existingEntry.sexCount,
+          masturbationCount: existingEntry.masturbationCount,
+          masturbationTimeHm: existingEntry.masturbationTimeHm,
+          pornFree: existingEntry.pornFree,
+          morningErection: existingEntry.morningErection,
+          libidoScore: existingEntry.libidoScore,
+          pelvicFloorDone: existingEntry.pelvicFloorDone,
+          vascularStressors: existingEntry.vascularStressors,
+          performanceHardness: existingEntry.performanceHardness,
+          performanceStamina: existingEntry.performanceStamina,
         }
       : {
           date: selectedDate,
@@ -584,6 +683,16 @@ export function DailyCheckInPage({
     restingCaloriesStr,
     completedHabits,
     notesStr,
+    sexCount,
+    masturbationCount,
+    masturbationTimeHm,
+    pornFree,
+    morningErection,
+    libidoScore,
+    pelvicFloorDone,
+    vascularStressors,
+    performanceHardness,
+    performanceStamina,
     clearedFields,
   ]);
 
@@ -1132,6 +1241,19 @@ export function DailyCheckInPage({
       restingCalories: parseNumInput(restingCaloriesStr),
       completedHabits,
       notes: trimmedNotes ? trimmedNotes : undefined,
+      sexCount,
+      masturbationCount,
+      masturbationTimeHm:
+        (masturbationCount ?? 0) > 0 && masturbationTimeHm.trim()
+          ? masturbationTimeHm.trim()
+          : undefined,
+      pornFree,
+      morningErection,
+      libidoScore,
+      pelvicFloorDone,
+      vascularStressors,
+      performanceHardness: (sexCount ?? 0) >= 1 ? performanceHardness : undefined,
+      performanceStamina: (sexCount ?? 0) >= 1 ? performanceStamina : undefined,
     };
 
     const mergedEntry = mergeUnifiedDailyLog(
@@ -2434,6 +2556,372 @@ export function DailyCheckInPage({
               <span className="font-mono tabular-nums">{notesStr.length}/500</span>
             </div>
           </div>
+        </div>
+
+        {/* =============================================================== */}
+        {/* КАРТА 5: Тестостерон, Либидо и Съдова кондиция (винаги видима)  */}
+        {/* =============================================================== */}
+        <div
+          data-testid="card-male-health-checkin"
+          className="rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 pb-2.5">
+            <div className="flex items-center gap-2">
+              <Flame className="h-4 w-4 text-[var(--accent-text)]" aria-hidden="true" />
+              <h2 className="font-display text-base font-bold text-white">
+                Тестостерон, Либидо и Съдова кондиция ({selectedDateBadge.shortContext})
+              </h2>
+            </div>
+            <span className="text-[11px] text-slate-400">
+              Синхронизирано с таб „Тестостерон и Либидо“ · auto-save
+            </span>
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-4">
+            {/* Сутрешна ерекция */}
+            <div>
+              <div className="mb-1.5 text-xs font-medium text-slate-300">
+                Сутрешна ерекция
+              </div>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { value: 'strong', label: 'Силна' },
+                    { value: 'moderate', label: 'Слаба' },
+                    { value: 'none', label: 'Липсва' },
+                  ] as const
+                ).map((opt) => {
+                  const active = morningErection === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      data-testid={`checkin-erection-${opt.value}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        const next = active ? undefined : opt.value;
+                        setMorningErection(next);
+                        markFieldTouched('morningErection', next === undefined);
+                      }}
+                      className={`min-h-[38px] rounded-lg border px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        active
+                          ? opt.value === 'strong'
+                            ? 'border-emerald-400/70 bg-emerald-950/45 text-emerald-200'
+                            : opt.value === 'moderate'
+                              ? 'border-amber-400/70 bg-amber-950/40 text-amber-200'
+                              : 'border-rose-400/70 bg-rose-950/40 text-rose-200'
+                          : 'border-white/12 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Либидо 1-5 */}
+            <div>
+              <div className="mb-1.5 flex items-baseline justify-between text-xs font-medium text-slate-300">
+                <span>Либидо (1–5)</span>
+                <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                  {libidoScore !== undefined ? `${libidoScore}/5` : '—'}
+                </span>
+              </div>
+              <div className="grid grid-cols-5 gap-1.5">
+                {[1, 2, 3, 4, 5].map((lvl) => {
+                  const active = libidoScore === lvl;
+                  return (
+                    <button
+                      key={lvl}
+                      type="button"
+                      data-testid={`checkin-libido-${lvl}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        const next = active ? undefined : lvl;
+                        setLibidoScore(next);
+                        markFieldTouched('libidoScore', next === undefined);
+                      }}
+                      className={`min-h-[38px] rounded-lg border font-mono text-xs font-bold tabular-nums transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          : 'border-white/12 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {lvl}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Секс (0, 1, 2, 3+) */}
+            <div>
+              <div className="mb-1.5 text-xs font-medium text-slate-300">
+                Секс (брой)
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[
+                  { value: 0, label: '0' },
+                  { value: 1, label: '1' },
+                  { value: 2, label: '2' },
+                  { value: 3, label: '3+' },
+                ].map((opt) => {
+                  const active =
+                    sexCount !== undefined &&
+                    (opt.value === 3 ? sexCount >= 3 : sexCount === opt.value);
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      data-testid={`checkin-sex-${opt.value}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setSexCount(opt.value);
+                        markFieldTouched('sexCount', false);
+                        if (opt.value === 0) {
+                          setPerformanceHardness(undefined);
+                          setPerformanceStamina(undefined);
+                          markFieldTouched('performanceHardness', true);
+                          markFieldTouched('performanceStamina', true);
+                        }
+                      }}
+                      className={`min-h-[38px] rounded-lg border font-mono text-xs font-bold tabular-nums transition-colors ${
+                        active
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                          : 'border-white/12 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            {/* Мастурбация (0, 1, 2, 3+) + час */}
+            <div>
+              <div className="mb-1.5 flex items-center justify-between gap-2 text-xs font-medium text-slate-300">
+                <span>Мастурбация</span>
+                {(masturbationCount ?? 0) >= 1 && (
+                  <label className="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                    <span className="sr-only">Час на разтоварване</span>
+                    <input
+                      type="time"
+                      data-testid="checkin-masturbation-time"
+                      value={masturbationTimeHm}
+                      onChange={(e) => {
+                        setMasturbationTimeHm(e.target.value);
+                        markFieldTouched(
+                          'masturbationTimeHm',
+                          e.target.value.trim() === '',
+                        );
+                      }}
+                      className="h-6 rounded border border-white/15 bg-[#141B27] px-1.5 font-mono text-[11px] tabular-nums text-white"
+                    />
+                  </label>
+                )}
+              </div>
+              <div className="grid grid-cols-4 gap-1.5">
+                {[
+                  { value: 0, label: '0' },
+                  { value: 1, label: '1' },
+                  { value: 2, label: '2' },
+                  { value: 3, label: '3+' },
+                ].map((opt) => {
+                  const active =
+                    masturbationCount !== undefined &&
+                    (opt.value === 3
+                      ? masturbationCount >= 3
+                      : masturbationCount === opt.value);
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      data-testid={`checkin-masturbation-${opt.value}`}
+                      aria-pressed={active}
+                      onClick={() => {
+                        setMasturbationCount(opt.value);
+                        markFieldTouched('masturbationCount', false);
+                        if (opt.value >= 1 && !masturbationTimeHm) {
+                          const now = new Date();
+                          const hh = String(now.getHours()).padStart(2, '0');
+                          const mm = String(now.getMinutes()).padStart(2, '0');
+                          setMasturbationTimeHm(`${hh}:${mm}`);
+                          markFieldTouched('masturbationTimeHm', false);
+                        } else if (opt.value === 0) {
+                          setMasturbationTimeHm('');
+                          markFieldTouched('masturbationTimeHm', true);
+                        }
+                      }}
+                      className={`min-h-[38px] rounded-lg border font-mono text-xs font-bold tabular-nums transition-colors ${
+                        active
+                          ? opt.value === 0
+                            ? 'border-emerald-400/60 bg-emerald-950/35 text-emerald-200'
+                            : 'border-amber-400/60 bg-amber-950/35 text-amber-200'
+                          : 'border-white/12 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+
+          {/* Отметки: Без порно, Тазово дъно, Съдови спирачки */}
+          <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-white/8 pt-3">
+            <button
+              type="button"
+              data-testid="checkin-porn-free-toggle"
+              aria-pressed={pornFree !== false}
+              onClick={() => {
+                const next = pornFree === false ? true : false;
+                setPornFree(next);
+                markFieldTouched('pornFree', false);
+              }}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                pornFree !== false
+                  ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-200'
+                  : 'border-rose-500/50 bg-rose-950/35 text-rose-200'
+              }`}
+            >
+              <span>
+                {pornFree !== false
+                  ? 'Без порно / чист допамин'
+                  : 'Отбелязано порно'}
+              </span>
+              {pornFree !== false && (
+                <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="checkin-pelvic-floor-toggle"
+              aria-pressed={Boolean(pelvicFloorDone)}
+              onClick={() => {
+                const next = !pelvicFloorDone;
+                setPelvicFloorDone(next);
+                markFieldTouched('pelvicFloorDone', false);
+              }}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                pelvicFloorDone
+                  ? 'border-emerald-500/45 bg-emerald-950/35 text-emerald-200'
+                  : 'border-white/12 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
+              }`}
+            >
+              <span>Тазово дъно (Kegel / Reverse Kegel)</span>
+              {pelvicFloorDone && (
+                <Check className="h-3.5 w-3.5 text-emerald-300" aria-hidden="true" />
+              )}
+            </button>
+
+            <button
+              type="button"
+              data-testid="checkin-vascular-stressors-toggle"
+              aria-pressed={Boolean(vascularStressors)}
+              onClick={() => {
+                const next = !vascularStressors;
+                setVascularStressors(next);
+                markFieldTouched('vascularStressors', false);
+              }}
+              className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                vascularStressors
+                  ? 'border-rose-500/55 bg-rose-950/40 text-rose-200'
+                  : 'border-white/12 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
+              }`}
+            >
+              <span>Съдови спирачки (алкохол / никотин / силен стрес)</span>
+              {vascularStressors && (
+                <Check className="h-3.5 w-3.5 text-rose-300" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+
+          {/* Условна самооценка след секс (само когато sexCount >= 1) */}
+          {(sexCount ?? 0) >= 1 && (
+            <div
+              data-testid="checkin-post-sex-evaluation"
+              className="mt-3.5 grid grid-cols-1 gap-4 rounded-xl border border-white/10 bg-[#141B27] p-3.5 sm:grid-cols-2"
+            >
+              <div>
+                <div className="mb-1.5 flex items-baseline justify-between text-xs font-semibold text-white">
+                  <span>Самооценка: Твърдост (1–5)</span>
+                  <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                    {performanceHardness !== undefined ? `${performanceHardness}/5` : 'опционално'}
+                  </span>
+                </div>
+                <div className="grid grid-cols-5 gap-1.5">
+                  {[1, 2, 3, 4, 5].map((val) => {
+                    const active = performanceHardness === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        data-testid={`checkin-hardness-${val}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          const next = active ? undefined : val;
+                          setPerformanceHardness(next);
+                          markFieldTouched('performanceHardness', next === undefined);
+                        }}
+                        className={`min-h-[36px] rounded-lg border font-mono text-xs font-bold tabular-nums transition-colors ${
+                          active
+                            ? 'border-emerald-400/70 bg-emerald-950/40 text-emerald-200'
+                            : 'border-white/12 bg-[#0F141F] text-slate-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        {val}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div className="mb-1.5 text-xs font-semibold text-white">
+                  Самооценка: Контрол и издръжливост
+                </div>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {(
+                    [
+                      { value: 'low', label: 'Ниска' },
+                      { value: 'good', label: 'Добра' },
+                      { value: 'peak', label: 'Отлична' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = performanceStamina === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        data-testid={`checkin-stamina-${opt.value}`}
+                        aria-pressed={active}
+                        onClick={() => {
+                          const next = active ? undefined : opt.value;
+                          setPerformanceStamina(next);
+                          markFieldTouched('performanceStamina', next === undefined);
+                        }}
+                        className={`min-h-[36px] rounded-lg border px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                          active
+                            ? opt.value === 'peak'
+                              ? 'border-emerald-400/70 bg-emerald-950/40 text-emerald-200'
+                              : opt.value === 'good'
+                                ? 'border-sky-400/70 bg-sky-950/35 text-sky-200'
+                                : 'border-amber-400/70 bg-amber-950/35 text-amber-200'
+                            : 'border-white/12 bg-[#0F141F] text-slate-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Един голям бутон за запазване най-долу */}

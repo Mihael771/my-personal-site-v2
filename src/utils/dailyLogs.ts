@@ -1,4 +1,11 @@
-import type { DailyBiometricLog, WatchActivityRecord } from '../types/fitness';
+import type {
+  DailyBiometricLog,
+  MaleHealthDatePrepPlan,
+  MaleHealthT60Checklist,
+  MorningErectionQuality,
+  PerformanceStaminaLevel,
+  WatchActivityRecord,
+} from '../types/fitness';
 
 export const DEFAULT_HABIT_ITEMS: string[] = [
   'Креатин',
@@ -223,6 +230,46 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
 
   const watchActivities = sanitizeWatchActivitiesArray(obj.watchActivities);
 
+  const sexCountRaw = clampOptionalNum(obj.sexCount, 0, 20, 0);
+  const sexCount = sexCountRaw !== undefined ? Math.round(sexCountRaw) : undefined;
+  const hasSex = (sexCount ?? 0) >= 1;
+  const sexTimeHm = hasSex ? sanitizeOptionalTimeHm(obj.sexTimeHm) : undefined;
+  const masturbationCountRaw = clampOptionalNum(obj.masturbationCount, 0, 20, 0);
+  const masturbationCount =
+    masturbationCountRaw !== undefined ? Math.round(masturbationCountRaw) : undefined;
+  const masturbationTimeHm =
+    masturbationCount !== undefined && masturbationCount > 0
+      ? sanitizeOptionalTimeHm(obj.masturbationTimeHm)
+      : undefined;
+  const pornFree = typeof obj.pornFree === 'boolean' ? obj.pornFree : undefined;
+  const morningErection: MorningErectionQuality | undefined =
+    obj.morningErection === 'strong' ||
+    obj.morningErection === 'moderate' ||
+    obj.morningErection === 'none'
+      ? obj.morningErection
+      : undefined;
+  const libidoScoreRaw = clampOptionalNum(obj.libidoScore, 1, 5, 0);
+  const libidoScore =
+    libidoScoreRaw !== undefined ? Math.round(libidoScoreRaw) : undefined;
+  const pelvicFloorDone =
+    typeof obj.pelvicFloorDone === 'boolean' ? obj.pelvicFloorDone : undefined;
+  const vascularStressors =
+    typeof obj.vascularStressors === 'boolean' ? obj.vascularStressors : undefined;
+  const performanceHardnessRaw = hasSex
+    ? clampOptionalNum(obj.performanceHardness, 1, 5, 0)
+    : undefined;
+  const performanceHardness =
+    performanceHardnessRaw !== undefined
+      ? Math.round(performanceHardnessRaw)
+      : undefined;
+  const performanceStamina: PerformanceStaminaLevel | undefined =
+    hasSex &&
+    (obj.performanceStamina === 'low' ||
+      obj.performanceStamina === 'good' ||
+      obj.performanceStamina === 'peak')
+      ? obj.performanceStamina
+      : undefined;
+
   return {
     date: obj.date,
     ...(weightKg !== undefined ? { weightKg } : {}),
@@ -245,9 +292,54 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
     ...(restingCalories !== undefined ? { restingCalories } : {}),
     completedHabits,
     ...(cleanNotes !== undefined ? { notes: cleanNotes } : {}),
+    ...(sexCount !== undefined ? { sexCount } : {}),
+    ...(sexTimeHm !== undefined ? { sexTimeHm } : {}),
+    ...(masturbationCount !== undefined ? { masturbationCount } : {}),
+    ...(masturbationTimeHm !== undefined ? { masturbationTimeHm } : {}),
+    ...(pornFree !== undefined ? { pornFree } : {}),
+    ...(morningErection !== undefined ? { morningErection } : {}),
+    ...(libidoScore !== undefined ? { libidoScore } : {}),
+    ...(pelvicFloorDone !== undefined ? { pelvicFloorDone } : {}),
+    ...(vascularStressors !== undefined ? { vascularStressors } : {}),
+    ...(performanceHardness !== undefined ? { performanceHardness } : {}),
+    ...(performanceStamina !== undefined ? { performanceStamina } : {}),
     ...(typeof obj.watchSyncedAt === 'string' && obj.watchSyncedAt.trim()
       ? { watchSyncedAt: obj.watchSyncedAt.trim() }
       : {}),
+    ...(typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+      ? { updatedAt: obj.updatedAt.trim() }
+      : {}),
+  };
+}
+
+export function sanitizeMaleHealthDatePrepPlan(
+  raw: unknown,
+): MaleHealthDatePrepPlan | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Partial<MaleHealthDatePrepPlan>;
+  const targetDate =
+    typeof obj.targetDate === 'string' && isValidYmd(obj.targetDate.trim())
+      ? obj.targetDate.trim()
+      : '';
+  const targetTimeHm = sanitizeOptionalTimeHm(obj.targetTimeHm) ?? '20:00';
+  if (!targetDate) return undefined;
+
+  let t60Checklist: MaleHealthT60Checklist | undefined;
+  if (obj.t60Checklist && typeof obj.t60Checklist === 'object' && !Array.isArray(obj.t60Checklist)) {
+    const rawChecklist = obj.t60Checklist as Partial<MaleHealthT60Checklist>;
+    t60Checklist = {
+      tacticalWindow: Boolean(rawChecklist.tacticalWindow),
+      fluidControl: Boolean(rawChecklist.fluidControl),
+      breathingReset: Boolean(rawChecklist.breathingReset),
+      cleanBloodFlow: Boolean(rawChecklist.cleanBloodFlow),
+    };
+  }
+
+  return {
+    enabled: Boolean(obj.enabled),
+    targetDate,
+    targetTimeHm,
+    ...(t60Checklist ? { t60Checklist } : {}),
     ...(typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
       ? { updatedAt: obj.updatedAt.trim() }
       : {}),
@@ -779,6 +871,17 @@ export function mergePartialDailyLog(
       activeCalories: existing?.activeCalories,
       restingCalories: existing?.restingCalories,
       completedHabits: existing?.completedHabits ?? [],
+      sexCount: draft.sexCount ?? existing?.sexCount,
+      sexTimeHm: draft.sexTimeHm ?? existing?.sexTimeHm,
+      masturbationCount: draft.masturbationCount ?? existing?.masturbationCount,
+      masturbationTimeHm: draft.masturbationTimeHm ?? existing?.masturbationTimeHm,
+      pornFree: draft.pornFree ?? existing?.pornFree,
+      morningErection: draft.morningErection ?? existing?.morningErection,
+      libidoScore: draft.libidoScore ?? existing?.libidoScore,
+      pelvicFloorDone: draft.pelvicFloorDone ?? existing?.pelvicFloorDone,
+      vascularStressors: draft.vascularStressors ?? existing?.vascularStressors,
+      performanceHardness: draft.performanceHardness ?? existing?.performanceHardness,
+      performanceStamina: draft.performanceStamina ?? existing?.performanceStamina,
     };
   }
 
@@ -804,6 +907,17 @@ export function mergePartialDailyLog(
     activeCalories: draft.activeCalories,
     restingCalories: draft.restingCalories,
     completedHabits: draft.completedHabits,
+    sexCount: draft.sexCount ?? existing?.sexCount,
+    sexTimeHm: draft.sexTimeHm ?? existing?.sexTimeHm,
+    masturbationCount: draft.masturbationCount ?? existing?.masturbationCount,
+    masturbationTimeHm: draft.masturbationTimeHm ?? existing?.masturbationTimeHm,
+    pornFree: draft.pornFree ?? existing?.pornFree,
+    morningErection: draft.morningErection ?? existing?.morningErection,
+    libidoScore: draft.libidoScore ?? existing?.libidoScore,
+    pelvicFloorDone: draft.pelvicFloorDone ?? existing?.pelvicFloorDone,
+    vascularStressors: draft.vascularStressors ?? existing?.vascularStressors,
+    performanceHardness: draft.performanceHardness ?? existing?.performanceHardness,
+    performanceStamina: draft.performanceStamina ?? existing?.performanceStamina,
   };
 }
 
@@ -855,6 +969,17 @@ type OptionalDailyLogField =
   | 'activeCalories'
   | 'restingCalories'
   | 'notes'
+  | 'sexCount'
+  | 'sexTimeHm'
+  | 'masturbationCount'
+  | 'masturbationTimeHm'
+  | 'pornFree'
+  | 'morningErection'
+  | 'libidoScore'
+  | 'pelvicFloorDone'
+  | 'vascularStressors'
+  | 'performanceHardness'
+  | 'performanceStamina'
   | 'watchSyncedAt';
 
 export function mergeUnifiedDailyLog(
@@ -876,6 +1001,10 @@ export function mergeUnifiedDailyLog(
     !existing
       ? draft.completedHabits
       : existing.completedHabits;
+
+  const mergedSexCount = pick('sexCount');
+  const mergedMasturbationCount = pick('masturbationCount');
+  const hasSex = (mergedSexCount ?? 0) >= 1;
 
   return {
     date: draft.date,
@@ -899,6 +1028,18 @@ export function mergeUnifiedDailyLog(
     restingCalories: pick('restingCalories'),
     completedHabits: habits,
     notes: pick('notes'),
+    sexCount: mergedSexCount,
+    sexTimeHm: hasSex ? pick('sexTimeHm') : undefined,
+    masturbationCount: mergedMasturbationCount,
+    masturbationTimeHm:
+      (mergedMasturbationCount ?? 0) > 0 ? pick('masturbationTimeHm') : undefined,
+    pornFree: pick('pornFree'),
+    morningErection: pick('morningErection'),
+    libidoScore: pick('libidoScore'),
+    pelvicFloorDone: pick('pelvicFloorDone'),
+    vascularStressors: pick('vascularStressors'),
+    performanceHardness: hasSex ? pick('performanceHardness') : undefined,
+    performanceStamina: hasSex ? pick('performanceStamina') : undefined,
     watchSyncedAt: pick('watchSyncedAt'),
   };
 }
@@ -994,7 +1135,12 @@ export function buildLast7CompletedDaysOverview(params: {
       habitsCount > 0 ||
       Boolean(notes) ||
       (log?.cardioDistanceKm ?? 0) > 0 ||
-      (log?.cardioDurationMinutes ?? 0) > 0;
+      (log?.cardioDurationMinutes ?? 0) > 0 ||
+      log?.morningErection !== undefined ||
+      log?.libidoScore !== undefined ||
+      (log?.sexCount ?? 0) > 0 ||
+      (log?.masturbationCount ?? 0) > 0 ||
+      Boolean(log?.pelvicFloorDone);
     const isComplete = morningFilled && (stepsFilled || caloriesFilled);
 
     const energy = log

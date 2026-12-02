@@ -171,6 +171,25 @@ export interface WatchActivityRecord {
   start_date_local?: string;
 }
 
+export type MorningErectionQuality = 'strong' | 'moderate' | 'none';
+
+export type PerformanceStaminaLevel = 'low' | 'good' | 'peak';
+
+export interface MaleHealthT60Checklist {
+  tacticalWindow: boolean;
+  fluidControl: boolean;
+  breathingReset: boolean;
+  cleanBloodFlow: boolean;
+}
+
+export interface MaleHealthDatePrepPlan {
+  enabled: boolean;
+  targetDate: string; // YYYY-MM-DD
+  targetTimeHm: string; // HH:MM (24h local time)
+  t60Checklist?: MaleHealthT60Checklist;
+  updatedAt?: string;
+}
+
 export interface DailyBiometricLog {
   date: string; // YYYY-MM-DD (1 entry per date)
   weightKg?: number;
@@ -193,6 +212,17 @@ export interface DailyBiometricLog {
   restingCalories?: number; // optional resting/BMR calories (kcal)
   completedHabits: string[];
   notes?: string; // optional short note for the day / workout
+  sexCount?: number; // брой сексуални актове за деня (0, 1, 2, 3+)
+  sexTimeHm?: string; // HH:MM локален час (за обратното броене при 24-48ч възстановяване)
+  masturbationCount?: number; // брой мастурбации за деня (0, 1, 2, 3+)
+  masturbationTimeHm?: string; // HH:MM локален час на разтоварване (за проверка на 3-6 ч прозорец и калибрация)
+  pornFree?: boolean; // отметка „Без порно / чист допамин“
+  morningErection?: MorningErectionQuality; // сутрешна ерекция ('strong' | 'moderate' | 'none')
+  libidoScore?: number; // либидо и сексуална енергия (1–5)
+  pelvicFloorDone?: boolean; // тренировка за тазово дъно (Kegel / Reverse Kegel)
+  vascularStressors?: boolean; // съдови спирачки през деня (алкохол, никотин или силен стрес)
+  performanceHardness?: number; // самооценка твърдост 1–5 (при sexCount >= 1)
+  performanceStamina?: PerformanceStaminaLevel; // самооценка контрол и издръжливост ('low' | 'good' | 'peak') при sexCount >= 1
   watchSyncedAt?: string; // ISO timestamp when synced from Huawei Watch / Intervals.icu
   updatedAt?: string;
 }
@@ -465,6 +495,7 @@ export interface DiaryState {
   analysisManualWeightKg?: number;
   customExerciseMappings?: CustomExerciseMappings;
   userSettings?: UserSettings;
+  datePrepPlan?: MaleHealthDatePrepPlan;
 }
 
 export interface MuscleDefinition {

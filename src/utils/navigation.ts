@@ -8,7 +8,8 @@ export type AppPage =
   | 'analysis'
   | 'goals'
   | 'calendar'
-  | 'history';
+  | 'history'
+  | 'male-health';
 
 export type CoachSubTab =
   | 'readiness'
@@ -56,10 +57,11 @@ export const APP_PAGES: AppPageMeta[] = [
   { id: 'goals', label: 'Цели и съвети', hash: '#/goals' },
   { id: 'calendar', label: 'Календар', hash: '#/calendar' },
   { id: 'history', label: 'История', hash: '#/history' },
+  { id: 'male-health', label: 'Тестостерон и Либидо', hash: '#/male-health' },
 ];
 
 export const MAIN_MENU_ITEMS: Array<{
-  id: 'home' | 'coach' | 'analysis';
+  id: 'home' | 'coach' | 'analysis' | 'male-health';
   emoji: string;
   label: string;
   shortLabel: string;
@@ -85,6 +87,13 @@ export const MAIN_MENU_ITEMS: Array<{
     label: 'Анализи и графики',
     shortLabel: 'Анализи и графики',
     location: { page: 'analysis', analysisSubTab: 'strength-boxing' },
+  },
+  {
+    id: 'male-health',
+    emoji: '🔥',
+    label: 'Тестостерон и Либидо',
+    shortLabel: 'Тестостерон и Либидо',
+    location: { page: 'male-health' },
   },
 ];
 
@@ -349,6 +358,11 @@ export function parsePageFromHash(rawHash: string): AppPage {
     case 'history':
     case 'backup':
       return 'history';
+    case 'male-health':
+    case 'testosterone-libido':
+    case 'testosterone':
+    case 'libido':
+      return 'male-health';
     default:
       return 'checkin';
   }
@@ -421,6 +435,9 @@ export function getLocationLabel(loc: NavLocation): string {
     const cleanSub = ANALYSIS_SUBTAB_LABELS[subKey].replace(/^[^\p{L}]+/u, '').trim();
     return `Анализи > ${cleanSub}`;
   }
+  if (norm.page === 'male-health') {
+    return 'Тестостерон и Либидо';
+  }
   return `Още > ${MORE_PAGE_LABELS[norm.page] ?? norm.page}`;
 }
 
@@ -438,6 +455,17 @@ export function getBreadcrumbsForLocation(loc: NavLocation): BreadcrumbItem[] {
       {
         label: 'Дневен запис',
         location: { page: 'checkin' },
+        isCurrent: true,
+      },
+    ];
+  }
+
+  if (norm.page === 'male-health') {
+    return [
+      { ...homeCrumb, isCurrent: false },
+      {
+        label: '🔥 Тестостерон и Либидо',
+        location: { page: 'male-health' },
         isCurrent: true,
       },
     ];

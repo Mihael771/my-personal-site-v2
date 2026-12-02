@@ -30,6 +30,7 @@ import {
   sanitizeDailyLogsArray,
   sanitizeDailyStepsGoal,
   sanitizeHabitItemsArray,
+  sanitizeMaleHealthDatePrepPlan,
   sanitizeOptionalAnalysisWeight,
   sanitizeSupplementCyclesMap,
 } from './dailyLogs';
@@ -2197,6 +2198,7 @@ export function parseDiaryPayload(rawText: string): {
       candidate.customExerciseMappings,
     );
     const userSettings = sanitizeUserSettings(candidate.userSettings);
+    const datePrepPlan = sanitizeMaleHealthDatePrepPlan(candidate.datePrepPlan);
 
     return {
       ok: true,
@@ -2219,6 +2221,7 @@ export function parseDiaryPayload(rawText: string): {
         ...(analysisManualWeightKg !== undefined ? { analysisManualWeightKg } : {}),
         ...(customExerciseMappings !== undefined ? { customExerciseMappings } : {}),
         ...(userSettings !== undefined ? { userSettings } : {}),
+        ...(datePrepPlan !== undefined ? { datePrepPlan } : {}),
       },
     };
   } catch {

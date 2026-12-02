@@ -8,6 +8,7 @@ import { GoalsSection } from './components/GoalsSection';
 import { HeaderBar } from './components/HeaderBar';
 import { HevyWorkoutsPage } from './components/HevyWorkoutsPage';
 import { IntelligentCoachPage } from './components/IntelligentCoachPage';
+import { MaleHealthTabPage } from './components/MaleHealthTabPage';
 import { ManualBackupBar } from './components/ManualBackupBar';
 import { MuscleGroupCards } from './components/MuscleGroupCards';
 import { MuscleGrowthChart } from './components/MuscleGrowthChart';
@@ -39,6 +40,7 @@ import {
   getLatestDailyWeight,
   sanitizeDailyStepsGoal,
   sanitizeHabitItemsArray,
+  sanitizeMaleHealthDatePrepPlan,
   upsertDailyBiometricLog,
 } from './utils/dailyLogs';
 import {
@@ -71,6 +73,7 @@ import type {
   DiaryState,
   FitnessGoal,
   HevyWorkout,
+  MaleHealthDatePrepPlan,
   MuscleAllocationConfig,
   MuscleGainMode,
   MuscleId,
@@ -1153,6 +1156,19 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSaveDatePrepPlan(plan: MaleHealthDatePrepPlan) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeMaleHealthDatePrepPlan(plan);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { datePrepPlan: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.datePrepPlan;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
   async function handleUpdateHabitItems(nextHabits: string[]) {
     const prevState = stateRef.current;
     const cleaned = sanitizeHabitItemsArray(nextHabits) ?? [];
@@ -1660,6 +1676,19 @@ export default function App() {
             onSaveTargetWeight={handleUpdateTargetWeight}
             onNavigateLocation={(loc) => navigateToLocation(loc)}
             onNavigate={(page) => navigateToPage(page)}
+          />
+        )}
+
+        {activePage === 'male-health' && (
+          <MaleHealthTabPage
+            dailyLogs={state.dailyLogs ?? []}
+            hevyWorkouts={state.hevyWorkouts ?? []}
+            customExerciseMappings={state.customExerciseMappings}
+            bodyWeightKg={latestBodyWeightKg ?? null}
+            dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
+            datePrepPlan={state.datePrepPlan}
+            onSaveDailyLog={handleSaveDailyBiometricLog}
+            onSaveDatePrepPlan={handleSaveDatePrepPlan}
           />
         )}
       </main>
