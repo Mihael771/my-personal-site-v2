@@ -9,7 +9,8 @@ export type AppPage =
   | 'goals'
   | 'calendar'
   | 'history'
-  | 'male-health';
+  | 'male-health'
+  | 'live-coach';
 
 export type CoachSubTab =
   | 'readiness'
@@ -58,10 +59,11 @@ export const APP_PAGES: AppPageMeta[] = [
   { id: 'calendar', label: 'Календар', hash: '#/calendar' },
   { id: 'history', label: 'История', hash: '#/history' },
   { id: 'male-health', label: 'Тестостерон и Либидо', hash: '#/male-health' },
+  { id: 'live-coach', label: 'AI Коуч (Live)', hash: '#/live-coach' },
 ];
 
 export const MAIN_MENU_ITEMS: Array<{
-  id: 'home' | 'coach' | 'analysis' | 'male-health';
+  id: 'home' | 'coach' | 'analysis' | 'male-health' | 'live-coach';
   emoji: string;
   label: string;
   shortLabel: string;
@@ -94,6 +96,13 @@ export const MAIN_MENU_ITEMS: Array<{
     label: 'Тестостерон и Либидо',
     shortLabel: 'Тестостерон и Либидо',
     location: { page: 'male-health' },
+  },
+  {
+    id: 'live-coach',
+    emoji: '💬',
+    label: 'AI Коуч (Live)',
+    shortLabel: 'AI Коуч (Live)',
+    location: { page: 'live-coach' },
   },
 ];
 
@@ -363,6 +372,10 @@ export function parsePageFromHash(rawHash: string): AppPage {
     case 'testosterone':
     case 'libido':
       return 'male-health';
+    case 'live-coach':
+    case 'ai-coach':
+    case 'live':
+      return 'live-coach';
     default:
       return 'checkin';
   }
@@ -438,6 +451,9 @@ export function getLocationLabel(loc: NavLocation): string {
   if (norm.page === 'male-health') {
     return 'Тестостерон и Либидо';
   }
+  if (norm.page === 'live-coach') {
+    return 'AI Коуч (Live)';
+  }
   return `Още > ${MORE_PAGE_LABELS[norm.page] ?? norm.page}`;
 }
 
@@ -466,6 +482,17 @@ export function getBreadcrumbsForLocation(loc: NavLocation): BreadcrumbItem[] {
       {
         label: '🔥 Тестостерон и Либидо',
         location: { page: 'male-health' },
+        isCurrent: true,
+      },
+    ];
+  }
+
+  if (norm.page === 'live-coach') {
+    return [
+      { ...homeCrumb, isCurrent: false },
+      {
+        label: '💬 AI Коуч (Live)',
+        location: { page: 'live-coach' },
         isCurrent: true,
       },
     ];

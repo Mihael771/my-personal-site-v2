@@ -8,6 +8,7 @@ import { GoalsSection } from './components/GoalsSection';
 import { HeaderBar } from './components/HeaderBar';
 import { HevyWorkoutsPage } from './components/HevyWorkoutsPage';
 import { IntelligentCoachPage } from './components/IntelligentCoachPage';
+import { LiveCoachPage } from './components/LiveCoachPage';
 import { MaleHealthTabPage } from './components/MaleHealthTabPage';
 import { ManualBackupBar } from './components/ManualBackupBar';
 import { MuscleGroupCards } from './components/MuscleGroupCards';
@@ -78,11 +79,16 @@ import type {
   MuscleGainMode,
   MuscleId,
   RecoveryMode,
+  SavedCoachProtocol,
   SupplementCycleConfig,
   ThemeAccent,
   TrainingGoalPhase,
   UserProfile,
 } from './types/fitness';
+import {
+  sanitizeGeminiApiKey,
+  sanitizeSavedCoachProtocols,
+} from './utils/liveAiCoach';
 import {
   DEFAULT_SLEEP_HOURS,
   MUSCLE_GROUPS,
@@ -1213,6 +1219,9 @@ export default function App() {
       ...(prevSettings.intervalsApiKey
         ? { intervalsApiKey: prevSettings.intervalsApiKey }
         : {}),
+      ...(prevSettings.geminiApiKey
+        ? { geminiApiKey: prevSettings.geminiApiKey }
+        : {}),
       ...(prevSettings.targetWeight !== undefined
         ? { targetWeight: prevSettings.targetWeight }
         : {}),
@@ -1232,6 +1241,9 @@ export default function App() {
     const nextSettings = {
       goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
       ...(cleanedKey ? { intervalsApiKey: cleanedKey } : {}),
+      ...(prevSettings.geminiApiKey
+        ? { geminiApiKey: prevSettings.geminiApiKey }
+        : {}),
       ...(prevSettings.targetWeight !== undefined
         ? { targetWeight: prevSettings.targetWeight }
         : {}),
@@ -1255,6 +1267,9 @@ export default function App() {
       ...(prevSettings.intervalsApiKey
         ? { intervalsApiKey: prevSettings.intervalsApiKey }
         : {}),
+      ...(prevSettings.geminiApiKey
+        ? { geminiApiKey: prevSettings.geminiApiKey }
+        : {}),
       ...(cleaned !== undefined ? { targetWeight: cleaned } : {}),
       ...(prevSettings.subPriorities && prevSettings.subPriorities.length > 0
         ? { subPriorities: prevSettings.subPriorities }
@@ -1264,6 +1279,61 @@ export default function App() {
       ...prevState,
       userSettings: nextSettings,
     };
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveGeminiApiKey(nextKey: string) {
+    const prevState = stateRef.current;
+    const cleanedKey = sanitizeGeminiApiKey(nextKey);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleanedKey ? { geminiApiKey: cleanedKey } : {}),
+    };
+    if (!cleanedKey) {
+      delete nextState.geminiApiKey;
+    }
+    if (nextState.userSettings) {
+      const nextUserSettings = { ...nextState.userSettings };
+      if (cleanedKey) {
+        nextUserSettings.geminiApiKey = cleanedKey;
+      } else {
+        delete nextUserSettings.geminiApiKey;
+      }
+      nextState.userSettings = nextUserSettings;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveCoachProtocol(protocol: SavedCoachProtocol) {
+    const prevState = stateRef.current;
+    const merged = [
+      protocol,
+      ...(prevState.savedCoachProtocols ?? []).filter((p) => p.id !== protocol.id),
+    ];
+    const cleaned = sanitizeSavedCoachProtocols(merged);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { savedCoachProtocols: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.savedCoachProtocols;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleDeleteCoachProtocol(protocolId: string) {
+    const prevState = stateRef.current;
+    const remaining = (prevState.savedCoachProtocols ?? []).filter(
+      (p) => p.id !== protocolId,
+    );
+    const cleaned = sanitizeSavedCoachProtocols(remaining);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { savedCoachProtocols: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.savedCoachProtocols;
+    }
     await persistFullStateWithRollback(nextState);
   }
 
@@ -1689,6 +1759,20 @@ export default function App() {
             datePrepPlan={state.datePrepPlan}
             onSaveDailyLog={handleSaveDailyBiometricLog}
             onSaveDatePrepPlan={handleSaveDatePrepPlan}
+          />
+        )}
+
+        {activePage === 'live-coach' && (
+          <LiveCoachPage
+            dailyLogs={state.dailyLogs ?? []}
+            hevyWorkouts={state.hevyWorkouts ?? []}
+            geminiApiKey={
+              state.geminiApiKey ?? state.userSettings?.geminiApiKey ?? ''
+            }
+            savedProtocols={state.savedCoachProtocols ?? []}
+            onSaveGeminiApiKey={handleSaveGeminiApiKey}
+            onSaveProtocol={handleSaveCoachProtocol}
+            onDeleteProtocol={handleDeleteCoachProtocol}
           />
         )}
       </main>

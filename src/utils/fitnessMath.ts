@@ -37,6 +37,10 @@ import {
 import { sanitizeCustomExerciseMappings } from './exerciseMuscleEngine';
 import { sanitizeUserSettings } from './hiddenProgressAndEnvironment';
 import { sanitizeHevyWorkoutsArray } from './hevyParser';
+import {
+  sanitizeGeminiApiKey,
+  sanitizeSavedCoachProtocols,
+} from './liveAiCoach';
 
 export const MUSCLE_GROUPS: MuscleDefinition[] = [
   {
@@ -2199,6 +2203,12 @@ export function parseDiaryPayload(rawText: string): {
     );
     const userSettings = sanitizeUserSettings(candidate.userSettings);
     const datePrepPlan = sanitizeMaleHealthDatePrepPlan(candidate.datePrepPlan);
+    const geminiApiKey =
+      sanitizeGeminiApiKey(candidate.geminiApiKey) ??
+      sanitizeGeminiApiKey(userSettings?.geminiApiKey);
+    const savedCoachProtocols = sanitizeSavedCoachProtocols(
+      candidate.savedCoachProtocols,
+    );
 
     return {
       ok: true,
@@ -2222,6 +2232,8 @@ export function parseDiaryPayload(rawText: string): {
         ...(customExerciseMappings !== undefined ? { customExerciseMappings } : {}),
         ...(userSettings !== undefined ? { userSettings } : {}),
         ...(datePrepPlan !== undefined ? { datePrepPlan } : {}),
+        ...(geminiApiKey !== undefined ? { geminiApiKey } : {}),
+        ...(savedCoachProtocols !== undefined ? { savedCoachProtocols } : {}),
       },
     };
   } catch {

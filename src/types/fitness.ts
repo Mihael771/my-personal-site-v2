@@ -136,6 +136,7 @@ export type TodayScenarioId =
 export interface UserSettings {
   goal: TrainingGoalPhase;
   intervalsApiKey?: string;
+  geminiApiKey?: string;
   targetWeight?: number;
   subPriorities?: CoachSubPriority[];
 }
@@ -479,6 +480,22 @@ export interface CustomExerciseMapping {
 
 export type CustomExerciseMappings = Record<string, CustomExerciseMapping>;
 
+export type LiveAiCoachMode = 'training' | 'lover' | 'recovery' | 'research';
+
+export interface LiveAiCoachSource {
+  title: string;
+  uri: string;
+}
+
+export interface SavedCoachProtocol {
+  id: string;
+  date: string;
+  mode: LiveAiCoachMode;
+  question: string;
+  answer: string;
+  sources?: LiveAiCoachSource[];
+}
+
 export interface DiaryState {
   profile: UserProfile;
   themeAccent: ThemeAccent;
@@ -499,6 +516,8 @@ export interface DiaryState {
   customExerciseMappings?: CustomExerciseMappings;
   userSettings?: UserSettings;
   datePrepPlan?: MaleHealthDatePrepPlan;
+  geminiApiKey?: string;
+  savedCoachProtocols?: SavedCoachProtocol[];
 }
 
 export interface MuscleDefinition {

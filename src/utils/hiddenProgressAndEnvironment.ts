@@ -192,6 +192,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | undefined {
   const obj = raw as {
     goal?: unknown;
     intervalsApiKey?: unknown;
+    geminiApiKey?: unknown;
     targetWeight?: unknown;
     subPriorities?: unknown;
   };
@@ -200,11 +201,16 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | undefined {
     typeof obj.intervalsApiKey === 'string' && obj.intervalsApiKey.trim()
       ? obj.intervalsApiKey.trim().slice(0, 200)
       : undefined;
+  const geminiApiKey =
+    typeof obj.geminiApiKey === 'string' && obj.geminiApiKey.trim()
+      ? obj.geminiApiKey.trim().slice(0, 256)
+      : undefined;
   const targetWeight = sanitizeTargetWeight(obj.targetWeight);
   const subPriorities = sanitizeSubPriorities(obj.subPriorities);
   if (
     !goal &&
     !intervalsApiKey &&
+    !geminiApiKey &&
     targetWeight === undefined &&
     subPriorities === undefined
   ) {
@@ -213,6 +219,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | undefined {
   return {
     goal: goal ?? DEFAULT_TRAINING_GOAL,
     ...(intervalsApiKey ? { intervalsApiKey } : {}),
+    ...(geminiApiKey ? { geminiApiKey } : {}),
     ...(targetWeight !== undefined ? { targetWeight } : {}),
     ...(subPriorities !== undefined ? { subPriorities } : {}),
   };

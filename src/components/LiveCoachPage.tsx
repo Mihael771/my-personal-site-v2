@@ -1,0 +1,1251 @@
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Bookmark,
+  BookmarkCheck,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Database,
+  ExternalLink,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
+  Loader2,
+  MessageSquare,
+  RotateCcw,
+  Search,
+  Send,
+  Square,
+  Trash2,
+} from 'lucide-react';
+import type {
+  DailyBiometricLog,
+  HevyWorkout,
+  LiveAiCoachMode,
+  LiveAiCoachSource,
+  SavedCoachProtocol,
+} from '../types/fitness';
+import {
+  askLiveAiCoach,
+  buildUserBiometricContext,
+  type LiveAiCoachHistoryMessage,
+} from '../utils/liveAiCoach';
+
+interface LiveCoachPageProps {
+  dailyLogs: DailyBiometricLog[];
+  hevyWorkouts: HevyWorkout[];
+  geminiApiKey: string;
+  savedProtocols: SavedCoachProtocol[];
+  onSaveGeminiApiKey: (nextKey: string) => Promise<void>;
+  onSaveProtocol: (protocol: SavedCoachProtocol) => Promise<void>;
+  onDeleteProtocol: (protocolId: string) => Promise<void>;
+}
+
+interface ChatTurn {
+  id: string;
+  role: 'user' | 'model';
+  mode: LiveAiCoachMode;
+  text: string;
+  question?: string;
+  sources?: LiveAiCoachSource[];
+  timestampHm: string;
+  usedBiometrics?: boolean;
+}
+
+interface ModeDefinition {
+  id: LiveAiCoachMode;
+  label: string;
+  shortDesc: string;
+  starters: string[];
+}
+
+const COACH_MODES: ModeDefinition[] = [
+  {
+    id: 'training',
+    label: 'Сила & Хипертрофия',
+    shortDesc: 'Програмиране, обем, биомеханика и Hevy прогресия',
+    starters: [
+      'Оптимизирай следващата ми тренировка според Hevy и HRV',
+      'Имам ли признаци на ЦНС преумора?',
+      'Най-добри научно доказани упражнения за изоставаща група',
+    ],
+  },
+  {
+    id: 'lover',
+    label: 'Любовник & Издръжливост',
+    shortDesc: 'Кръвоток, тазово дъно, издръжливост и контрол на НС',
+    starters: [
+      'Пълен протокол за максимална издръжливост довечера',
+      'Как тренировките ми тази седмица влияят на ерекцията и кръвотока?',
+      'Техники за контрол на възбудата и тазовото дъно',
+    ],
+  },
+  {
+    id: 'recovery',
+    label: 'Сън, Хранене & Хормони',
+    shortDesc: 'Deep/REM сън, циркаден ритъм, тестостерон и ЦНС',
+    starters: [
+      'Как да вдигна Deep съня и сутрешния тестостерон?',
+      'Кои добавки реално работят според последните проучвания?',
+    ],
+  },
+  {
+    id: 'research',
+    label: 'Научно търсене',
+    shortDesc: 'Проверка на проучвания, мета-анализи и митове онлайн',
+    starters: [
+      'Какво показват последните мета-анализи за креатин, цитрулин и магнезий?',
+      'Провери научно: влияе ли въздържанието от 5–7 дни реално върху тестостерона?',
+      'Оптимален седмичен обем за хипертрофия според последните проучвания',
+    ],
+  },
+];
+
+const MODE_LABEL_MAP: Record<LiveAiCoachMode, string> = {
+  training: 'Сила & Хипертрофия',
+  lover: 'Любовник & Издръжливост',
+  recovery: 'Сън, Хранене & Хормони',
+  research: 'Научно търсене',
+};
+
+function getCurrentTimeHm(): string {
+  const now = new Date();
+  return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+}
+
+function getLocalTodayIso(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate(),
+  ).padStart(2, '0')}`;
+}
+
+function extractHostname(uri: string): string {
+  try {
+    return new URL(uri).hostname.replace(/^www\./, '');
+  } catch {
+    return uri;
+  }
+}
+
+function renderInlineBold(text: string) {
+  const parts = text.split(/(\*\*[^*]+\*\*)/g);
+  return parts.map((part, idx) => {
+    if (part.startsWith('**') && part.endsWith('**') && part.length > 4) {
+      return (
+        <strong key={idx} className="font-semibold text-white">
+          {part.slice(2, -2)}
+        </strong>
+      );
+    }
+    return <Fragment key={idx}>{part}</Fragment>;
+  });
+}
+
+function FormattedAnswer({ text }: { text: string }) {
+  const blocks = useMemo(() => {
+    const lines = text.replace(/\r\n/g, '\n').split('\n');
+    const result: Array<
+      | { type: 'heading'; content: string }
+      | { type: 'list'; ordered: boolean; items: string[] }
+      | { type: 'paragraph'; content: string }
+    > = [];
+
+    let listBuffer: { ordered: boolean; items: string[] } | null = null;
+    let paraBuffer: string[] = [];
+
+    const flushPara = () => {
+      if (paraBuffer.length > 0) {
+        result.push({ type: 'paragraph', content: paraBuffer.join(' ') });
+        paraBuffer = [];
+      }
+    };
+
+    const flushList = () => {
+      if (listBuffer && listBuffer.items.length > 0) {
+        result.push({ type: 'list', ...listBuffer });
+        listBuffer = null;
+      }
+    };
+
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) {
+        flushPara();
+        flushList();
+        continue;
+      }
+
+      const headingMatch = /^#{1,4}\s+(.+)$/.exec(line);
+      if (headingMatch) {
+        flushPara();
+        flushList();
+        result.push({ type: 'heading', content: headingMatch[1].trim() });
+        continue;
+      }
+
+      const bulletMatch = /^[-*•]\s+(.+)$/.exec(line);
+      if (bulletMatch) {
+        flushPara();
+        if (!listBuffer || listBuffer.ordered) {
+          flushList();
+          listBuffer = { ordered: false, items: [] };
+        }
+        listBuffer.items.push(bulletMatch[1].trim());
+        continue;
+      }
+
+      const orderedMatch = /^\d+[.)]\s+(.+)$/.exec(line);
+      if (orderedMatch) {
+        flushPara();
+        if (!listBuffer || !listBuffer.ordered) {
+          flushList();
+          listBuffer = { ordered: true, items: [] };
+        }
+        listBuffer.items.push(orderedMatch[1].trim());
+        continue;
+      }
+
+      flushList();
+      paraBuffer.push(line);
+    }
+
+    flushPara();
+    flushList();
+    return result;
+  }, [text]);
+
+  return (
+    <div className="space-y-3 text-[15px] leading-relaxed text-slate-200 max-w-[74ch]">
+      {blocks.map((block, idx) => {
+        if (block.type === 'heading') {
+          return (
+            <h4
+              key={idx}
+              className="pt-1 text-base font-semibold tracking-tight text-white"
+            >
+              {renderInlineBold(block.content)}
+            </h4>
+          );
+        }
+        if (block.type === 'list') {
+          if (block.ordered) {
+            return (
+              <ol
+                key={idx}
+                className="list-decimal space-y-1.5 pl-5 text-slate-200 marker:text-slate-400"
+              >
+                {block.items.map((item, i) => (
+                  <li key={i} className="pl-1">
+                    {renderInlineBold(item)}
+                  </li>
+                ))}
+              </ol>
+            );
+          }
+          return (
+            <ul
+              key={idx}
+              className="list-disc space-y-1.5 pl-5 text-slate-200 marker:text-slate-500"
+            >
+              {block.items.map((item, i) => (
+                <li key={i} className="pl-1">
+                  {renderInlineBold(item)}
+                </li>
+              ))}
+            </ul>
+          );
+        }
+        return (
+          <p key={idx} className="text-slate-200">
+            {renderInlineBold(block.content)}
+          </p>
+        );
+      })}
+    </div>
+  );
+}
+
+export function LiveCoachPage({
+  dailyLogs,
+  hevyWorkouts,
+  geminiApiKey,
+  savedProtocols,
+  onSaveGeminiApiKey,
+  onSaveProtocol,
+  onDeleteProtocol,
+}: LiveCoachPageProps) {
+  const [activeMode, setActiveMode] = useState<LiveAiCoachMode>('training');
+  const [activeView, setActiveView] = useState<'chat' | 'saved'>('chat');
+
+  const [apiPanelOpen, setApiPanelOpen] = useState(false);
+  const [apiKeyDraft, setApiKeyDraft] = useState(geminiApiKey);
+  const [showKeyValue, setShowKeyValue] = useState(false);
+  const [apiKeySaving, setApiKeySaving] = useState(false);
+  const [apiKeyFeedback, setApiKeyFeedback] = useState<string | null>(null);
+
+  const [contextOpen, setContextOpen] = useState(false);
+  const [includeBiometrics, setIncludeBiometrics] = useState(true);
+
+  const [messages, setMessages] = useState<ChatTurn[]>([]);
+  const [questionInput, setQuestionInput] = useState('');
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+
+  const [savingMessageId, setSavingMessageId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const [protocolSearch, setProtocolSearch] = useState('');
+  const [protocolModeFilter, setProtocolModeFilter] = useState<
+    'all' | LiveAiCoachMode
+  >('all');
+  const [deletingProtocolId, setDeletingProtocolId] = useState<string | null>(
+    null,
+  );
+
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  useEffect(() => {
+    setApiKeyDraft(geminiApiKey);
+  }, [geminiApiKey]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (messages.length > 0 && activeView === 'chat') {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    }
+  }, [messages.length, isLoading, activeView]);
+
+  const currentModeDef = useMemo(
+    () => COACH_MODES.find((m) => m.id === activeMode) ?? COACH_MODES[0],
+    [activeMode],
+  );
+
+  const biometricContextPreview = useMemo(
+    () => buildUserBiometricContext(dailyLogs, hevyWorkouts),
+    [dailyLogs, hevyWorkouts],
+  );
+
+  const hasApiKey = geminiApiKey.trim().length > 0;
+
+  const savedKeysSet = useMemo(() => {
+    const set = new Set<string>();
+    for (const p of savedProtocols) {
+      set.add(`${p.mode}::${p.question.trim()}::${p.answer.trim().slice(0, 120)}`);
+    }
+    return set;
+  }, [savedProtocols]);
+
+  const filteredProtocols = useMemo(() => {
+    const query = protocolSearch.trim().toLowerCase();
+    return savedProtocols.filter((item) => {
+      if (protocolModeFilter !== 'all' && item.mode !== protocolModeFilter) {
+        return false;
+      }
+      if (!query) return true;
+      const inQuestion = item.question.toLowerCase().includes(query);
+      const inAnswer = item.answer.toLowerCase().includes(query);
+      const inMode = MODE_LABEL_MAP[item.mode].toLowerCase().includes(query);
+      const inDate = item.date.toLowerCase().includes(query);
+      const inSources = (item.sources ?? []).some(
+        (s) =>
+          s.title.toLowerCase().includes(query) ||
+          s.uri.toLowerCase().includes(query),
+      );
+      return inQuestion || inAnswer || inMode || inDate || inSources;
+    });
+  }, [savedProtocols, protocolSearch, protocolModeFilter]);
+
+  async function handleSaveKeySubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setApiKeySaving(true);
+    setApiKeyFeedback(null);
+    try {
+      await onSaveGeminiApiKey(apiKeyDraft.trim());
+      setApiKeyFeedback(
+        apiKeyDraft.trim()
+          ? 'API ключът е запазен в database.json.'
+          : 'API ключът е изчистен.',
+      );
+      if (apiKeyDraft.trim()) {
+        setErrorMessage(null);
+      }
+    } catch {
+      setApiKeyFeedback('Грешка при запис на API ключа.');
+    } finally {
+      setApiKeySaving(false);
+    }
+  }
+
+  async function handleClearKey() {
+    setApiKeyDraft('');
+    setApiKeySaving(true);
+    setApiKeyFeedback(null);
+    try {
+      await onSaveGeminiApiKey('');
+      setApiKeyFeedback('API ключът е премахнат.');
+    } catch {
+      setApiKeyFeedback('Грешка при изчистване на ключа.');
+    } finally {
+      setApiKeySaving(false);
+    }
+  }
+
+  async function sendQuestion(rawQuestion: string) {
+    const cleanQuestion = rawQuestion.trim();
+    if (!cleanQuestion || isLoading) return;
+
+    if (!hasApiKey) {
+      setQuestionInput(cleanQuestion);
+      setApiPanelOpen(true);
+      setErrorMessage(
+        'Въведи своя безплатен Gemini API ключ от бутона „API Ключ“ горе, за да изпратиш въпроса.',
+      );
+      return;
+    }
+
+    setErrorMessage(null);
+    setActiveView('chat');
+    setQuestionInput('');
+
+    const userTurnId = `user_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const userTurn: ChatTurn = {
+      id: userTurnId,
+      role: 'user',
+      mode: activeMode,
+      text: cleanQuestion,
+      timestampHm: getCurrentTimeHm(),
+    };
+
+    const historyForApi: LiveAiCoachHistoryMessage[] = messages.map((m) => ({
+      role: m.role,
+      text: m.text,
+    }));
+
+    setMessages((prev) => [...prev, userTurn]);
+    setIsLoading(true);
+
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+
+    try {
+      const result = await askLiveAiCoach({
+        apiKey: geminiApiKey,
+        mode: activeMode,
+        question: cleanQuestion,
+        history: historyForApi,
+        dailyLogs: includeBiometrics ? dailyLogs : [],
+        hevyWorkouts: includeBiometrics ? hevyWorkouts : [],
+        includeBiometricContext: includeBiometrics,
+        signal: controller.signal,
+      });
+
+      const assistantTurn: ChatTurn = {
+        id: `model_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        role: 'model',
+        mode: activeMode,
+        text: result.answer,
+        question: cleanQuestion,
+        sources: result.sources,
+        timestampHm: getCurrentTimeHm(),
+        usedBiometrics: includeBiometrics,
+      };
+      setMessages((prev) => [...prev, assistantTurn]);
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Неуспешна връзка с AI коуча. Опитай отново.';
+      setErrorMessage(msg);
+    } finally {
+      abortControllerRef.current = null;
+      setIsLoading(false);
+    }
+  }
+
+  function handleStopGeneration() {
+    abortControllerRef.current?.abort();
+  }
+
+  function handleFormSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    void sendQuestion(questionInput);
+  }
+
+  function handleTextareaKeyDown(e: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      void sendQuestion(questionInput);
+    }
+  }
+
+  function isTurnAlreadySaved(turn: ChatTurn): boolean {
+    if (turn.role !== 'model') return false;
+    const key = `${turn.mode}::${(turn.question ?? '').trim()}::${turn.text
+      .trim()
+      .slice(0, 120)}`;
+    return savedKeysSet.has(key);
+  }
+
+  async function handleSaveTurnAsProtocol(turn: ChatTurn) {
+    if (turn.role !== 'model' || isTurnAlreadySaved(turn)) return;
+    setSavingMessageId(turn.id);
+    try {
+      const protocol: SavedCoachProtocol = {
+        id: `proto_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        date: getLocalTodayIso(),
+        mode: turn.mode,
+        question: turn.question ?? 'Консултация с AI Коуч',
+        answer: turn.text,
+        ...(turn.sources && turn.sources.length > 0
+          ? { sources: turn.sources }
+          : {}),
+      };
+      await onSaveProtocol(protocol);
+    } catch {
+      setErrorMessage('Неуспешно запазване на протокола в database.json.');
+    } finally {
+      setSavingMessageId(null);
+    }
+  }
+
+  async function handleCopyText(id: string, text: string) {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedId(id);
+      window.setTimeout(() => {
+        setCopiedId((curr) => (curr === id ? null : curr));
+      }, 1800);
+    } catch {
+      // Ignore clipboard failures in restricted environments
+    }
+  }
+
+  async function handleDeleteSavedProtocol(id: string) {
+    setDeletingProtocolId(id);
+    try {
+      await onDeleteProtocol(id);
+    } finally {
+      setDeletingProtocolId(null);
+    }
+  }
+
+  return (
+    <section className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8">
+      {/* Заглавие, статус на интернет търсене и API ключ */}
+      <div className="flex flex-col gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
+        <div className="space-y-1.5">
+          <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+            AI Коуч (Live)
+          </h1>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
+            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
+              <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Интернет търсене: АКТИВНО (Google Search)</span>
+            </span>
+            <span aria-hidden="true" className="text-slate-600">
+              ·
+            </span>
+            <span>{currentModeDef.shortDesc}</span>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            data-testid="live-coach-api-key-toggle"
+            onClick={() => {
+              setApiPanelOpen((prev) => !prev);
+              setApiKeyFeedback(null);
+            }}
+            aria-expanded={apiPanelOpen}
+            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+              hasApiKey
+                ? 'border-white/15 bg-[#131924] text-slate-100 hover:border-white/30'
+                : 'border-amber-500/45 bg-amber-950/35 text-amber-200 hover:border-amber-400'
+            }`}
+          >
+            <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>{hasApiKey ? 'API Ключ · Настроен' : 'API Ключ'}</span>
+          </button>
+
+          {messages.length > 0 && activeView === 'chat' && (
+            <button
+              type="button"
+              onClick={() => {
+                abortControllerRef.current?.abort();
+                setMessages([]);
+                setErrorMessage(null);
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/12 bg-[#131924] px-3.5 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+            >
+              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Нов разговор</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Сгъваем панел за Gemini API ключ */}
+      {apiPanelOpen && (
+        <div
+          data-testid="live-coach-api-panel"
+          className="mt-4 rounded-xl border border-white/12 bg-[#0F141F] p-5"
+        >
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="space-y-1.5 max-w-xl">
+              <h2 className="text-sm font-semibold text-white">
+                Настройка на безплатен Gemini API ключ
+              </h2>
+              <p className="text-xs leading-relaxed text-slate-400">
+                1. Отвори{' '}
+                <a
+                  href="https://aistudio.google.com/apikey"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 font-medium text-[var(--accent-text)] underline decoration-white/25 underline-offset-2 hover:text-white"
+                >
+                  <span>Google AI Studio → Get API key</span>
+                  <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                </a>
+                . 2. Натисни „Create API key“ и копирай ключа. 3. Постави го тук —
+                запазва се автоматично в твоя локален{' '}
+                <code className="font-mono text-slate-300">database.json</code>.
+              </p>
+            </div>
+
+            <form
+              onSubmit={handleSaveKeySubmit}
+              className="flex w-full flex-col gap-2 sm:flex-row sm:items-center lg:max-w-lg"
+            >
+              <div className="relative flex-1">
+                <input
+                  type={showKeyValue ? 'text' : 'password'}
+                  value={apiKeyDraft}
+                  onChange={(e) => setApiKeyDraft(e.target.value)}
+                  placeholder="AIzaSy..."
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-label="Gemini API ключ"
+                  className="h-10 w-full rounded-lg border border-white/15 bg-[#131924] pl-3 pr-10 font-mono text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowKeyValue((v) => !v)}
+                  aria-label={showKeyValue ? 'Скрий ключа' : 'Покажи ключа'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 rounded p-1.5 text-slate-400 hover:text-white"
+                >
+                  {showKeyValue ? (
+                    <EyeOff className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  disabled={apiKeySaving}
+                  className="inline-flex h-10 items-center justify-center rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {apiKeySaving ? 'Запис…' : 'Запази ключ'}
+                </button>
+                {hasApiKey && (
+                  <button
+                    type="button"
+                    onClick={handleClearKey}
+                    disabled={apiKeySaving}
+                    className="inline-flex h-10 items-center justify-center rounded-lg border border-white/12 bg-[#131924] px-3 text-xs font-medium text-slate-300 transition-colors hover:border-rose-500/40 hover:text-rose-200 whitespace-nowrap shrink-0"
+                  >
+                    Изчисти
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+
+          {apiKeyFeedback && (
+            <p className="mt-3 text-xs font-medium text-emerald-300">
+              {apiKeyFeedback}
+            </p>
+          )}
+        </div>
+      )}
+
+      {/* Горен ред с 4-те режима + превключвател Чат / Запазени протоколи */}
+      <div className="mt-5 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
+        <div
+          role="tablist"
+          aria-label="Режим на AI коуча"
+          className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-[#0F141F] p-1.5"
+        >
+          {COACH_MODES.map((modeDef) => {
+            const active = activeMode === modeDef.id;
+            return (
+              <button
+                key={modeDef.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                data-testid={`live-coach-mode-${modeDef.id}`}
+                onClick={() => {
+                  setActiveMode(modeDef.id);
+                  setActiveView('chat');
+                }}
+                className={`min-h-[40px] flex-1 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 sm:flex-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  active
+                    ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                    : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                }`}
+              >
+                {modeDef.label}
+              </button>
+            );
+          })}
+        </div>
+
+        <div
+          role="tablist"
+          aria-label="Изглед на раздела"
+          className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#0F141F] p-1.5 self-start xl:self-auto"
+        >
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === 'chat'}
+            data-testid="live-coach-tab-chat"
+            onClick={() => setActiveView('chat')}
+            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+              activeView === 'chat'
+                ? 'bg-white/10 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Чат на живо</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeView === 'saved'}
+            data-testid="live-coach-tab-saved"
+            onClick={() => setActiveView('saved')}
+            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+              activeView === 'saved'
+                ? 'bg-white/10 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Bookmark className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Запазени протоколи ({savedProtocols.length})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Сгъваем преглед: Какви твои данни вижда коучът днес */}
+      <div className="mt-4 rounded-xl border border-white/10 bg-[#0F141F]">
+        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+          <button
+            type="button"
+            data-testid="live-coach-context-toggle"
+            aria-expanded={contextOpen}
+            onClick={() => setContextOpen((prev) => !prev)}
+            className="inline-flex min-h-[36px] items-center gap-2 text-left text-xs font-semibold text-slate-200 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-md"
+          >
+            <Database
+              className="h-4 w-4 text-[var(--accent-text)] shrink-0"
+              aria-hidden="true"
+            />
+            <span>Какви твои данни вижда коучът днес</span>
+            {contextOpen ? (
+              <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
+            ) : (
+              <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
+            )}
+          </button>
+
+          <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2.5 text-xs text-slate-300 select-none">
+            <input
+              type="checkbox"
+              data-testid="live-coach-include-data-toggle"
+              checked={includeBiometrics}
+              onChange={(e) => setIncludeBiometrics(e.target.checked)}
+              className="h-4 w-4 rounded border-white/25 bg-[#131924] accent-[var(--accent)]"
+            />
+            <span className="font-medium">
+              Включи моите данни от базата
+            </span>
+          </label>
+        </div>
+
+        {contextOpen && (
+          <div className="border-t border-white/[0.08] px-4 py-4 sm:px-5">
+            {!includeBiometrics && (
+              <p className="mb-3 text-xs font-medium text-amber-300">
+                Превключвателят е изключен — при следващия въпрос коучът няма да
+                получава тези лични биометрични данни.
+              </p>
+            )}
+            <pre
+              className={`overflow-x-auto whitespace-pre-wrap font-mono text-xs leading-relaxed tabular-nums ${
+                includeBiometrics ? 'text-slate-300' : 'text-slate-500'
+              }`}
+            >
+              {biometricContextPreview}
+            </pre>
+          </div>
+        )}
+      </div>
+
+      {/* Основна работна област: Чат на живо */}
+      {activeView === 'chat' && (
+        <div className="mt-5 space-y-5">
+          {/* Бързи стартови въпроси според активния режим */}
+          <div className="space-y-2.5">
+            <div className="flex items-center justify-between text-xs text-slate-400">
+              <span>
+                Бързи въпроси ·{' '}
+                <span className="font-medium text-slate-200">
+                  {currentModeDef.label}
+                </span>
+              </span>
+            </div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+              {currentModeDef.starters.map((promptText) => (
+                <button
+                  key={promptText}
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => void sendQuestion(promptText)}
+                  className="min-h-[44px] rounded-xl border border-white/10 bg-[#0F141F] px-4 py-3 text-left text-xs font-medium leading-snug text-slate-200 transition-colors hover:border-[var(--accent)]/60 hover:bg-[#131924] hover:text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+                >
+                  {promptText}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* Чат прозорец */}
+          <div className="rounded-2xl border border-white/10 bg-[#0F141F]">
+            <div className="min-h-[340px] max-h-[640px] overflow-y-auto px-4 py-5 sm:px-6">
+              {messages.length === 0 ? (
+                <div className="flex min-h-[280px] flex-col items-center justify-center text-center px-4">
+                  <MessageSquare
+                    className="h-8 w-8 text-slate-500"
+                    aria-hidden="true"
+                  />
+                  <h2 className="mt-3 text-base font-semibold text-white">
+                    Готов за въпроси в режим „{currentModeDef.label}“
+                  </h2>
+                  <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-400">
+                    Избери бърз стартов въпрос по-горе или напиши свой въпрос
+                    отдолу. Коучът комбинира твоите реални данни от последните 7
+                    дни с актуално търсене в Google.
+                  </p>
+                  {!hasApiKey && (
+                    <button
+                      type="button"
+                      onClick={() => setApiPanelOpen(true)}
+                      className="mt-4 inline-flex min-h-[40px] items-center gap-2 rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90"
+                    >
+                      <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Въведи безплатен Gemini API ключ</span>
+                    </button>
+                  )}
+                </div>
+              ) : (
+                <div className="divide-y divide-white/[0.08]">
+                  {messages.map((turn) => {
+                    const isUser = turn.role === 'user';
+                    const alreadySaved = isTurnAlreadySaved(turn);
+                    const isSavingThis = savingMessageId === turn.id;
+                    const isCopiedThis = copiedId === turn.id;
+
+                    return (
+                      <article
+                        key={turn.id}
+                        className="py-5 first:pt-1 last:pb-2"
+                      >
+                        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-400">
+                          <span
+                            className={`font-semibold ${
+                              isUser ? 'text-white' : 'text-[var(--accent-text)]'
+                            }`}
+                          >
+                            {isUser ? 'Ти' : `AI Коуч · ${MODE_LABEL_MAP[turn.mode]}`}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums text-[11px] text-slate-500">
+                            {turn.timestampHm}
+                          </span>
+                          {!isUser && turn.usedBiometrics !== undefined && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-[11px] text-slate-500">
+                                {turn.usedBiometrics
+                                  ? 'С твоите данни (7д)'
+                                  : 'Без лични данни'}
+                              </span>
+                            </>
+                          )}
+                        </div>
+
+                        {isUser ? (
+                          <p className="text-[15px] font-medium leading-relaxed text-white max-w-[74ch]">
+                            {turn.text}
+                          </p>
+                        ) : (
+                          <div className="space-y-4">
+                            <FormattedAnswer text={turn.text} />
+
+                            {/* Проверени източници от интернет */}
+                            {turn.sources && turn.sources.length > 0 && (
+                              <div className="border-t border-white/[0.07] pt-3.5">
+                                <h3 className="text-xs font-semibold text-slate-300">
+                                  Проверени източници от интернет
+                                </h3>
+                                <ul className="mt-2 space-y-1.5">
+                                  {turn.sources.map((src, sIdx) => (
+                                    <li key={`${src.uri}-${sIdx}`}>
+                                      <a
+                                        href={src.uri}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="group inline-flex max-w-full items-center gap-1.5 text-xs text-slate-300 transition-colors hover:text-[var(--accent-text)]"
+                                      >
+                                        <ExternalLink
+                                          className="h-3.5 w-3.5 text-slate-500 transition-colors group-hover:text-[var(--accent-text)] shrink-0"
+                                          aria-hidden="true"
+                                        />
+                                        <span className="truncate underline decoration-white/15 underline-offset-2 group-hover:decoration-[var(--accent-text)]">
+                                          {src.title}
+                                        </span>
+                                        <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
+                                          · {extractHostname(src.uri)}
+                                        </span>
+                                      </a>
+                                    </li>
+                                  ))}
+                                </ul>
+                              </div>
+                            )}
+
+                            {/* Бутони за запазване и копиране */}
+                            <div className="flex flex-wrap items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                data-testid={`save-protocol-btn-${turn.id}`}
+                                disabled={alreadySaved || isSavingThis}
+                                onClick={() => void handleSaveTurnAsProtocol(turn)}
+                                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3.5 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                  alreadySaved
+                                    ? 'border-emerald-500/35 bg-emerald-950/30 text-emerald-300 cursor-default'
+                                    : 'border-white/15 bg-[#131924] text-slate-200 hover:border-[var(--accent)] hover:text-white'
+                                }`}
+                              >
+                                {alreadySaved ? (
+                                  <BookmarkCheck
+                                    className="h-3.5 w-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Bookmark
+                                    className="h-3.5 w-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span>
+                                  {alreadySaved
+                                    ? 'Запазено в протоколи'
+                                    : isSavingThis
+                                      ? 'Записване…'
+                                      : 'Запази протокол'}
+                                </span>
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={() => void handleCopyText(turn.id, turn.text)}
+                                className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/10 bg-[#131924] px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap shrink-0"
+                              >
+                                {isCopiedThis ? (
+                                  <Check
+                                    className="h-3.5 w-3.5 text-emerald-400 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Copy
+                                    className="h-3.5 w-3.5 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span>{isCopiedThis ? 'Копирано' : 'Копирай'}</span>
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </article>
+                    );
+                  })}
+
+                  {isLoading && (
+                    <div className="py-5 flex items-center gap-2.5 text-xs text-slate-300">
+                      <Loader2
+                        className="h-4 w-4 animate-spin text-[var(--accent-text)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Анализирам данните и проверявам източници в Google Search…
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+              <div ref={messagesEndRef} />
+            </div>
+
+            {errorMessage && (
+              <div
+                role="alert"
+                className="border-t border-rose-500/30 bg-rose-950/30 px-4 py-3 text-xs text-rose-200 sm:px-6"
+              >
+                {errorMessage}
+              </div>
+            )}
+
+            {/* Поле за въвеждане */}
+            <form
+              onSubmit={handleFormSubmit}
+              className="border-t border-white/10 p-3 sm:p-4"
+            >
+              <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
+                <textarea
+                  ref={textareaRef}
+                  value={questionInput}
+                  onChange={(e) => setQuestionInput(e.target.value)}
+                  onKeyDown={handleTextareaKeyDown}
+                  rows={2}
+                  placeholder={`Попитай коуча в режим „${currentModeDef.label}“… (Enter за изпращане, Shift+Enter за нов ред)`}
+                  aria-label="Въпрос към AI Коуча"
+                  className="min-h-[56px] flex-1 resize-y rounded-xl border border-white/12 bg-[#131924] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
+                />
+
+                {isLoading ? (
+                  <button
+                    type="button"
+                    onClick={handleStopGeneration}
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-950/40 px-5 text-xs font-semibold text-rose-200 transition-colors hover:bg-rose-900/50 whitespace-nowrap shrink-0"
+                  >
+                    <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Спри</span>
+                  </button>
+                ) : (
+                  <button
+                    type="submit"
+                    data-testid="live-coach-send-btn"
+                    disabled={!questionInput.trim()}
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0"
+                  >
+                    <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Изпрати</span>
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Под-таб: Запазени протоколи */}
+      {activeView === 'saved' && (
+        <div className="mt-5 space-y-4">
+          <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#0F141F] p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="relative flex-1 max-w-md">
+              <Search
+                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+                aria-hidden="true"
+              />
+              <input
+                type="search"
+                value={protocolSearch}
+                onChange={(e) => setProtocolSearch(e.target.value)}
+                placeholder="Търси в запазените протоколи…"
+                aria-label="Търсене в запазените протоколи"
+                className="h-10 w-full rounded-lg border border-white/12 bg-[#131924] pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setProtocolModeFilter('all')}
+                className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  protocolModeFilter === 'all'
+                    ? 'bg-white/12 text-white'
+                    : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
+                }`}
+              >
+                Всички
+              </button>
+              {COACH_MODES.map((m) => (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => setProtocolModeFilter(m.id)}
+                  className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    protocolModeFilter === m.id
+                      ? 'bg-white/12 text-white'
+                      : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
+                  }`}
+                >
+                  {m.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {filteredProtocols.length === 0 ? (
+            <div className="rounded-2xl border border-white/10 bg-[#0F141F] px-6 py-12 text-center">
+              <Bookmark
+                className="mx-auto h-7 w-7 text-slate-500"
+                aria-hidden="true"
+              />
+              <h2 className="mt-3 text-sm font-semibold text-white">
+                {savedProtocols.length === 0
+                  ? 'Все още нямаш запазени протоколи'
+                  : 'Няма протоколи, съвпадащи с търсенето'}
+              </h2>
+              <p className="mt-1 text-xs text-slate-400">
+                {savedProtocols.length === 0
+                  ? 'Натисни „Запази протокол“ под всеки полезен отговор в чата, за да остане за бърз достъп в database.json.'
+                  : 'Опитай с друга ключова дума или превключи филтъра на „Всички“.'}
+              </p>
+              {savedProtocols.length === 0 && (
+                <button
+                  type="button"
+                  onClick={() => setActiveView('chat')}
+                  className="mt-4 inline-flex min-h-[40px] items-center rounded-lg bg-[var(--accent)] px-4 py-2 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90"
+                >
+                  Обратно към чата
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {filteredProtocols.map((protocol) => {
+                const isCopied = copiedId === protocol.id;
+                const isDeleting = deletingProtocolId === protocol.id;
+
+                return (
+                  <article
+                    key={protocol.id}
+                    data-testid={`saved-protocol-${protocol.id}`}
+                    className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
+                  >
+                    <div className="flex flex-col gap-3 border-b border-white/[0.08] pb-3.5 sm:flex-row sm:items-start sm:justify-between">
+                      <div className="space-y-1">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-slate-400">
+                          <span className="font-medium text-[var(--accent-text)]">
+                            {MODE_LABEL_MAP[protocol.mode]}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="font-mono tabular-nums text-slate-400">
+                            {protocol.date}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-semibold leading-snug text-white">
+                          {protocol.question}
+                        </h3>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleCopyText(protocol.id, protocol.answer)
+                          }
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/12 bg-[#131924] px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap shrink-0"
+                        >
+                          {isCopied ? (
+                            <Check
+                              className="h-3.5 w-3.5 text-emerald-400 shrink-0"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <Copy
+                              className="h-3.5 w-3.5 shrink-0"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{isCopied ? 'Копирано' : 'Копирай'}</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          disabled={isDeleting}
+                          onClick={() =>
+                            void handleDeleteSavedProtocol(protocol.id)
+                          }
+                          aria-label="Изтрий протокола"
+                          className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/12 bg-[#131924] px-3 py-1.5 text-xs font-medium text-slate-300 transition-colors hover:border-rose-500/45 hover:bg-rose-950/30 hover:text-rose-200 disabled:opacity-50 whitespace-nowrap shrink-0"
+                        >
+                          <Trash2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>{isDeleting ? 'Изтриване…' : 'Изтрий'}</span>
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-4">
+                      <FormattedAnswer text={protocol.answer} />
+                    </div>
+
+                    {protocol.sources && protocol.sources.length > 0 && (
+                      <div className="mt-4 border-t border-white/[0.07] pt-3.5">
+                        <h4 className="text-xs font-semibold text-slate-300">
+                          Проверени източници от интернет
+                        </h4>
+                        <ul className="mt-2 space-y-1.5">
+                          {protocol.sources.map((src, idx) => (
+                            <li key={`${src.uri}-${idx}`}>
+                              <a
+                                href={src.uri}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="group inline-flex max-w-full items-center gap-1.5 text-xs text-slate-300 transition-colors hover:text-[var(--accent-text)]"
+                              >
+                                <ExternalLink
+                                  className="h-3.5 w-3.5 text-slate-500 transition-colors group-hover:text-[var(--accent-text)] shrink-0"
+                                  aria-hidden="true"
+                                />
+                                <span className="truncate underline decoration-white/15 underline-offset-2 group-hover:decoration-[var(--accent-text)]">
+                                  {src.title}
+                                </span>
+                                <span className="text-[11px] text-slate-500 whitespace-nowrap shrink-0">
+                                  · {extractHostname(src.uri)}
+                                </span>
+                              </a>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+    </section>
+  );
+}

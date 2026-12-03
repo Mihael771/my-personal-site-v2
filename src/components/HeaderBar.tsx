@@ -81,11 +81,12 @@ export function HeaderBar({
   }, [moreOpen]);
 
   function isMainItemActive(
-    id: 'home' | 'coach' | 'analysis' | 'male-health',
+    id: 'home' | 'coach' | 'analysis' | 'male-health' | 'live-coach',
   ): boolean {
     if (id === 'home') return normalizedActive.page === 'checkin';
     if (id === 'coach') return normalizedActive.page === 'coach';
     if (id === 'male-health') return normalizedActive.page === 'male-health';
+    if (id === 'live-coach') return normalizedActive.page === 'live-coach';
     return normalizedActive.page === 'analysis' && !isMoreActive;
   }
 
@@ -192,7 +193,9 @@ export function HeaderBar({
                         ? 'Треньор'
                         : item.id === 'male-health'
                           ? 'Тестостерон'
-                          : 'Анализи'}
+                          : item.id === 'live-coach'
+                            ? 'AI Коуч'
+                            : 'Анализи'}
                   </span>
                 </a>
               );

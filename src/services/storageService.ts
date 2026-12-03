@@ -169,13 +169,15 @@ export function countDiaryDataItems(state: DiaryState): number {
   const enabledGoalsCount = (state.goals ?? []).filter((g) => g.enabled).length;
   const customMapCount = Object.keys(state.customExerciseMappings ?? {}).length;
   const supplementCyclesCount = Object.keys(state.supplementCycles ?? {}).length;
+  const savedProtocolsCount = state.savedCoachProtocols?.length ?? 0;
   return (
     dailyCount +
     hevyCount +
     legacyLogsCount +
     enabledGoalsCount +
     customMapCount +
-    supplementCyclesCount
+    supplementCyclesCount +
+    savedProtocolsCount
   );
 }
 
@@ -187,7 +189,10 @@ export function isDiaryStateEmpty(state: DiaryState): boolean {
   if (countDiaryDataItems(state) > 0) return false;
   const hasProfileName = Boolean(state.profile?.name?.trim());
   const hasIntervalsKey = Boolean(state.userSettings?.intervalsApiKey?.trim());
-  return !hasProfileName && !hasIntervalsKey;
+  const hasGeminiKey = Boolean(
+    state.geminiApiKey?.trim() || state.userSettings?.geminiApiKey?.trim(),
+  );
+  return !hasProfileName && !hasIntervalsKey && !hasGeminiKey;
 }
 
 export function readDiaryFromLocalStorage(): DiaryState | null {
