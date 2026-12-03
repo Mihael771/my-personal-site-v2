@@ -4,6 +4,7 @@ import type {
   MaleHealthT60Checklist,
   MorningErectionQuality,
   PerformanceStaminaLevel,
+  RefractoryPeriodBucket,
   WatchActivityRecord,
 } from '../types/fitness';
 
@@ -269,6 +270,14 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
       obj.performanceStamina === 'peak')
       ? obj.performanceStamina
       : undefined;
+  const hasMultipleSex = (sexCount ?? 0) >= 2;
+  const refractoryPeriod: RefractoryPeriodBucket | undefined =
+    hasMultipleSex &&
+    (obj.refractoryPeriod === 'under_15m' ||
+      obj.refractoryPeriod === '15_to_45m' ||
+      obj.refractoryPeriod === 'over_45m')
+      ? obj.refractoryPeriod
+      : undefined;
 
   return {
     date: obj.date,
@@ -303,6 +312,7 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
     ...(vascularStressors !== undefined ? { vascularStressors } : {}),
     ...(performanceHardness !== undefined ? { performanceHardness } : {}),
     ...(performanceStamina !== undefined ? { performanceStamina } : {}),
+    ...(refractoryPeriod !== undefined ? { refractoryPeriod } : {}),
     ...(typeof obj.watchSyncedAt === 'string' && obj.watchSyncedAt.trim()
       ? { watchSyncedAt: obj.watchSyncedAt.trim() }
       : {}),
@@ -882,6 +892,7 @@ export function mergePartialDailyLog(
       vascularStressors: draft.vascularStressors ?? existing?.vascularStressors,
       performanceHardness: draft.performanceHardness ?? existing?.performanceHardness,
       performanceStamina: draft.performanceStamina ?? existing?.performanceStamina,
+      refractoryPeriod: draft.refractoryPeriod ?? existing?.refractoryPeriod,
     };
   }
 
@@ -918,6 +929,7 @@ export function mergePartialDailyLog(
     vascularStressors: draft.vascularStressors ?? existing?.vascularStressors,
     performanceHardness: draft.performanceHardness ?? existing?.performanceHardness,
     performanceStamina: draft.performanceStamina ?? existing?.performanceStamina,
+    refractoryPeriod: draft.refractoryPeriod ?? existing?.refractoryPeriod,
   };
 }
 
@@ -980,6 +992,7 @@ type OptionalDailyLogField =
   | 'vascularStressors'
   | 'performanceHardness'
   | 'performanceStamina'
+  | 'refractoryPeriod'
   | 'watchSyncedAt';
 
 export function mergeUnifiedDailyLog(
@@ -1005,6 +1018,7 @@ export function mergeUnifiedDailyLog(
   const mergedSexCount = pick('sexCount');
   const mergedMasturbationCount = pick('masturbationCount');
   const hasSex = (mergedSexCount ?? 0) >= 1;
+  const hasMultipleSex = (mergedSexCount ?? 0) >= 2;
 
   return {
     date: draft.date,
@@ -1040,6 +1054,7 @@ export function mergeUnifiedDailyLog(
     vascularStressors: pick('vascularStressors'),
     performanceHardness: hasSex ? pick('performanceHardness') : undefined,
     performanceStamina: hasSex ? pick('performanceStamina') : undefined,
+    refractoryPeriod: hasMultipleSex ? pick('refractoryPeriod') : undefined,
     watchSyncedAt: pick('watchSyncedAt'),
   };
 }

@@ -175,6 +175,8 @@ export type MorningErectionQuality = 'strong' | 'moderate' | 'none';
 
 export type PerformanceStaminaLevel = 'low' | 'good' | 'peak';
 
+export type RefractoryPeriodBucket = 'under_15m' | '15_to_45m' | 'over_45m';
+
 export interface MaleHealthT60Checklist {
   tacticalWindow: boolean;
   fluidControl: boolean;
@@ -223,6 +225,7 @@ export interface DailyBiometricLog {
   vascularStressors?: boolean; // съдови спирачки през деня (алкохол, никотин или силен стрес)
   performanceHardness?: number; // самооценка твърдост 1–5 (при sexCount >= 1)
   performanceStamina?: PerformanceStaminaLevel; // самооценка контрол и издръжливост ('low' | 'good' | 'peak') при sexCount >= 1
+  refractoryPeriod?: RefractoryPeriodBucket; // време за презареждане ('under_15m' | '15_to_45m' | 'over_45m') при sexCount >= 2
   watchSyncedAt?: string; // ISO timestamp when synced from Huawei Watch / Intervals.icu
   updatedAt?: string;
 }

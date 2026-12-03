@@ -6,6 +6,7 @@ import type {
   MaleHealthDatePrepPlan,
   MorningErectionQuality,
   PerformanceStaminaLevel,
+  RefractoryPeriodBucket,
 } from '../types/fitness';
 import {
   DEFAULT_DAILY_STEPS_GOAL,
@@ -1773,5 +1774,652 @@ export function computeMaleHealthAnalysis(params: {
     postDateRecovery,
     series30d,
     calibration,
+  };
+}
+
+// ============================================================================
+// PURE ANALYTICAL FUNCTIONS: REFRACTORY PERIOD, CIRCADIAN WINDOWS & HEVY MATRIX
+// ============================================================================
+
+export interface RefractoryBucketStats {
+  bucket: RefractoryPeriodBucket;
+  label: string;
+  count: number;
+  avgSleepHours: number | null;
+  avgHrv: number | null;
+  avgAbstinenceDays: number | null;
+}
+
+export interface RefractoryPeriodAnalysis {
+  totalSessions: number;
+  fastestBucket: 'under_15m' | '15_to_45m' | null;
+  fastestLabel: string | null;
+  fastestCount: number;
+  fastestAvgSleepHours: number | null;
+  fastestAvgHrv: number | null;
+  fastestAvgAbstinenceDays: number | null;
+  fastCombinedCount: number;
+  fastCombinedAvgSleepHours: number | null;
+  fastCombinedAvgHrv: number | null;
+  fastCombinedAvgAbstinenceDays: number | null;
+  buckets: RefractoryBucketStats[];
+  summaryBg: string;
+}
+
+const REFRACTORY_LABELS_BG: Record<RefractoryPeriodBucket, string> = {
+  under_15m: 'под 15 мин',
+  '15_to_45m': '15–45 мин',
+  over_45m: 'над 45 мин',
+};
+
+/**
+ * Анализира дните с `sexCount >= 2` и попълнен `refractoryPeriod`,
+ * изчислявайки при какви средни стойности на съня, сутрешния HRV и
+ * дните въздържание преди акта презареждането е най-бързо (`under_15m` или `15_to_45m`).
+ */
+export function analyzeRefractoryPeriod(
+  dailyLogs: DailyBiometricLog[],
+): RefractoryPeriodAnalysis {
+  const sortedAsc = [...dailyLogs].sort((a, b) => a.date.localeCompare(b.date));
+
+  interface RefractorySample {
+    date: string;
+    bucket: RefractoryPeriodBucket;
+    sleepHours: number | null;
+    hrv: number | null;
+    abstinenceDaysBefore: number | null;
+  }
+
+  const samples: RefractorySample[] = [];
+  let lastPriorEjacDate: string | null = null;
+
+  for (const log of sortedAsc) {
+    const sexCount = log.sexCount ?? 0;
+    const mastCount = log.masturbationCount ?? 0;
+    const abstinenceDaysBefore =
+      lastPriorEjacDate !== null
+        ? Math.max(0, daysBetweenYmd(lastPriorEjacDate, log.date))
+        : null;
+
+    if (
+      sexCount >= 2 &&
+      (log.refractoryPeriod === 'under_15m' ||
+        log.refractoryPeriod === '15_to_45m' ||
+        log.refractoryPeriod === 'over_45m')
+    ) {
+      samples.push({
+        date: log.date,
+        bucket: log.refractoryPeriod,
+        sleepHours:
+          log.sleepHours !== undefined && log.sleepHours > 0
+            ? log.sleepHours
+            : null,
+        hrv: log.hrv !== undefined && log.hrv > 0 ? log.hrv : null,
+        abstinenceDaysBefore,
+      });
+    }
+
+    if (sexCount + mastCount > 0) {
+      lastPriorEjacDate = log.date;
+    }
+  }
+
+  function summarizeSamples(list: RefractorySample[]): {
+    count: number;
+    avgSleepHours: number | null;
+    avgHrv: number | null;
+    avgAbstinenceDays: number | null;
+  } {
+    const sleepVals = list
+      .map((s) => s.sleepHours)
+      .filter((v): v is number => v !== null);
+    const hrvVals = list
+      .map((s) => s.hrv)
+      .filter((v): v is number => v !== null);
+    const abstVals = list
+      .map((s) => s.abstinenceDaysBefore)
+      .filter((v): v is number => v !== null);
+
+    const sleepAvg = avg(sleepVals);
+    const hrvAvg = avg(hrvVals);
+    const abstAvg = avg(abstVals);
+
+    return {
+      count: list.length,
+      avgSleepHours: sleepAvg !== null ? round1(sleepAvg) : null,
+      avgHrv: hrvAvg !== null ? round1(hrvAvg) : null,
+      avgAbstinenceDays: abstAvg !== null ? round1(abstAvg) : null,
+    };
+  }
+
+  const under15 = samples.filter((s) => s.bucket === 'under_15m');
+  const mid15to45 = samples.filter((s) => s.bucket === '15_to_45m');
+  const over45 = samples.filter((s) => s.bucket === 'over_45m');
+  const fastCombined = [...under15, ...mid15to45];
+
+  const under15Stats = summarizeSamples(under15);
+  const midStats = summarizeSamples(mid15to45);
+  const over45Stats = summarizeSamples(over45);
+  const fastCombinedStats = summarizeSamples(fastCombined);
+
+  const buckets: RefractoryBucketStats[] = [
+    {
+      bucket: 'under_15m',
+      label: REFRACTORY_LABELS_BG.under_15m,
+      ...under15Stats,
+    },
+    {
+      bucket: '15_to_45m',
+      label: REFRACTORY_LABELS_BG['15_to_45m'],
+      ...midStats,
+    },
+    {
+      bucket: 'over_45m',
+      label: REFRACTORY_LABELS_BG.over_45m,
+      ...over45Stats,
+    },
+  ];
+
+  const fastestBucket: 'under_15m' | '15_to_45m' | null =
+    under15.length > 0
+      ? 'under_15m'
+      : mid15to45.length > 0
+        ? '15_to_45m'
+        : null;
+
+  const fastestStats =
+    fastestBucket === 'under_15m'
+      ? under15Stats
+      : fastestBucket === '15_to_45m'
+        ? midStats
+        : null;
+
+  function formatConditionParts(stats: {
+    avgSleepHours: number | null;
+    avgHrv: number | null;
+    avgAbstinenceDays: number | null;
+  }): string[] {
+    const parts: string[] = [];
+    if (stats.avgSleepHours !== null) {
+      parts.push(`сън ${stats.avgSleepHours} ч`);
+    }
+    if (stats.avgHrv !== null) {
+      parts.push(`HRV ${stats.avgHrv} ms`);
+    }
+    if (stats.avgAbstinenceDays !== null) {
+      parts.push(
+        `${stats.avgAbstinenceDays} ${stats.avgAbstinenceDays === 1 ? 'ден' : 'дни'} въздържание`,
+      );
+    }
+    return parts;
+  }
+
+  let summaryBg: string;
+  if (samples.length === 0) {
+    summaryBg =
+      'Няма записани дни с 2+ сексуални акта и отбелязано време за презареждане.';
+  } else if (fastestBucket !== null && fastestStats !== null) {
+    const label = REFRACTORY_LABELS_BG[fastestBucket];
+    const condParts = formatConditionParts(fastestStats);
+    const dayWord = fastestStats.count === 1 ? 'ден' : 'дни';
+    summaryBg =
+      condParts.length > 0
+        ? `Най-бързо презареждане (${label}, ${fastestStats.count} ${dayWord}) при средно ${condParts.join(', ')}.`
+        : `Най-бързото отчетено презареждане е ${label} (${fastestStats.count} ${dayWord}). Добави сън и HRV за по-точна корелация.`;
+  } else {
+    const condParts = formatConditionParts(over45Stats);
+    const dayWord = over45Stats.count === 1 ? 'ден' : 'дни';
+    summaryBg =
+      condParts.length > 0
+        ? `До момента има ${over45Stats.count} ${dayWord} с презареждане над 45 мин (ср. ${condParts.join(', ')}). По-дългият сън и по-високият HRV ускоряват възстановяването.`
+        : `До момента има ${over45Stats.count} ${dayWord} с презареждане над 45 мин. Записвай сън и HRV, за да откриеш оптималния профил.`;
+  }
+
+  return {
+    totalSessions: samples.length,
+    fastestBucket,
+    fastestLabel: fastestBucket ? REFRACTORY_LABELS_BG[fastestBucket] : null,
+    fastestCount: fastestStats?.count ?? 0,
+    fastestAvgSleepHours: fastestStats?.avgSleepHours ?? null,
+    fastestAvgHrv: fastestStats?.avgHrv ?? null,
+    fastestAvgAbstinenceDays: fastestStats?.avgAbstinenceDays ?? null,
+    fastCombinedCount: fastCombinedStats.count,
+    fastCombinedAvgSleepHours: fastCombinedStats.avgSleepHours,
+    fastCombinedAvgHrv: fastCombinedStats.avgHrv,
+    fastCombinedAvgAbstinenceDays: fastCombinedStats.avgAbstinenceDays,
+    buckets,
+    summaryBg,
+  };
+}
+
+export type CircadianWindowId =
+  | 'morning_hormonal_peak'
+  | 'afternoon_evening_vascular_peak'
+  | 'evening_fatigue_threshold';
+
+export interface CircadianReadinessWindow {
+  id: CircadianWindowId;
+  title: string;
+  startHm: string;
+  endHm: string | null;
+  rangeLabel: string;
+  startOffsetHours: number;
+  endOffsetHours: number | null;
+  shiftedEarlier: boolean;
+  noteBg: string;
+}
+
+export interface CircadianReadinessWindowsResult {
+  date: string;
+  wakeTimeHm: string;
+  wakeTimeSource: 'watch' | 'default';
+  todayHrv: number | null;
+  hrvBaseline30d: number | null;
+  isLowHrv: boolean;
+  todaySleepHours: number | null;
+  isShortSleep: boolean;
+  morningHormonalPeak: CircadianReadinessWindow;
+  afternoonEveningVascularPeak: CircadianReadinessWindow;
+  eveningFatigueThreshold: CircadianReadinessWindow;
+  windows: [
+    CircadianReadinessWindow,
+    CircadianReadinessWindow,
+    CircadianReadinessWindow,
+  ];
+}
+
+function parseTimeHmToMinutes(raw: string | undefined): number | null {
+  if (!raw || typeof raw !== 'string') return null;
+  const match = raw.trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return null;
+  const hh = Number(match[1]);
+  const mm = Number(match[2]);
+  if (
+    !Number.isInteger(hh) ||
+    !Number.isInteger(mm) ||
+    hh < 0 ||
+    hh > 23 ||
+    mm < 0 ||
+    mm > 59
+  ) {
+    return null;
+  }
+  return hh * 60 + mm;
+}
+
+function formatMinutesMod24(totalMinutes: number): string {
+  const normalized = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const hh = Math.floor(normalized / 60);
+  const mm = normalized % 60;
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+}
+
+/**
+ * Изчислява 3-те дневни прозореца на пикова готовност на база часа на събуждане
+ * от данните на часовника за днес (или `07:30` по подразбиране) и сутрешния HRV:
+ * 1) Сутрешен хормонален пик: +2ч до +4ч след събуждане.
+ * 2) Следобедно-вечерен съдов и енергиен пик: +9ч до +12ч (изместен с 1ч по-рано при нисък HRV).
+ * 3) Вечерен праг на умора: +15ч (+14ч при сън < 6.5ч или нисък HRV).
+ */
+export function calculateCircadianReadinessWindows(
+  dailyLogs: DailyBiometricLog[],
+  todayKey: string = getLocalYmdFromMs(Date.now()),
+): CircadianReadinessWindowsResult {
+  const todayLog = dailyLogs.find((d) => d.date === todayKey);
+
+  const parsedWatchWakeMins = parseTimeHmToMinutes(todayLog?.sleepEndTime);
+  const wakeTimeSource: 'watch' | 'default' =
+    parsedWatchWakeMins !== null ? 'watch' : 'default';
+  const wakeMinutes = parsedWatchWakeMins ?? 7 * 60 + 30; // default 07:30
+  const wakeTimeHm = formatMinutesMod24(wakeMinutes);
+
+  const start30d = shiftYmd(todayKey, -29);
+  const hrv30Vals = dailyLogs
+    .filter(
+      (d) =>
+        d.date >= start30d &&
+        d.date <= todayKey &&
+        d.hrv !== undefined &&
+        d.hrv > 0,
+    )
+    .map((d) => d.hrv as number);
+  const hrvBaselineRaw = avg(hrv30Vals);
+  const hrvBaseline30d = hrvBaselineRaw !== null ? round1(hrvBaselineRaw) : null;
+
+  const todayHrv =
+    todayLog?.hrv !== undefined && todayLog.hrv > 0 ? round1(todayLog.hrv) : null;
+
+  const isLowHrv =
+    todayHrv !== null &&
+    (hrvBaseline30d !== null && hrv30Vals.length >= 3
+      ? todayHrv < hrvBaseline30d * 0.9 || todayHrv < 35
+      : todayHrv < 40);
+
+  const todaySleepHours =
+    todayLog?.sleepHours !== undefined && todayLog.sleepHours > 0
+      ? round1(todayLog.sleepHours)
+      : null;
+  const isShortSleep = todaySleepHours !== null && todaySleepHours < 6.5;
+
+  // 1) Сутрешен хормонален пик: +2ч до +4ч
+  const morningStartHm = formatMinutesMod24(wakeMinutes + 2 * 60);
+  const morningEndHm = formatMinutesMod24(wakeMinutes + 4 * 60);
+  const morningHormonalPeak: CircadianReadinessWindow = {
+    id: 'morning_hormonal_peak',
+    title: 'Сутрешен хормонален пик',
+    startHm: morningStartHm,
+    endHm: morningEndHm,
+    rangeLabel: `${morningStartHm} – ${morningEndHm}`,
+    startOffsetHours: 2,
+    endOffsetHours: 4,
+    shiftedEarlier: false,
+    noteBg: 'Най-висок естествен сутрешен тестостеронов и допаминов тонус (+2ч до +4ч след събуждане).',
+  };
+
+  // 2) Следобедно-вечерен съдов и енергиен пик: +9ч до +12ч (-1ч при нисък HRV)
+  const vascularStartOffset = isLowHrv ? 8 : 9;
+  const vascularEndOffset = isLowHrv ? 11 : 12;
+  const vascularStartHm = formatMinutesMod24(wakeMinutes + vascularStartOffset * 60);
+  const vascularEndHm = formatMinutesMod24(wakeMinutes + vascularEndOffset * 60);
+  const afternoonEveningVascularPeak: CircadianReadinessWindow = {
+    id: 'afternoon_evening_vascular_peak',
+    title: 'Следобедно-вечерен съдов и енергиен пик',
+    startHm: vascularStartHm,
+    endHm: vascularEndHm,
+    rangeLabel: `${vascularStartHm} – ${vascularEndHm}`,
+    startOffsetHours: vascularStartOffset,
+    endOffsetHours: vascularEndOffset,
+    shiftedEarlier: isLowHrv,
+    noteBg: isLowHrv
+      ? 'Изместен с 1 ч по-рано заради по-нисък сутрешен HRV (+8ч до +11ч след събуждане).'
+      : 'Пиков периферен кръвоток, телесна температура и нервна координация (+9ч до +12ч след събуждане).',
+  };
+
+  // 3) Вечерен праг на умора: +15ч (+14ч при недоспиване < 6.5ч или нисък HRV)
+  const fatigueShifted = isShortSleep || isLowHrv;
+  const fatigueOffset = fatigueShifted ? 14 : 15;
+  const fatigueStartHm = formatMinutesMod24(wakeMinutes + fatigueOffset * 60);
+  const fatigueReasonParts: string[] = [];
+  if (isShortSleep && todaySleepHours !== null) {
+    fatigueReasonParts.push(`сън ${todaySleepHours} ч (< 6.5 ч)`);
+  }
+  if (isLowHrv && todayHrv !== null) {
+    fatigueReasonParts.push(`нисък HRV (${todayHrv} ms)`);
+  }
+  const eveningFatigueThreshold: CircadianReadinessWindow = {
+    id: 'evening_fatigue_threshold',
+    title: 'Вечерен праг на умора',
+    startHm: fatigueStartHm,
+    endHm: null,
+    rangeLabel: `След ${fatigueStartHm}`,
+    startOffsetHours: fatigueOffset,
+    endOffsetHours: null,
+    shiftedEarlier: fatigueShifted,
+    noteBg: fatigueShifted
+      ? `Изместен на +14ч заради ${fatigueReasonParts.join(' и ')} — след ${fatigueStartHm} съдовата и ЦНС отзивчивост спадат.`
+      : `След ${fatigueStartHm} (+15ч от събуждане) настъпва спад в ЦНС тонуса и повишена умора.`,
+  };
+
+  return {
+    date: todayKey,
+    wakeTimeHm,
+    wakeTimeSource,
+    todayHrv,
+    hrvBaseline30d,
+    isLowHrv,
+    todaySleepHours,
+    isShortSleep,
+    morningHormonalPeak,
+    afternoonEveningVascularPeak,
+    eveningFatigueThreshold,
+    windows: [
+      morningHormonalPeak,
+      afternoonEveningVascularPeak,
+      eveningFatigueThreshold,
+    ],
+  };
+}
+
+export type HevyToLibidoCategoryId =
+  | 'heavy_legs'
+  | 'upper_or_other'
+  | 'rest_day';
+
+export interface HevyToLibidoCategoryRow {
+  category: HevyToLibidoCategoryId;
+  label: string;
+  daysCount: number;
+  erectionDaysCount: number;
+  strongMorningErectionCount: number;
+  strongMorningErectionPct: number | null;
+  libidoDaysCount: number;
+  avgLibidoScore: number | null;
+}
+
+export interface HevyToLibidoMatrixResult {
+  totalLinkedDays: number;
+  rows: [
+    HevyToLibidoCategoryRow,
+    HevyToLibidoCategoryRow,
+    HevyToLibidoCategoryRow,
+  ];
+  byCategory: Record<HevyToLibidoCategoryId, HevyToLibidoCategoryRow>;
+  insightBg: string;
+}
+
+const HEAVY_LEG_MUSCLES = new Set<DetailedMuscleId>([
+  'quads',
+  'hamstrings',
+  'glutes',
+]);
+
+function classifyDayHevyCategory(
+  dayWorkouts: HevyWorkout[] | undefined,
+  customMappings?: CustomExerciseMappings,
+): HevyToLibidoCategoryId {
+  if (!dayWorkouts || dayWorkouts.length === 0) {
+    return 'rest_day';
+  }
+
+  let legPrimaryWorkingSets = 0;
+  let totalWorkingSets = 0;
+
+  for (const workout of dayWorkouts) {
+    for (const ex of workout.exercises) {
+      const workingSets = getWorkingSetsCount(ex.sets);
+      if (workingSets <= 0) continue;
+      totalWorkingSets += workingSets;
+
+      const resolved = resolveExerciseMuscles(ex.title, customMappings);
+      const hitsLegsPrimary = resolved.primary.some((m) =>
+        HEAVY_LEG_MUSCLES.has(m),
+      );
+      if (hitsLegsPrimary) {
+        legPrimaryWorkingSets += workingSets;
+      }
+    }
+  }
+
+  const legShare =
+    totalWorkingSets > 0 ? legPrimaryWorkingSets / totalWorkingSets : 0;
+
+  if (
+    legPrimaryWorkingSets >= 4 ||
+    (legPrimaryWorkingSets >= 3 && legShare >= 0.4)
+  ) {
+    return 'heavy_legs';
+  }
+
+  return 'upper_or_other';
+}
+
+/**
+ * Матрица „Тренировка в Hevy → Либидо на следващия ден“:
+ * Класифицира всеки ден по записите в `hevyWorkouts` в 3 категории
+ * (Тежки крака, Горна част / други, Почивен ден) и го свързва със
+ * следващия календарен ден в `dailyLogs` (`morningErection` и `libidoScore`).
+ */
+export function buildHevyToLibidoMatrix(
+  dailyLogs: DailyBiometricLog[],
+  hevyWorkouts: HevyWorkout[],
+  customExerciseMappings?: CustomExerciseMappings,
+): HevyToLibidoMatrixResult {
+  const workoutsByDate = new Map<string, HevyWorkout[]>();
+  for (const w of hevyWorkouts) {
+    const list = workoutsByDate.get(w.date);
+    if (list) {
+      list.push(w);
+    } else {
+      workoutsByDate.set(w.date, [w]);
+    }
+  }
+
+  interface BucketAcc {
+    daysCount: number;
+    erectionDaysCount: number;
+    strongMorningErectionCount: number;
+    libidoScores: number[];
+  }
+
+  const acc: Record<HevyToLibidoCategoryId, BucketAcc> = {
+    heavy_legs: {
+      daysCount: 0,
+      erectionDaysCount: 0,
+      strongMorningErectionCount: 0,
+      libidoScores: [],
+    },
+    upper_or_other: {
+      daysCount: 0,
+      erectionDaysCount: 0,
+      strongMorningErectionCount: 0,
+      libidoScores: [],
+    },
+    rest_day: {
+      daysCount: 0,
+      erectionDaysCount: 0,
+      strongMorningErectionCount: 0,
+      libidoScores: [],
+    },
+  };
+
+  // Deduplicate dailyLogs by date (keeping latest occurrence if duplicates exist)
+  const uniqueLogsByDate = new Map<string, DailyBiometricLog>();
+  for (const log of dailyLogs) {
+    uniqueLogsByDate.set(log.date, log);
+  }
+
+  for (const nextDayLog of uniqueLogsByDate.values()) {
+    const hasErection =
+      nextDayLog.morningErection === 'strong' ||
+      nextDayLog.morningErection === 'moderate' ||
+      nextDayLog.morningErection === 'none';
+    const hasLibido =
+      nextDayLog.libidoScore !== undefined &&
+      nextDayLog.libidoScore >= 1 &&
+      nextDayLog.libidoScore <= 5;
+
+    if (!hasErection && !hasLibido) continue;
+
+    const workoutDate = shiftYmd(nextDayLog.date, -1);
+    const category = classifyDayHevyCategory(
+      workoutsByDate.get(workoutDate),
+      customExerciseMappings,
+    );
+
+    const bucket = acc[category];
+    bucket.daysCount += 1;
+
+    if (hasErection) {
+      bucket.erectionDaysCount += 1;
+      if (nextDayLog.morningErection === 'strong') {
+        bucket.strongMorningErectionCount += 1;
+      }
+    }
+
+    if (hasLibido) {
+      bucket.libidoScores.push(nextDayLog.libidoScore as number);
+    }
+  }
+
+  const LABELS: Record<HevyToLibidoCategoryId, string> = {
+    heavy_legs: 'Тежки крака',
+    upper_or_other: 'Горна част / други',
+    rest_day: 'Почивен ден',
+  };
+
+  function toRow(category: HevyToLibidoCategoryId): HevyToLibidoCategoryRow {
+    const b = acc[category];
+    const libidoAvg = avg(b.libidoScores);
+    return {
+      category,
+      label: LABELS[category],
+      daysCount: b.daysCount,
+      erectionDaysCount: b.erectionDaysCount,
+      strongMorningErectionCount: b.strongMorningErectionCount,
+      strongMorningErectionPct:
+        b.erectionDaysCount > 0
+          ? Math.round(
+              (b.strongMorningErectionCount / b.erectionDaysCount) * 100,
+            )
+          : null,
+      libidoDaysCount: b.libidoScores.length,
+      avgLibidoScore: libidoAvg !== null ? round1(libidoAvg) : null,
+    };
+  }
+
+  const heavyLegsRow = toRow('heavy_legs');
+  const upperRow = toRow('upper_or_other');
+  const restRow = toRow('rest_day');
+  const rows: [
+    HevyToLibidoCategoryRow,
+    HevyToLibidoCategoryRow,
+    HevyToLibidoCategoryRow,
+  ] = [heavyLegsRow, upperRow, restRow];
+
+  const totalLinkedDays =
+    heavyLegsRow.daysCount + upperRow.daysCount + restRow.daysCount;
+
+  let insightBg =
+    'Няма достатъчно свързани дни с отчетена сутрешна ерекция или либидо.';
+
+  if (totalLinkedDays > 0) {
+    const scoredRows = rows
+      .filter(
+        (r) =>
+          r.daysCount > 0 &&
+          (r.strongMorningErectionPct !== null || r.avgLibidoScore !== null),
+      )
+      .sort((a, b) => {
+        const aScore =
+          (a.strongMorningErectionPct ?? 50) * 0.6 +
+          ((a.avgLibidoScore ?? 3) / 5) * 100 * 0.4;
+        const bScore =
+          (b.strongMorningErectionPct ?? 50) * 0.6 +
+          ((b.avgLibidoScore ?? 3) / 5) * 100 * 0.4;
+        return bScore - aScore;
+      });
+
+    if (scoredRows.length > 0) {
+      const best = scoredRows[0];
+      const metrics: string[] = [];
+      if (best.strongMorningErectionPct !== null) {
+        metrics.push(`${best.strongMorningErectionPct}% силна сутрешна ерекция`);
+      }
+      if (best.avgLibidoScore !== null) {
+        metrics.push(`либидо ${best.avgLibidoScore}/5`);
+      }
+      insightBg = `Най-силен отклик на следващия ден след „${best.label}“ (${best.daysCount} ${best.daysCount === 1 ? 'ден' : 'дни'}): ${metrics.join(', ')}.`;
+    }
+  }
+
+  return {
+    totalLinkedDays,
+    rows,
+    byCategory: {
+      heavy_legs: heavyLegsRow,
+      upper_or_other: upperRow,
+      rest_day: restRow,
+    },
+    insightBg,
   };
 }

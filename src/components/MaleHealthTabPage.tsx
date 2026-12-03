@@ -15,6 +15,7 @@ import {
   Play,
   RotateCcw,
   ShieldCheck,
+  Sun,
   TrendingUp,
   Wind,
 } from 'lucide-react';
@@ -26,6 +27,7 @@ import type {
   MaleHealthT60Checklist,
   MorningErectionQuality,
   PerformanceStaminaLevel,
+  RefractoryPeriodBucket,
 } from '../types/fitness';
 import { mergeUnifiedDailyLog } from '../utils/dailyLogs';
 import {
@@ -34,8 +36,13 @@ import {
   shiftDateKey,
 } from '../utils/fitnessMath';
 import {
+  analyzeRefractoryPeriod,
+  buildHevyToLibidoMatrix,
+  calculateCircadianReadinessWindows,
   computeMaleHealthAnalysis,
+  type CircadianReadinessWindow,
   type DatePrepPhaseId,
+  type HevyToLibidoCategoryId,
   type MaleHealthDailyPoint,
   type ScoreTier,
 } from '../utils/testosteroneAndLibidoEngine';
@@ -75,6 +82,82 @@ const STAMINA_OPTIONS: Array<{
   { value: 'good', label: 'Добра' },
   { value: 'peak', label: 'Отлична' },
 ];
+
+const REFRACTORY_OPTIONS: Array<{
+  value: RefractoryPeriodBucket;
+  label: string;
+}> = [
+  { value: 'under_15m', label: 'Под 15 мин' },
+  { value: '15_to_45m', label: '15–45 мин' },
+  { value: 'over_45m', label: 'Над 45 мин' },
+];
+
+function parseHmToTotalMinutes(hm: string): number {
+  const m = hm.match(/^(\d{1,2}):(\d{2})$/);
+  if (!m) return 7 * 60 + 30;
+  return Number(m[1]) * 60 + Number(m[2]);
+}
+
+function formatMinutesDeltaBg(totalMinutes: number): string {
+  const rounded = Math.max(1, Math.round(totalMinutes));
+  const h = Math.floor(rounded / 60);
+  const m = rounded % 60;
+  if (h <= 0) return `${m} мин`;
+  if (m === 0) return `${h} ч`;
+  return `${h} ч ${m} мин`;
+}
+
+function getCircadianWindowLiveStatus(
+  win: CircadianReadinessWindow,
+  nowDate: Date,
+  wakeTimeHm: string,
+): {
+  state: 'active' | 'upcoming' | 'passed' | 'fatigue_active';
+  label: string;
+  subLabel: string;
+} {
+  const wakeMins = parseHmToTotalMinutes(wakeTimeHm);
+  const nowMins = nowDate.getHours() * 60 + nowDate.getMinutes();
+  const elapsedMins = nowMins - wakeMins;
+  const startMins = win.startOffsetHours * 60;
+
+  if (win.endOffsetHours === null) {
+    // Evening fatigue threshold (+14h / +15h)
+    if (elapsedMins >= startMins) {
+      return {
+        state: 'fatigue_active',
+        label: 'В зона на умора',
+        subLabel: `От ${formatMinutesDeltaBg(elapsedMins - startMins)}`,
+      };
+    }
+    return {
+      state: 'upcoming',
+      label: 'Предстои',
+      subLabel: `След ${formatMinutesDeltaBg(startMins - elapsedMins)}`,
+    };
+  }
+
+  const endMins = win.endOffsetHours * 60;
+  if (elapsedMins >= startMins && elapsedMins < endMins) {
+    return {
+      state: 'active',
+      label: 'Активен сега',
+      subLabel: `Остават ${formatMinutesDeltaBg(endMins - elapsedMins)}`,
+    };
+  }
+  if (elapsedMins < startMins) {
+    return {
+      state: 'upcoming',
+      label: 'Предстои',
+      subLabel: `След ${formatMinutesDeltaBg(startMins - elapsedMins)}`,
+    };
+  }
+  return {
+    state: 'passed',
+    label: 'Отминал',
+    subLabel: 'Завършен за днес',
+  };
+}
 
 function getNowHm(): string {
   const now = new Date();
@@ -1172,6 +1255,40 @@ export function MaleHealthTabPage({
     ],
   );
 
+  const refractoryAnalysis = useMemo(
+    () => analyzeRefractoryPeriod(dailyLogs),
+    [dailyLogs],
+  );
+
+  const circadianWindows = useMemo(
+    () => calculateCircadianReadinessWindows(dailyLogs, todayKey),
+    [dailyLogs, todayKey],
+  );
+
+  const hevyLibidoMatrix = useMemo(
+    () => buildHevyToLibidoMatrix(dailyLogs, hevyWorkouts, customExerciseMappings),
+    [dailyLogs, hevyWorkouts, customExerciseMappings],
+  );
+
+  const bestHevyCategoryId = useMemo<HevyToLibidoCategoryId | null>(() => {
+    const scored = hevyLibidoMatrix.rows
+      .filter(
+        (r) =>
+          r.daysCount > 0 &&
+          (r.strongMorningErectionPct !== null || r.avgLibidoScore !== null),
+      )
+      .sort((a, b) => {
+        const aScore =
+          (a.strongMorningErectionPct ?? 50) * 0.6 +
+          ((a.avgLibidoScore ?? 3) / 5) * 100 * 0.4;
+        const bScore =
+          (b.strongMorningErectionPct ?? 50) * 0.6 +
+          ((b.avgLibidoScore ?? 3) / 5) * 100 * 0.4;
+        return bScore - aScore;
+      });
+    return scored.length > 0 ? scored[0].category : null;
+  }, [hevyLibidoMatrix]);
+
   const activeLog = useMemo(
     () => dailyLogs.find((d) => d.date === quickDateKey) ?? null,
     [dailyLogs, quickDateKey],
@@ -1208,8 +1325,13 @@ export function MaleHealthTabPage({
   }
 
   async function handleSexCountSelect(count: number) {
-    const cleared =
-      count === 0 ? ['sexTimeHm', 'performanceHardness', 'performanceStamina'] : [];
+    const cleared: string[] = [];
+    if (count === 0) {
+      cleared.push('sexTimeHm', 'performanceHardness', 'performanceStamina');
+    }
+    if (count < 2) {
+      cleared.push('refractoryPeriod');
+    }
     await patchDailyLogForDate(
       quickDateKey,
       {
@@ -1222,6 +1344,7 @@ export function MaleHealthTabPage({
               performanceStamina: undefined,
             }
           : {}),
+        ...(count < 2 ? { refractoryPeriod: undefined } : {}),
       },
       cleared,
     );
@@ -2406,8 +2529,191 @@ export function MaleHealthTabPage({
                   })}
                 </div>
               </div>
+
+              {/* Тракер „Време за презареждане“ (само при sexCount >= 2) */}
+              {currentSexCount >= 2 && (
+                <div
+                  data-testid="refractory-period-tracker"
+                  className="border-t border-white/10 pt-4 sm:col-span-2"
+                >
+                  <div className="mb-2 flex flex-wrap items-baseline justify-between gap-2">
+                    <span className="text-xs font-semibold text-white">
+                      Време за презареждане (пауза между актовете)
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                      {activeLog?.refractoryPeriod === 'under_15m'
+                        ? 'Под 15 мин'
+                        : activeLog?.refractoryPeriod === '15_to_45m'
+                          ? '15–45 мин'
+                          : activeLog?.refractoryPeriod === 'over_45m'
+                            ? 'Над 45 мин'
+                            : 'Избери пауза'}
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+                    {REFRACTORY_OPTIONS.map((opt) => {
+                      const active = activeLog?.refractoryPeriod === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          data-testid={`quick-refractory-${opt.value}`}
+                          aria-pressed={active}
+                          onClick={() =>
+                            void patchDailyLogForDate(quickDateKey, {
+                              refractoryPeriod: opt.value,
+                            })
+                          }
+                          className={`min-h-[40px] rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            active
+                              ? opt.value === 'under_15m'
+                                ? 'border-emerald-400/70 bg-emerald-950/45 text-emerald-200'
+                                : opt.value === '15_to_45m'
+                                  ? 'border-sky-400/70 bg-sky-950/40 text-sky-200'
+                                  : 'border-amber-400/70 bg-amber-950/40 text-amber-200'
+                              : 'border-white/12 bg-[#0F141F] text-slate-300 hover:border-white/25 hover:text-white'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <p
+                    data-testid="refractory-period-summary"
+                    className="mt-2.5 text-xs leading-relaxed text-slate-300"
+                  >
+                    {refractoryAnalysis.summaryBg}
+                  </p>
+                </div>
+              )}
             </div>
           )}
+        </div>
+      </section>
+
+      {/* ================================================================= */}
+      {/* КАРТА: ДНЕВЕН ПРОЗОРЕЦ НА ПИКОВА ГОТОВНОСТ (ЦИРКАДЕН РИТЪМ)       */}
+      {/* ================================================================= */}
+      <section
+        data-testid="circadian-readiness-section"
+        aria-label="Дневен прозорец на пикова готовност"
+        className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
+      >
+        <div className="flex flex-col gap-2 border-b border-white/8 pb-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <div className="flex items-center gap-2">
+              <Sun className="h-4 w-4 text-amber-300 shrink-0" aria-hidden="true" />
+              <h2 className="font-display text-lg font-bold text-white">
+                Дневен прозорец на пикова готовност
+              </h2>
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              Изчислено по днешния час на събуждане и сутрешния HRV от часовника.
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400 shrink-0">
+            <span>
+              Събуждане:{' '}
+              <strong
+                data-testid="circadian-wake-time"
+                className="font-mono tabular-nums text-white"
+              >
+                {circadianWindows.wakeTimeHm}
+              </strong>{' '}
+              ({circadianWindows.wakeTimeSource === 'watch' ? 'часовник' : 'по подр.'})
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="font-mono tabular-nums text-slate-300">
+              HRV:{' '}
+              {circadianWindows.todayHrv !== null
+                ? `${circadianWindows.todayHrv} ms`
+                : '—'}
+              {circadianWindows.isLowHrv ? ' (нисък)' : ''}
+            </span>
+            {circadianWindows.todaySleepHours !== null && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span
+                  className={`font-mono tabular-nums ${
+                    circadianWindows.isShortSleep ? 'text-amber-300' : 'text-slate-300'
+                  }`}
+                >
+                  Сън: {circadianWindows.todaySleepHours} ч
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+          {circadianWindows.windows.map((win) => {
+            const live = getCircadianWindowLiveStatus(
+              win,
+              nowTick,
+              circadianWindows.wakeTimeHm,
+            );
+            const borderClass =
+              live.state === 'active'
+                ? 'border-emerald-500/45'
+                : live.state === 'fatigue_active'
+                  ? 'border-rose-500/45'
+                  : live.state === 'upcoming'
+                    ? 'border-sky-500/25'
+                    : 'border-white/8';
+            const statusTextClass =
+              live.state === 'active'
+                ? 'text-emerald-400'
+                : live.state === 'fatigue_active'
+                  ? 'text-rose-400'
+                  : live.state === 'upcoming'
+                    ? 'text-sky-300'
+                    : 'text-slate-500';
+
+            return (
+              <div
+                key={win.id}
+                data-testid={`circadian-window-${win.id}`}
+                className={`flex flex-col justify-between rounded-xl border bg-[#131924] p-4 ${borderClass}`}
+              >
+                <div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h3 className="text-xs font-semibold text-white">
+                      {win.title}
+                    </h3>
+                    <span className={`text-xs font-semibold whitespace-nowrap shrink-0 ${statusTextClass}`}>
+                      {live.label}
+                    </span>
+                  </div>
+
+                  <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                    <span className="font-mono text-2xl font-extrabold tabular-nums text-white">
+                      {win.rangeLabel}
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-400 whitespace-nowrap">
+                      {win.endOffsetHours !== null
+                        ? `+${win.startOffsetHours}ч – +${win.endOffsetHours}ч`
+                        : `+${win.startOffsetHours}ч`}
+                    </span>
+                  </div>
+
+                  <p className="mt-2 text-xs leading-relaxed text-slate-300">
+                    {win.noteBg}
+                  </p>
+                </div>
+
+                <div className="mt-3 flex items-center justify-between border-t border-white/8 pt-2.5 text-[11px]">
+                  <span className="text-slate-400">Статус:</span>
+                  <span className={`font-mono font-medium tabular-nums ${statusTextClass}`}>
+                    {live.subLabel}
+                  </span>
+                </div>
+              </div>
+            );
+          })}
         </div>
       </section>
 
@@ -2734,6 +3040,120 @@ export function MaleHealthTabPage({
           <MaleHealth30DayChart series={report.series30d} />
         </div>
 
+        {/* Матрица: Тренировка в Hevy → Либидо на следващия ден */}
+        <div
+          data-testid="hevy-to-libido-matrix"
+          className="mt-6 border-t border-white/10 pt-5"
+        >
+          <div className="flex flex-col gap-1 sm:flex-row sm:items-baseline sm:justify-between">
+            <div className="flex items-center gap-2">
+              <Dumbbell className="h-4 w-4 text-[var(--accent-text)] shrink-0" aria-hidden="true" />
+              <h3 className="font-display text-sm font-bold text-white">
+                Матрица „Тренировка в Hevy → Либидо на следващия ден“
+              </h3>
+            </div>
+            <span className="font-mono text-xs tabular-nums text-slate-400">
+              Свързани дни: {hevyLibidoMatrix.totalLinkedDays}
+            </span>
+          </div>
+
+          <p
+            data-testid="hevy-libido-matrix-insight"
+            className="mt-1.5 text-xs text-slate-300"
+          >
+            {hevyLibidoMatrix.insightBg}
+          </p>
+
+          <div className="mt-4 grid grid-cols-1 gap-4 lg:grid-cols-3">
+            {hevyLibidoMatrix.rows.map((row) => {
+              const isBest =
+                bestHevyCategoryId !== null && row.category === bestHevyCategoryId;
+              return (
+                <div
+                  key={row.category}
+                  data-testid={`hevy-libido-card-${row.category}`}
+                  className={`flex flex-col justify-between rounded-xl border bg-[#131924] p-4 ${
+                    isBest ? 'border-emerald-500/45' : 'border-white/10'
+                  }`}
+                >
+                  <div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <span className="text-sm font-bold text-white">
+                        {row.label}
+                      </span>
+                      {isBest ? (
+                        <span className="text-xs font-semibold text-emerald-400 whitespace-nowrap shrink-0">
+                          Най-силен отговор
+                        </span>
+                      ) : (
+                        <span className="font-mono text-[11px] tabular-nums text-slate-400 whitespace-nowrap shrink-0">
+                          {row.daysCount} {row.daysCount === 1 ? 'ден' : 'дни'}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="mt-3 grid grid-cols-2 gap-3 border-t border-white/8 pt-3">
+                      <div>
+                        <div className="text-[11px] text-slate-400">
+                          Силна сутр. ерекция
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-white">
+                          {row.strongMorningErectionPct !== null
+                            ? `${row.strongMorningErectionPct}%`
+                            : '—'}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] tabular-nums text-slate-500">
+                          {row.erectionDaysCount > 0
+                            ? `${row.strongMorningErectionCount} от ${row.erectionDaysCount} д.`
+                            : 'Няма данни'}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="text-[11px] text-slate-400">
+                          Средно либидо
+                        </div>
+                        <div className="mt-1 font-mono text-2xl font-extrabold tabular-nums text-white">
+                          {row.avgLibidoScore !== null
+                            ? `${row.avgLibidoScore}`
+                            : '—'}
+                          {row.avgLibidoScore !== null && (
+                            <span className="text-xs font-normal text-slate-500">
+                              /5
+                            </span>
+                          )}
+                        </div>
+                        <div className="mt-0.5 font-mono text-[10px] tabular-nums text-slate-500">
+                          {row.libidoDaysCount > 0
+                            ? `${row.libidoDaysCount} ${row.libidoDaysCount === 1 ? 'оценка' : 'оценки'}`
+                            : 'Няма данни'}
+                        </div>
+                      </div>
+                    </div>
+
+                    {row.strongMorningErectionPct !== null && (
+                      <div className="mt-3 h-1.5 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                        <div
+                          className={`h-full transition-all duration-300 ${
+                            isBest ? 'bg-emerald-500' : 'bg-sky-400'
+                          }`}
+                          style={{ width: `${row.strongMorningErectionPct}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {isBest && (
+                    <div className="mt-3 border-t border-white/8 pt-2 text-[11px] font-mono tabular-nums text-slate-400">
+                      База: {row.daysCount} {row.daysCount === 1 ? 'свързан ден' : 'свързани дни'}
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
         {/* Калибрация от записаните оценки след секс */}
         <div
           data-testid="post-sex-calibration-panel"
@@ -2754,7 +3174,7 @@ export function MaleHealthTabPage({
             </span>
           </div>
 
-          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-2">
+          <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
             <div className="rounded-xl border border-white/10 bg-[#131924] p-4">
               <div className="text-xs font-semibold text-slate-300">
                 Почивка от Hevy и представяне
@@ -2770,6 +3190,15 @@ export function MaleHealthTabPage({
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
                 {report.calibration.bestUnloadTimingInsight}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-white/10 bg-[#131924] p-4">
+              <div className="text-xs font-semibold text-slate-300">
+                Време за презареждане (2+ акта)
+              </div>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
+                {refractoryAnalysis.summaryBg}
               </p>
             </div>
           </div>
