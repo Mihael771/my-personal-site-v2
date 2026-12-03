@@ -30,6 +30,7 @@ import type {
 import {
   askLiveAiCoach,
   buildUserBiometricContext,
+  GeminiApiError,
   type LiveAiCoachHistoryMessage,
 } from '../utils/liveAiCoach';
 
@@ -52,6 +53,11 @@ interface ChatTurn {
   sources?: LiveAiCoachSource[];
   timestampHm: string;
   usedBiometrics?: boolean;
+}
+
+interface CoachErrorInfo {
+  title: string;
+  message: string;
 }
 
 interface ModeDefinition {
@@ -292,7 +298,7 @@ export function LiveCoachPage({
   const [messages, setMessages] = useState<ChatTurn[]>([]);
   const [questionInput, setQuestionInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [errorInfo, setErrorInfo] = useState<CoachErrorInfo | null>(null);
 
   const [savingMessageId, setSavingMessageId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -377,7 +383,7 @@ export function LiveCoachPage({
           : 'API ключът е изчистен.',
       );
       if (apiKeyDraft.trim()) {
-        setErrorMessage(null);
+        setErrorInfo(null);
       }
     } catch {
       setApiKeyFeedback('Грешка при запис на API ключа.');
@@ -407,13 +413,15 @@ export function LiveCoachPage({
     if (!hasApiKey) {
       setQuestionInput(cleanQuestion);
       setApiPanelOpen(true);
-      setErrorMessage(
-        'Въведи своя безплатен Gemini API ключ от бутона „API Ключ“ горе, за да изпратиш въпроса.',
-      );
+      setErrorInfo({
+        title: 'Липсва Gemini API ключ',
+        message:
+          'Въведи своя безплатен Gemini API ключ от бутона „API Ключ“ горе, за да изпратиш въпроса.',
+      });
       return;
     }
 
-    setErrorMessage(null);
+    setErrorInfo(null);
     setActiveView('chat');
     setQuestionInput('');
 
@@ -461,11 +469,25 @@ export function LiveCoachPage({
       };
       setMessages((prev) => [...prev, assistantTurn]);
     } catch (err) {
-      const msg =
-        err instanceof Error
-          ? err.message
-          : 'Неуспешна връзка с AI коуча. Опитай отново.';
-      setErrorMessage(msg);
+      if (err instanceof GeminiApiError) {
+        setErrorInfo({
+          title:
+            err.httpStatus !== undefined
+              ? `Gemini API грешка · HTTP ${err.httpStatus}${err.apiStatus ? ` (${err.apiStatus})` : ''}`
+              : 'Мрежова грешка при заявка към Gemini API',
+          message: err.serverMessage,
+        });
+      } else if (err instanceof Error) {
+        setErrorInfo({
+          title: 'Грешка при заявка към Gemini API',
+          message: err.message || err.name,
+        });
+      } else {
+        setErrorInfo({
+          title: 'Грешка при заявка към Gemini API',
+          message: String(err),
+        });
+      }
     } finally {
       abortControllerRef.current = null;
       setIsLoading(false);
@@ -511,8 +533,14 @@ export function LiveCoachPage({
           : {}),
       };
       await onSaveProtocol(protocol);
-    } catch {
-      setErrorMessage('Неуспешно запазване на протокола в database.json.');
+    } catch (err) {
+      setErrorInfo({
+        title: 'Грешка при запис на протокола',
+        message:
+          err instanceof Error && err.message
+            ? err.message
+            : 'Неуспешно запазване на протокола в database.json.',
+      });
     } finally {
       setSavingMessageId(null);
     }
@@ -584,7 +612,7 @@ export function LiveCoachPage({
               onClick={() => {
                 abortControllerRef.current?.abort();
                 setMessages([]);
-                setErrorMessage(null);
+                setErrorInfo(null);
               }}
               className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/12 bg-[#131924] px-3.5 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
             >
@@ -1014,12 +1042,16 @@ export function LiveCoachPage({
               <div ref={messagesEndRef} />
             </div>
 
-            {errorMessage && (
+            {errorInfo && (
               <div
                 role="alert"
-                className="border-t border-rose-500/30 bg-rose-950/30 px-4 py-3 text-xs text-rose-200 sm:px-6"
+                data-testid="live-coach-error-banner"
+                className="border-t border-rose-500/30 bg-rose-950/30 px-4 py-3 text-xs text-rose-200 sm:px-6 space-y-1"
               >
-                {errorMessage}
+                <p className="font-semibold text-rose-100">{errorInfo.title}</p>
+                <p className="font-mono text-[11px] leading-relaxed text-rose-200/95 break-words whitespace-pre-wrap select-text">
+                  {errorInfo.message}
+                </p>
               </div>
             )}
 

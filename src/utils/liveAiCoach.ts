@@ -62,8 +62,31 @@ interface GeminiGenerateContentResponse {
   };
 }
 
-const GEMINI_ENDPOINT_BASE =
-  'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent';
+export const GEMINI_MODEL = 'gemini-4-hydrogen';
+
+const GEMINI_ENDPOINT_BASE = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+
+export class GeminiApiError extends Error {
+  readonly httpStatus?: number;
+  readonly apiStatus?: string;
+  readonly serverMessage: string;
+
+  constructor(options: {
+    httpStatus?: number;
+    apiStatus?: string;
+    serverMessage: string;
+  }) {
+    const statusPrefix =
+      options.httpStatus !== undefined
+        ? `HTTP ${options.httpStatus}${options.apiStatus ? ` (${options.apiStatus})` : ''}`
+        : 'Мрежова грешка при заявка към Gemini API';
+    super(`${statusPrefix}: ${options.serverMessage}`);
+    this.name = 'GeminiApiError';
+    this.httpStatus = options.httpStatus;
+    this.apiStatus = options.apiStatus;
+    this.serverMessage = options.serverMessage;
+  }
+}
 
 const MAX_HISTORY_MESSAGES = 12;
 
@@ -557,21 +580,18 @@ function extractGroundingSources(candidate: GeminiCandidate | undefined): LiveAi
   return sources;
 }
 
-function buildFriendlyApiError(status: number, apiMessage?: string): string {
-  const detail = apiMessage?.trim() ? ` (${apiMessage.trim()})` : '';
-  if (status === 400 && /api\s*key/i.test(apiMessage ?? '')) {
-    return `Невалиден Gemini API ключ. Провери ключа в настройките.${detail}`;
-  }
-  if (status === 401 || status === 403) {
-    return `Достъпът до Gemini API е отказан. Провери дали API ключът е валиден и има права.${detail}`;
-  }
-  if (status === 429) {
-    return `Достигнат е лимитът на заявки към Gemini API (429). Опитай отново след малко.${detail}`;
-  }
-  if (status >= 500) {
-    return `Сървърът на Gemini временно не отговаря (${status}). Опитай отново след малко.`;
-  }
-  return `Грешка от Gemini API (${status})${detail}`;
+function extractServerErrorMessage(
+  data: GeminiGenerateContentResponse | null,
+  rawText: string,
+  statusText: string
+): string {
+  const apiMessage = data?.error?.message?.trim();
+  if (apiMessage) return apiMessage;
+
+  const trimmedBody = rawText.trim();
+  if (trimmedBody) return trimmedBody.slice(0, 1000);
+
+  return statusText.trim() || 'Сървърът не върна текст на грешката.';
 }
 
 export function sanitizeGeminiApiKey(raw: unknown): string | undefined {
@@ -650,7 +670,7 @@ export function sanitizeSavedCoachProtocols(
 }
 
 /**
- * Calls Gemini 2.5 Flash directly with Google Search Grounding enabled,
+ * Calls Gemini v1beta generateContent with Google Search Grounding enabled,
  * mode-specific Bulgarian system prompt, and optional 7-day biometric context.
  */
 export async function askLiveAiCoach({
@@ -709,14 +729,11 @@ export async function askLiveAiCoach({
   ];
 
   const requestBody = {
-    system_instruction: {
+    systemInstruction: {
       parts: [{ text: fullSystemPrompt }],
     },
     contents,
-    tools: [{ google_search: {} }],
-    generationConfig: {
-      temperature: mode === 'research' ? 0.3 : 0.55,
-    },
+    tools: [{ googleSearch: {} }],
   };
 
   let response: Response;
@@ -736,20 +753,59 @@ export async function askLiveAiCoach({
     if (err instanceof Error && err.name === 'AbortError') {
       throw new Error('Заявката към AI треньора беше прекъсната.');
     }
-    throw new Error(
-      'Няма връзка с Gemini API. Провери интернет връзката си и опитай отново.'
-    );
+    const detail =
+      err instanceof Error
+        ? [err.name, err.message].filter(Boolean).join(': ')
+        : String(err);
+    throw new GeminiApiError({
+      serverMessage: detail || 'Неизвестна мрежова грешка при fetch заявката.',
+    });
+  }
+
+  let rawText = '';
+  try {
+    rawText = await response.text();
+  } catch (err) {
+    const readDetail = err instanceof Error ? err.message : String(err);
+    throw new GeminiApiError({
+      httpStatus: response.status,
+      apiStatus: response.statusText || undefined,
+      serverMessage: `Грешка при четене на отговора от сървъра: ${readDetail}`,
+    });
   }
 
   let data: GeminiGenerateContentResponse | null = null;
-  try {
-    data = (await response.json()) as GeminiGenerateContentResponse;
-  } catch {
-    data = null;
+  if (rawText.trim()) {
+    try {
+      data = JSON.parse(rawText) as GeminiGenerateContentResponse;
+    } catch {
+      data = null;
+    }
   }
 
   if (!response.ok) {
-    throw new Error(buildFriendlyApiError(response.status, data?.error?.message));
+    const apiStatus =
+      data?.error?.status?.trim() || response.statusText?.trim() || undefined;
+    const serverMessage = extractServerErrorMessage(
+      data,
+      rawText,
+      response.statusText
+    );
+    throw new GeminiApiError({
+      httpStatus: response.status,
+      apiStatus,
+      serverMessage,
+    });
+  }
+
+  if (!data) {
+    throw new GeminiApiError({
+      httpStatus: response.status,
+      apiStatus: response.statusText || undefined,
+      serverMessage: rawText.trim()
+        ? `Невалиден JSON отговор от Gemini API: ${rawText.trim().slice(0, 500)}`
+        : 'Сървърът върна празен отговор.',
+    });
   }
 
   const candidate = data?.candidates?.[0];
