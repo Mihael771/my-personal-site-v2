@@ -62,7 +62,7 @@ interface GeminiGenerateContentResponse {
   };
 }
 
-export const GEMINI_MODEL = 'gemini-4-hydrogen';
+export const GEMINI_MODEL = 'gemini-2.5-flash';
 
 const GEMINI_ENDPOINT_BASE = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
@@ -669,8 +669,76 @@ export function sanitizeSavedCoachProtocols(
   return cleaned.length > 0 ? cleaned.slice(0, 200) : undefined;
 }
 
+interface GeminiHttpAttempt {
+  ok: boolean;
+  status: number;
+  statusText: string;
+  rawText: string;
+  data: GeminiGenerateContentResponse | null;
+}
+
+async function postGenerateContent(
+  cleanApiKey: string,
+  requestBody: Record<string, unknown>,
+  signal?: AbortSignal
+): Promise<GeminiHttpAttempt> {
+  let response: Response;
+  try {
+    response = await fetch(
+      `${GEMINI_ENDPOINT_BASE}?key=${encodeURIComponent(cleanApiKey)}`,
+      {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(requestBody),
+        signal,
+      }
+    );
+  } catch (err) {
+    if (err instanceof Error && err.name === 'AbortError') {
+      throw new Error('Заявката към AI треньора беше прекъсната.');
+    }
+    const detail =
+      err instanceof Error ? err.message || err.name : String(err);
+    throw new GeminiApiError({
+      serverMessage: detail || 'Неизвестна мрежова грешка при fetch заявката.',
+    });
+  }
+
+  let rawText = '';
+  try {
+    rawText = await response.text();
+  } catch (err) {
+    const readDetail = err instanceof Error ? err.message : String(err);
+    throw new GeminiApiError({
+      httpStatus: response.status,
+      apiStatus: response.statusText || undefined,
+      serverMessage: `Грешка при четене на отговора от сървъра: ${readDetail}`,
+    });
+  }
+
+  let data: GeminiGenerateContentResponse | null = null;
+  if (rawText.trim()) {
+    try {
+      data = JSON.parse(rawText) as GeminiGenerateContentResponse;
+    } catch {
+      data = null;
+    }
+  }
+
+  return {
+    ok: response.ok,
+    status: response.status,
+    statusText: response.statusText,
+    rawText,
+    data,
+  };
+}
+
 /**
- * Calls Gemini v1beta generateContent with Google Search Grounding enabled,
+ * Calls Gemini 2.5 Flash (v1beta) with Google Search Grounding enabled,
+ * falling back cleanly without `tools` if HTTP 400 indicates unsupported tools,
  * mode-specific Bulgarian system prompt, and optional 7-day biometric context.
  */
 export async function askLiveAiCoach({
@@ -683,7 +751,7 @@ export async function askLiveAiCoach({
   includeBiometricContext = true,
   signal,
 }: AskLiveAiCoachParams): Promise<AskLiveAiCoachResult> {
-  const cleanApiKey = apiKey.trim();
+  const cleanApiKey = (apiKey ?? '').trim();
   if (!cleanApiKey) {
     throw new Error('Липсва Gemini API ключ. Въведи валиден API ключ, за да използваш AI треньора.');
   }
@@ -728,85 +796,60 @@ export async function askLiveAiCoach({
     },
   ];
 
-  const requestBody = {
-    systemInstruction: {
+  const baseRequestBody = {
+    system_instruction: {
       parts: [{ text: fullSystemPrompt }],
     },
     contents,
-    tools: [{ googleSearch: {} }],
   };
 
-  let response: Response;
-  try {
-    response = await fetch(
-      `${GEMINI_ENDPOINT_BASE}?key=${encodeURIComponent(cleanApiKey)}`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(requestBody),
-        signal,
-      }
-    );
-  } catch (err) {
-    if (err instanceof Error && err.name === 'AbortError') {
-      throw new Error('Заявката към AI треньора беше прекъсната.');
-    }
-    const detail =
-      err instanceof Error
-        ? [err.name, err.message].filter(Boolean).join(': ')
-        : String(err);
-    throw new GeminiApiError({
-      serverMessage: detail || 'Неизвестна мрежова грешка при fetch заявката.',
-    });
-  }
+  let attempt = await postGenerateContent(
+    cleanApiKey,
+    {
+      ...baseRequestBody,
+      tools: [{ google_search: {} }],
+    },
+    signal
+  );
 
-  let rawText = '';
-  try {
-    rawText = await response.text();
-  } catch (err) {
-    const readDetail = err instanceof Error ? err.message : String(err);
-    throw new GeminiApiError({
-      httpStatus: response.status,
-      apiStatus: response.statusText || undefined,
-      serverMessage: `Грешка при четене на отговора от сървъра: ${readDetail}`,
-    });
-  }
-
-  let data: GeminiGenerateContentResponse | null = null;
-  if (rawText.trim()) {
-    try {
-      data = JSON.parse(rawText) as GeminiGenerateContentResponse;
-    } catch {
-      data = null;
+  // If HTTP 400 occurs due to unsupported `tools` for the key/region,
+  // automatically retry the same request without the `tools` field.
+  if (!attempt.ok && attempt.status === 400) {
+    const firstErrorText = attempt.data?.error?.message ?? '';
+    const isApiKeyError = /api[\s_]*key/i.test(firstErrorText);
+    if (!isApiKeyError) {
+      attempt = await postGenerateContent(cleanApiKey, baseRequestBody, signal);
     }
   }
 
-  if (!response.ok) {
+  if (!attempt.ok) {
     const apiStatus =
-      data?.error?.status?.trim() || response.statusText?.trim() || undefined;
+      attempt.data?.error?.status?.trim() ||
+      attempt.statusText?.trim() ||
+      undefined;
     const serverMessage = extractServerErrorMessage(
-      data,
-      rawText,
-      response.statusText
+      attempt.data,
+      attempt.rawText,
+      attempt.statusText
     );
     throw new GeminiApiError({
-      httpStatus: response.status,
+      httpStatus: attempt.status,
       apiStatus,
       serverMessage,
     });
   }
 
-  if (!data) {
+  if (!attempt.data) {
     throw new GeminiApiError({
-      httpStatus: response.status,
-      apiStatus: response.statusText || undefined,
-      serverMessage: rawText.trim()
-        ? `Невалиден JSON отговор от Gemini API: ${rawText.trim().slice(0, 500)}`
+      httpStatus: attempt.status,
+      apiStatus: attempt.statusText || undefined,
+      serverMessage: attempt.rawText.trim()
+        ? `Невалиден JSON отговор от Gemini API: ${attempt.rawText.trim().slice(0, 500)}`
         : 'Сървърът върна празен отговор.',
     });
   }
+
+  const data = attempt.data;
 
   const candidate = data?.candidates?.[0];
   const answerText = (candidate?.content?.parts ?? [])

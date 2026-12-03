@@ -447,7 +447,7 @@ export function LiveCoachPage({
 
     try {
       const result = await askLiveAiCoach({
-        apiKey: geminiApiKey,
+        apiKey: geminiApiKey.trim(),
         mode: activeMode,
         question: cleanQuestion,
         history: historyForApi,
