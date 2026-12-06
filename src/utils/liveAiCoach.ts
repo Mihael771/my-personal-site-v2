@@ -59,22 +59,57 @@ interface GeminiGenerateContentResponse {
     code?: number;
     message?: string;
     status?: string;
+    details?: Array<{
+      '@type'?: string;
+      retryDelay?: string;
+      [key: string]: unknown;
+    }>;
   };
 }
 
 export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+const GEMINI_API_BASE_URL =
+  'https://generativelanguage.googleapis.com/v1beta/models';
 
-const GEMINI_ENDPOINT_BASE = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+const MAX_BIOMETRIC_CONTEXT_CHARS = 1200;
+const RATE_LIMIT_EXHAUSTED_MESSAGE =
+  'Достигнат е безплатният лимит на API ключа. Изчакай 60 секунди или провери квотата си в ai.dev/rate-limit.';
+
+export const DEFAULT_DAILY_QUOTA_LIMIT = 20;
+export const DEFAULT_RPM_QUOTA_LIMIT = 10;
+const LIVE_COACH_QUOTA_STORAGE_KEY = 'live_ai_coach_quota_tracker_v1';
+const QUOTA_UTC_OFFSET_MS = 8 * 3_600_000; // UTC-8 (00:00 Pacific Standard Time = 08:00 UTC = 10:00 BG)
+const RPM_WINDOW_MS = 60_000;
+
+export interface LiveCoachQuotaState {
+  quotaDayKey: string;
+  dailyCount: number;
+  recentRequestTimestamps: number[];
+  dailyLimit: number;
+  rpmLimit: number;
+  cooldownUntilMs: number | null;
+}
+
+export interface QuotaResetCountdown {
+  quotaDayKey: string;
+  hours: number;
+  minutes: number;
+  formatted: string;
+  nextResetMs: number;
+}
 
 export class GeminiApiError extends Error {
   readonly httpStatus?: number;
   readonly apiStatus?: string;
   readonly serverMessage: string;
+  readonly retryAfterSeconds?: number;
 
   constructor(options: {
     httpStatus?: number;
     apiStatus?: string;
     serverMessage: string;
+    retryAfterSeconds?: number;
   }) {
     const statusPrefix =
       options.httpStatus !== undefined
@@ -85,7 +120,285 @@ export class GeminiApiError extends Error {
     this.httpStatus = options.httpStatus;
     this.apiStatus = options.apiStatus;
     this.serverMessage = options.serverMessage;
+    this.retryAfterSeconds = options.retryAfterSeconds;
   }
+}
+
+export function getQuotaDayKeyUtcMinus8(nowMs = Date.now()): string {
+  const shifted = new Date(nowMs - QUOTA_UTC_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = String(shifted.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(shifted.getUTCDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+export function getTimeUntilQuotaReset(nowMs = Date.now()): QuotaResetCountdown {
+  const shifted = new Date(nowMs - QUOTA_UTC_OFFSET_MS);
+  const year = shifted.getUTCFullYear();
+  const month = shifted.getUTCMonth();
+  const day = shifted.getUTCDate();
+  const quotaDayKey = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+
+  // Next 00:00 UTC-8 equals 08:00 UTC (10:00 Bulgarian time)
+  const nextResetMs = Date.UTC(year, month, day + 1, 8, 0, 0, 0);
+  const remainingMs = Math.max(0, nextResetMs - nowMs);
+  const totalMinutes = Math.max(0, Math.ceil(remainingMs / 60_000));
+  const hours = Math.floor(totalMinutes / 60);
+  const minutes = totalMinutes % 60;
+  const formatted = `${String(hours).padStart(2, '0')}ч ${String(minutes).padStart(2, '0')}м`;
+
+  return {
+    quotaDayKey,
+    hours,
+    minutes,
+    formatted,
+    nextResetMs,
+  };
+}
+
+function clampQuotaLimit(value: unknown, fallback: number, max: number): number {
+  const parsed = typeof value === 'number' ? value : Number(value);
+  if (!Number.isFinite(parsed)) return fallback;
+  const rounded = Math.round(parsed);
+  if (rounded < 1) return 1;
+  if (rounded > max) return max;
+  return rounded;
+}
+
+export function pruneQuotaState(
+  state: LiveCoachQuotaState,
+  nowMs = Date.now()
+): LiveCoachQuotaState {
+  const currentDayKey = getQuotaDayKeyUtcMinus8(nowMs);
+  const sameDay = state.quotaDayKey === currentDayKey;
+  const cutoff = nowMs - RPM_WINDOW_MS;
+
+  const recentRequestTimestamps = Array.isArray(state.recentRequestTimestamps)
+    ? state.recentRequestTimestamps
+        .filter(
+          (ts): ts is number =>
+            typeof ts === 'number' &&
+            Number.isFinite(ts) &&
+            ts > cutoff &&
+            ts <= nowMs + 5_000
+        )
+        .sort((a, b) => a - b)
+    : [];
+
+  const cooldownUntilMs =
+    typeof state.cooldownUntilMs === 'number' &&
+    Number.isFinite(state.cooldownUntilMs) &&
+    state.cooldownUntilMs > nowMs
+      ? state.cooldownUntilMs
+      : null;
+
+  return {
+    quotaDayKey: currentDayKey,
+    dailyCount:
+      sameDay && typeof state.dailyCount === 'number' && Number.isFinite(state.dailyCount)
+        ? Math.max(0, Math.floor(state.dailyCount))
+        : 0,
+    recentRequestTimestamps,
+    dailyLimit: clampQuotaLimit(state.dailyLimit, DEFAULT_DAILY_QUOTA_LIMIT, 10_000),
+    rpmLimit: clampQuotaLimit(state.rpmLimit, DEFAULT_RPM_QUOTA_LIMIT, 1_000),
+    cooldownUntilMs,
+  };
+}
+
+export function loadCoachQuotaState(nowMs = Date.now()): LiveCoachQuotaState {
+  const fallback: LiveCoachQuotaState = {
+    quotaDayKey: getQuotaDayKeyUtcMinus8(nowMs),
+    dailyCount: 0,
+    recentRequestTimestamps: [],
+    dailyLimit: DEFAULT_DAILY_QUOTA_LIMIT,
+    rpmLimit: DEFAULT_RPM_QUOTA_LIMIT,
+    cooldownUntilMs: null,
+  };
+
+  if (typeof window === 'undefined' || !window.localStorage) {
+    return fallback;
+  }
+
+  try {
+    const raw = window.localStorage.getItem(LIVE_COACH_QUOTA_STORAGE_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Partial<LiveCoachQuotaState>;
+    const normalized = pruneQuotaState(
+      {
+        quotaDayKey:
+          typeof parsed.quotaDayKey === 'string'
+            ? parsed.quotaDayKey
+            : fallback.quotaDayKey,
+        dailyCount: typeof parsed.dailyCount === 'number' ? parsed.dailyCount : 0,
+        recentRequestTimestamps: Array.isArray(parsed.recentRequestTimestamps)
+          ? parsed.recentRequestTimestamps
+          : [],
+        dailyLimit:
+          typeof parsed.dailyLimit === 'number'
+            ? parsed.dailyLimit
+            : DEFAULT_DAILY_QUOTA_LIMIT,
+        rpmLimit:
+          typeof parsed.rpmLimit === 'number'
+            ? parsed.rpmLimit
+            : DEFAULT_RPM_QUOTA_LIMIT,
+        cooldownUntilMs:
+          typeof parsed.cooldownUntilMs === 'number' ? parsed.cooldownUntilMs : null,
+      },
+      nowMs
+    );
+    return normalized;
+  } catch {
+    return fallback;
+  }
+}
+
+export function saveCoachQuotaState(state: LiveCoachQuotaState): void {
+  if (typeof window === 'undefined' || !window.localStorage) return;
+  try {
+    window.localStorage.setItem(
+      LIVE_COACH_QUOTA_STORAGE_KEY,
+      JSON.stringify(state)
+    );
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
+
+export function updateCoachQuotaLimits(
+  limits: { dailyLimit?: number; rpmLimit?: number },
+  nowMs = Date.now()
+): LiveCoachQuotaState {
+  const current = loadCoachQuotaState(nowMs);
+  const next: LiveCoachQuotaState = {
+    ...current,
+    dailyLimit:
+      limits.dailyLimit !== undefined
+        ? clampQuotaLimit(limits.dailyLimit, current.dailyLimit, 10_000)
+        : current.dailyLimit,
+    rpmLimit:
+      limits.rpmLimit !== undefined
+        ? clampQuotaLimit(limits.rpmLimit, current.rpmLimit, 1_000)
+        : current.rpmLimit,
+  };
+  saveCoachQuotaState(next);
+  return next;
+}
+
+export function recordCoachQuotaRequest(nowMs = Date.now()): LiveCoachQuotaState {
+  const current = loadCoachQuotaState(nowMs);
+  const next: LiveCoachQuotaState = pruneQuotaState(
+    {
+      ...current,
+      dailyCount: current.dailyCount + 1,
+      recentRequestTimestamps: [...current.recentRequestTimestamps, nowMs],
+    },
+    nowMs
+  );
+  saveCoachQuotaState(next);
+  return next;
+}
+
+export function setCoachQuotaCooldown(
+  retryAfterSeconds: number,
+  nowMs = Date.now()
+): LiveCoachQuotaState {
+  const current = loadCoachQuotaState(nowMs);
+  const safeSeconds = Math.max(1, Math.min(3600, Math.ceil(retryAfterSeconds)));
+  const targetMs = nowMs + safeSeconds * 1000;
+  const next: LiveCoachQuotaState = {
+    ...current,
+    cooldownUntilMs: Math.max(current.cooldownUntilMs ?? 0, targetMs),
+  };
+  saveCoachQuotaState(next);
+  return next;
+}
+
+export function computeNextMessageWaitSeconds(
+  state: LiveCoachQuotaState,
+  nowMs = Date.now()
+): number {
+  const pruned = pruneQuotaState(state, nowMs);
+
+  let cooldownSeconds = 0;
+  if (pruned.cooldownUntilMs !== null && pruned.cooldownUntilMs > nowMs) {
+    cooldownSeconds = Math.ceil((pruned.cooldownUntilMs - nowMs) / 1000);
+  }
+
+  let rpmWaitSeconds = 0;
+  if (pruned.recentRequestTimestamps.length >= pruned.rpmLimit) {
+    const blockingIndex =
+      pruned.recentRequestTimestamps.length - pruned.rpmLimit;
+    const blockingTs = pruned.recentRequestTimestamps[blockingIndex];
+    if (typeof blockingTs === 'number') {
+      const unlockAt = blockingTs + RPM_WINDOW_MS;
+      if (unlockAt > nowMs) {
+        rpmWaitSeconds = Math.ceil((unlockAt - nowMs) / 1000);
+      }
+    }
+  }
+
+  return Math.max(cooldownSeconds, rpmWaitSeconds, 0);
+}
+
+export function extractRetryAfterSeconds(
+  errorText?: string,
+  details?: Array<{ retryDelay?: string; [key: string]: unknown }>,
+  retryAfterHeader?: string | null
+): number | undefined {
+  if (errorText) {
+    const secMatch =
+      /(?:retry|try\s+again|wait|изчакай)\s+(?:in\s+|after\s+)?(\d+(?:[.,]\d+)?)\s*(?:s|sec|secs|seconds?|сек|секунди)\b/i.exec(
+        errorText
+      );
+    if (secMatch) {
+      const value = Number(secMatch[1].replace(',', '.'));
+      if (Number.isFinite(value) && value > 0) {
+        return Math.min(3600, Math.max(1, Math.ceil(value)));
+      }
+    }
+
+    const msMatch =
+      /(?:retry|try\s+again|wait)\s+(?:in\s+|after\s+)?(\d+(?:[.,]\d+)?)\s*ms\b/i.exec(
+        errorText
+      );
+    if (msMatch) {
+      const value = Number(msMatch[1].replace(',', '.'));
+      if (Number.isFinite(value) && value > 0) {
+        return Math.min(3600, Math.max(1, Math.ceil(value / 1000)));
+      }
+    }
+  }
+
+  if (Array.isArray(details)) {
+    for (const item of details) {
+      if (typeof item?.retryDelay === 'string') {
+        const delayMatch = /^(\d+(?:\.\d+)?)s$/i.exec(item.retryDelay.trim());
+        if (delayMatch) {
+          const value = Number(delayMatch[1]);
+          if (Number.isFinite(value) && value > 0) {
+            return Math.min(3600, Math.max(1, Math.ceil(value)));
+          }
+        }
+      }
+    }
+  }
+
+  if (retryAfterHeader) {
+    const trimmed = retryAfterHeader.trim();
+    const numeric = Number(trimmed);
+    if (Number.isFinite(numeric) && numeric > 0) {
+      return Math.min(3600, Math.max(1, Math.ceil(numeric)));
+    }
+    const parsedDateMs = Date.parse(trimmed);
+    if (Number.isFinite(parsedDateMs) && parsedDateMs > Date.now()) {
+      return Math.min(
+        3600,
+        Math.max(1, Math.ceil((parsedDateMs - Date.now()) / 1000))
+      );
+    }
+  }
+
+  return undefined;
 }
 
 const MAX_HISTORY_MESSAGES = 12;
@@ -244,9 +557,32 @@ function formatRefractoryLabel(value: DailyBiometricLog['refractoryPeriod']): st
   return 'няма данни';
 }
 
+function capBiometricContext(lines: string[], maxChars: number): string {
+  const kept: string[] = [];
+  let totalLen = 0;
+
+  for (const rawLine of lines) {
+    const line = rawLine.trimEnd();
+    if (!line) continue;
+    const separatorLen = kept.length > 0 ? 1 : 0;
+    if (totalLen + separatorLen + line.length <= maxChars) {
+      kept.push(line);
+      totalLen += separatorLen + line.length;
+    } else {
+      const remaining = maxChars - totalLen - separatorLen;
+      if (remaining > 20) {
+        kept.push(`${line.slice(0, remaining - 1).trimEnd()}…`);
+      }
+      break;
+    }
+  }
+
+  return kept.join('\n').slice(0, maxChars);
+}
+
 /**
- * Builds a compact 7-day biometric & training snapshot from database.json
- * to automatically ground Live AI Coach responses in the user's real data.
+ * Builds a compact 7-day biometric & training snapshot (max 1200 chars)
+ * from database.json to ground Live AI Coach responses without wasting TPM.
  */
 export function buildUserBiometricContext(
   dailyLogs: DailyBiometricLog[] = [],
@@ -282,7 +618,7 @@ export function buildUserBiometricContext(
     recent7dByCalendar.length > 0 ? recent7dByCalendar : sortedLogsAsc.slice(-7);
 
   const lines: string[] = [
-    `АКТУАЛЕН БИОМЕТРИЧЕН ПРОФИЛ (референтна дата: ${anchorDate}, записи за последните 7 дни: ${recentLogs.length}):`,
+    `БИОМЕТРИЯ 7д (${anchorDate}, ${recentLogs.length} записа):`,
   ];
 
   // 1. Sleep + Deep/REM
@@ -301,24 +637,21 @@ export function buildUserBiometricContext(
     const latestSleep = sleepHoursVals[sleepHoursVals.length - 1];
     const deepPart =
       deepMinVals.length > 0
-        ? `, Deep ср. ${Math.round(average(deepMinVals)!)} мин (${Math.round(
+        ? `, Deep ${Math.round(average(deepMinVals)!)}м (${Math.round(
             (average(deepMinVals)! / (avgSleep * 60)) * 100
           )}%)`
         : '';
     const remPart =
       remMinVals.length > 0
-        ? `, REM ср. ${Math.round(average(remMinVals)!)} мин (${Math.round(
+        ? `, REM ${Math.round(average(remMinVals)!)}м (${Math.round(
             (average(remMinVals)! / (avgSleep * 60)) * 100
           )}%)`
         : '';
     lines.push(
-      `- Сън (7д): ср. ${formatNumber(avgSleep, 2)} ч (последен: ${formatNumber(
-        latestSleep,
-        2
-      )} ч)${deepPart}${remPart}`
+      `- Сън: ср. ${formatNumber(avgSleep, 2)}ч (посл. ${formatNumber(latestSleep, 2)}ч)${deepPart}${remPart}`
     );
   } else {
-    lines.push('- Сън (7д): няма записани данни.');
+    lines.push('- Сън: няма данни');
   }
 
   // 2. HRV & RHR
@@ -332,48 +665,22 @@ export function buildUserBiometricContext(
   const recoveryParts: string[] = [];
   if (hrvVals.length > 0) {
     recoveryParts.push(
-      `HRV ср. ${Math.round(average(hrvVals)!)} ms (последен: ${Math.round(
-        hrvVals[hrvVals.length - 1]
-      )} ms)`
+      `HRV ${Math.round(average(hrvVals)!)}ms (посл. ${Math.round(hrvVals[hrvVals.length - 1])})`
     );
   }
   if (rhrVals.length > 0) {
     recoveryParts.push(
-      `RHR ср. ${formatNumber(average(rhrVals)!, 1)} bpm (последен: ${Math.round(
-        rhrVals[rhrVals.length - 1]
-      )} bpm)`
+      `RHR ${formatNumber(average(rhrVals)!, 1)}bpm (посл. ${Math.round(rhrVals[rhrVals.length - 1])})`
     );
   }
-  lines.push(
-    `- Сърдечно-съдово и ЦНС възстановяване (7д): ${
-      recoveryParts.length > 0 ? recoveryParts.join(' | ') : 'няма данни за HRV/RHR.'
-    }`
-  );
+  if (recoveryParts.length > 0) {
+    lines.push(`- ЦНС/Пулс: ${recoveryParts.join(' | ')}`);
+  }
 
-  // 3. Steps & Activity
+  // 3. Steps, Weight, Calories & Protein (merged compact line)
   const stepsVals = recentLogs
     .map((l) => l.steps)
     .filter((v): v is number => isValidNumber(v) && v > 0);
-  const activeCalVals = recentLogs
-    .map((l) => l.activeCalories)
-    .filter((v): v is number => isValidNumber(v) && v > 0);
-
-  if (stepsVals.length > 0 || activeCalVals.length > 0) {
-    const parts: string[] = [];
-    if (stepsVals.length > 0) {
-      parts.push(
-        `крачки ср. ${Math.round(average(stepsVals)!).toLocaleString('bg-BG')}/ден (последно: ${Math.round(
-          stepsVals[stepsVals.length - 1]
-        ).toLocaleString('bg-BG')})`
-      );
-    }
-    if (activeCalVals.length > 0) {
-      parts.push(`активни изгорени ср. ${Math.round(average(activeCalVals)!)} kcal/ден`);
-    }
-    lines.push(`- Движение (7д): ${parts.join(' | ')}`);
-  }
-
-  // 4. Weight, Calories & Protein (if available)
   const weightVals = recentLogs
     .map((l) => l.weightKg)
     .filter((v): v is number => isValidNumber(v) && v > 0);
@@ -388,27 +695,25 @@ export function buildUserBiometricContext(
     .filter((v): v is number => isValidNumber(v) && v > 0);
 
   const bodyParts: string[] = [];
+  if (stepsVals.length > 0) {
+    bodyParts.push(`крачки ${Math.round(average(stepsVals)!).toLocaleString('bg-BG')}/д`);
+  }
   if (weightVals.length > 0) {
-    bodyParts.push(
-      `тегло ср. ${formatNumber(average(weightVals)!, 1)} кг (последно: ${formatNumber(
-        weightVals[weightVals.length - 1],
-        1
-      )} кг)`
-    );
+    bodyParts.push(`тегло ${formatNumber(weightVals[weightVals.length - 1], 1)}кг`);
   } else if (isValidNumber(latestAnyWeight)) {
-    bodyParts.push(`последно записано тегло: ${formatNumber(latestAnyWeight, 1)} кг`);
+    bodyParts.push(`тегло ${formatNumber(latestAnyWeight, 1)}кг`);
   }
   if (calorieVals.length > 0) {
-    bodyParts.push(`калории ср. ${Math.round(average(calorieVals)!)} kcal/ден`);
+    bodyParts.push(`${Math.round(average(calorieVals)!)} kcal`);
   }
   if (proteinVals.length > 0) {
-    bodyParts.push(`протеин ср. ${Math.round(average(proteinVals)!)} г/ден`);
+    bodyParts.push(`протеин ${Math.round(average(proteinVals)!)}г`);
   }
   if (bodyParts.length > 0) {
-    lines.push(`- Тегло и хранене: ${bodyParts.join(' | ')}`);
+    lines.push(`- Тяло/Хранене: ${bodyParts.join(' | ')}`);
   }
 
-  // 5. Male health, libido, ejaculation streak, morning erections
+  // 4. Male health, libido, ejaculation streak, morning erections
   const streakInfo = computeDaysSinceLastEjaculation(sortedLogsAsc, anchorDate);
   const sex7d = recentLogs.reduce((sum, l) => sum + (l.sexCount ?? 0), 0);
   const masturbation7d = recentLogs.reduce((sum, l) => sum + (l.masturbationCount ?? 0), 0);
@@ -430,47 +735,29 @@ export function buildUserBiometricContext(
 
   const maleHealthParts: string[] = [];
   if (streakInfo.days !== null) {
-    maleHealthParts.push(
-      `дни без еякулация: ${streakInfo.days} (последна на ${streakInfo.lastDate})`
-    );
-  } else {
-    maleHealthParts.push('дни без еякулация: няма отбелязана еякулация в историята');
+    maleHealthParts.push(`без еякулация ${streakInfo.days}д`);
   }
-  maleHealthParts.push(`активност 7д: секс ${sex7d}, мастурбация ${masturbation7d}`);
-
+  maleHealthParts.push(`секс ${sex7d}, маст. ${masturbation7d}`);
   if (erectionLogs.length > 0) {
     maleHealthParts.push(
-      `сутрешни ерекции (7д): силни ${strongCount}, слаби ${moderateCount}, липсват ${noneCount} (последна: ${formatMorningErectionLabel(
-        latestErection
-      )})`
+      `сутр. ерекции ${strongCount}с/${moderateCount}у/${noneCount}н (посл. ${formatMorningErectionLabel(latestErection)})`
     );
-  } else {
-    maleHealthParts.push('сутрешни ерекции (7д): няма данни');
   }
-
   if (libidoVals.length > 0) {
-    maleHealthParts.push(
-      `либидо (1–5): ср. ${formatNumber(average(libidoVals)!, 1)} (последно: ${
-        libidoVals[libidoVals.length - 1]
-      }/5)`
-    );
-  } else {
-    maleHealthParts.push('либидо (7д): няма данни');
+    maleHealthParts.push(`либидо ${formatNumber(average(libidoVals)!, 1)}/5`);
   }
-
   if (pelvicDays7d > 0) {
-    maleHealthParts.push(`тазово дъно: ${pelvicDays7d} дни`);
+    maleHealthParts.push(`таз. дъно ${pelvicDays7d}д`);
   }
   if (pornDays7d > 0) {
-    maleHealthParts.push(`дни с порно: ${pornDays7d}`);
+    maleHealthParts.push(`порно ${pornDays7d}д`);
   }
   if (latestRefractory) {
-    maleHealthParts.push(`последно време за презареждане: ${formatRefractoryLabel(latestRefractory)}`);
+    maleHealthParts.push(`презар. ${formatRefractoryLabel(latestRefractory)}`);
   }
+  lines.push(`- Либидо/Хормони: ${maleHealthParts.join(' | ')}`);
 
-  lines.push(`- Хормонален статус и либидо: ${maleHealthParts.join(' | ')}`);
-
-  // 6. Active nicotine / caffeine / alcohol & vascular stressors
+  // 5. Active nicotine / caffeine / alcohol & vascular stressors (only notable signals)
   const nicotineScan = scanSubstanceAcrossLogs(
     recentLogs,
     /(никотин|цигар|вейп|снюс|пауч|пушен|iqos|glo|vape|nicotine|snus|smoke)/i,
@@ -488,55 +775,54 @@ export function buildUserBiometricContext(
   );
   const vascularStressorDays = recentLogs.filter((l) => l.vascularStressors === true).length;
 
-  const formatSubstanceState = (label: string, scan: SubstanceScanResult): string => {
+  const stressorParts: string[] = [];
+  const pushSubstance = (label: string, scan: SubstanceScanResult) => {
     if (scan.activeDays > 0) {
-      return `${label}: активен прием (${scan.activeDays} дни)`;
+      stressorParts.push(`${label} ${scan.activeDays}д`);
+    } else if (scan.abstinenceDays > 0) {
+      stressorParts.push(`без ${label.toLowerCase()} ${scan.abstinenceDays}д`);
     }
-    if (scan.abstinenceDays > 0) {
-      return `${label}: отбелязано въздържание (${scan.abstinenceDays} дни)`;
-    }
-    return `${label}: не е отбелязан`;
   };
-
-  const stressorParts = [
-    formatSubstanceState('Никотин', nicotineScan),
-    formatSubstanceState('Кофеин', caffeineScan),
-    formatSubstanceState('Алкохол', alcoholScan),
-  ];
+  pushSubstance('Никотин', nicotineScan);
+  pushSubstance('Кофеин', caffeineScan);
+  pushSubstance('Алкохол', alcoholScan);
   if (vascularStressorDays > 0) {
-    stressorParts.push(`маркирани съдови спирачки (алкохол/никотин/стрес): ${vascularStressorDays} дни`);
+    stressorParts.push(`съдови стресори ${vascularStressorDays}д`);
   }
-  lines.push(`- Стимуланти и съдови стресори (7д): ${stressorParts.join(' | ')}`);
+  if (stressorParts.length > 0) {
+    lines.push(`- Стимуланти: ${stressorParts.join(' | ')}`);
+  }
 
-  // 7. Last 3–5 workouts from Hevy
-  const recentWorkouts = sortedWorkoutsDesc.slice(0, 5);
+  // 6. Last 3 workouts from Hevy (compact summary)
+  const recentWorkouts = sortedWorkoutsDesc.slice(0, 3);
   if (recentWorkouts.length > 0) {
-    lines.push(`- Последни тренировки (Hevy, ${recentWorkouts.length} бр.):`);
+    lines.push(`- Тренировки Hevy (посл. ${recentWorkouts.length}):`);
     for (const workout of recentWorkouts) {
       const topExercises = (workout.exercises ?? [])
-        .slice(0, 3)
+        .slice(0, 2)
         .map((ex) => {
-          const bestWeight = isValidNumber(ex.maxWeightKg) && ex.maxWeightKg > 0
-            ? ` макс ${formatNumber(ex.maxWeightKg, 1)} кг`
-            : '';
-          return `${ex.title} (${ex.sets?.length ?? 0} сер.${bestWeight})`;
+          const bestWeight =
+            isValidNumber(ex.maxWeightKg) && ex.maxWeightKg > 0
+              ? ` ${formatNumber(ex.maxWeightKg, 1)}кг`
+              : '';
+          return `${ex.title.slice(0, 28)} (${ex.sets?.length ?? 0}с${bestWeight})`;
         })
         .join(', ');
       const volumeText =
         isValidNumber(workout.totalVolumeKg) && workout.totalVolumeKg > 0
-          ? `${Math.round(workout.totalVolumeKg).toLocaleString('bg-BG')} кг обем`
-          : 'телесно тегло/кардио';
+          ? `${Math.round(workout.totalVolumeKg).toLocaleString('bg-BG')}кг`
+          : 'ТТ/кардио';
       lines.push(
-        `  * ${workout.date}: ${workout.title} — ${workout.totalSets} серии, ${volumeText}${
-          topExercises ? ` | Упражнения: ${topExercises}` : ''
+        `  * ${workout.date} ${workout.title.slice(0, 32)}: ${workout.totalSets}с, ${volumeText}${
+          topExercises ? ` | ${topExercises}` : ''
         }`
       );
     }
   } else {
-    lines.push('- Последни тренировки (Hevy): няма импортирани тренировки.');
+    lines.push('- Тренировки Hevy: няма данни');
   }
 
-  return lines.join('\n');
+  return capBiometricContext(lines, MAX_BIOMETRIC_CONTEXT_CHARS);
 }
 
 function isSafeHttpUrl(uri: string): boolean {
@@ -675,17 +961,32 @@ interface GeminiHttpAttempt {
   statusText: string;
   rawText: string;
   data: GeminiGenerateContentResponse | null;
+  retryAfterSeconds?: number;
+}
+
+function isRateLimitAttempt(attempt: GeminiHttpAttempt): boolean {
+  return (
+    attempt.status === 429 ||
+    attempt.data?.error?.status === 'RESOURCE_EXHAUSTED'
+  );
+}
+
+function isApiKeyErrorAttempt(attempt: GeminiHttpAttempt): boolean {
+  const msg = attempt.data?.error?.message ?? '';
+  return attempt.status === 400 && /api[\s_]*key/i.test(msg);
 }
 
 async function postGenerateContent(
+  model: string,
   cleanApiKey: string,
   requestBody: Record<string, unknown>,
   signal?: AbortSignal
 ): Promise<GeminiHttpAttempt> {
+  const endpoint = `${GEMINI_API_BASE_URL}/${encodeURIComponent(model)}:generateContent`;
   let response: Response;
   try {
     response = await fetch(
-      `${GEMINI_ENDPOINT_BASE}?key=${encodeURIComponent(cleanApiKey)}`,
+      `${endpoint}?key=${encodeURIComponent(cleanApiKey)}`,
       {
         method: 'POST',
         headers: {
@@ -727,19 +1028,27 @@ async function postGenerateContent(
     }
   }
 
+  const retryAfterSeconds = extractRetryAfterSeconds(
+    data?.error?.message ?? rawText,
+    data?.error?.details,
+    response.headers.get('retry-after')
+  );
+
   return {
     ok: response.ok,
     status: response.status,
     statusText: response.statusText,
     rawText,
     data,
+    retryAfterSeconds,
   };
 }
 
 /**
- * Calls Gemini 3.5 Flash-Lite (v1beta) with Google Search Grounding enabled,
- * falling back cleanly without `tools` if HTTP 400 indicates unsupported tools,
- * mode-specific Bulgarian system prompt, and optional 7-day biometric context.
+ * Calls Gemini v1beta with chained fallback on HTTP 429/400:
+ * 1) gemini-3.5-flash-lite with Google Search grounding (`tools: [{ google_search: {} }]`)
+ * 2) gemini-3.5-flash-lite without `tools` (if Attempt 1 returns 429 or 400)
+ * 3) gemini-2.5-flash-lite without `tools` (if Attempt 2 also returns 429)
  */
 export async function askLiveAiCoach({
   apiKey,
@@ -803,7 +1112,11 @@ export async function askLiveAiCoach({
     contents,
   };
 
+  const attempts: GeminiHttpAttempt[] = [];
+
+  // Attempt 1: gemini-3.5-flash-lite with Google Search grounding
   let attempt = await postGenerateContent(
+    GEMINI_MODEL,
     cleanApiKey,
     {
       ...baseRequestBody,
@@ -811,18 +1124,52 @@ export async function askLiveAiCoach({
     },
     signal
   );
+  attempts.push(attempt);
 
-  // If HTTP 400 occurs due to unsupported `tools` for the key/region,
-  // automatically retry the same request without the `tools` field.
-  if (!attempt.ok && attempt.status === 400) {
-    const firstErrorText = attempt.data?.error?.message ?? '';
-    const isApiKeyError = /api[\s_]*key/i.test(firstErrorText);
-    if (!isApiKeyError) {
-      attempt = await postGenerateContent(cleanApiKey, baseRequestBody, signal);
+  // Attempt 2: if Attempt 1 returns 429 or 400 (excluding invalid API key),
+  // retry gemini-3.5-flash-lite WITHOUT `tools`.
+  if (
+    !attempt.ok &&
+    (isRateLimitAttempt(attempt) ||
+      (attempt.status === 400 && !isApiKeyErrorAttempt(attempt)))
+  ) {
+    attempt = await postGenerateContent(
+      GEMINI_MODEL,
+      cleanApiKey,
+      baseRequestBody,
+      signal
+    );
+    attempts.push(attempt);
+
+    // Attempt 3: if Attempt 2 also returns 429, fallback to gemini-2.5-flash-lite WITHOUT `tools`.
+    if (!attempt.ok && isRateLimitAttempt(attempt)) {
+      attempt = await postGenerateContent(
+        GEMINI_FALLBACK_MODEL,
+        cleanApiKey,
+        baseRequestBody,
+        signal
+      );
+      attempts.push(attempt);
     }
   }
 
   if (!attempt.ok) {
+    const allAttemptsRateLimited =
+      attempts.length > 0 && attempts.every((item) => isRateLimitAttempt(item));
+
+    const parsedRetrySeconds = [...attempts]
+      .reverse()
+      .find((item) => item.retryAfterSeconds !== undefined)?.retryAfterSeconds;
+
+    if (allAttemptsRateLimited) {
+      throw new GeminiApiError({
+        httpStatus: 429,
+        apiStatus: 'RESOURCE_EXHAUSTED',
+        serverMessage: RATE_LIMIT_EXHAUSTED_MESSAGE,
+        retryAfterSeconds: parsedRetrySeconds ?? 60,
+      });
+    }
+
     const apiStatus =
       attempt.data?.error?.status?.trim() ||
       attempt.statusText?.trim() ||
@@ -836,6 +1183,7 @@ export async function askLiveAiCoach({
       httpStatus: attempt.status,
       apiStatus,
       serverMessage,
+      retryAfterSeconds: attempt.retryAfterSeconds,
     });
   }
 

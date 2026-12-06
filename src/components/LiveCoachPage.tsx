@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
   Database,
   ExternalLink,
@@ -30,8 +31,17 @@ import type {
 import {
   askLiveAiCoach,
   buildUserBiometricContext,
+  computeNextMessageWaitSeconds,
+  extractRetryAfterSeconds,
   GeminiApiError,
+  getTimeUntilQuotaReset,
+  loadCoachQuotaState,
+  pruneQuotaState,
+  recordCoachQuotaRequest,
+  setCoachQuotaCooldown,
+  updateCoachQuotaLimits,
   type LiveAiCoachHistoryMessage,
+  type LiveCoachQuotaState,
 } from '../utils/liveAiCoach';
 
 interface LiveCoachPageProps {
@@ -300,6 +310,17 @@ export function LiveCoachPage({
   const [isLoading, setIsLoading] = useState(false);
   const [errorInfo, setErrorInfo] = useState<CoachErrorInfo | null>(null);
 
+  const [quotaState, setQuotaState] = useState<LiveCoachQuotaState>(() =>
+    loadCoachQuotaState(),
+  );
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const [dailyLimitDraft, setDailyLimitDraft] = useState<string>(() =>
+    String(loadCoachQuotaState().dailyLimit),
+  );
+  const [rpmLimitDraft, setRpmLimitDraft] = useState<string>(() =>
+    String(loadCoachQuotaState().rpmLimit),
+  );
+
   const [savingMessageId, setSavingMessageId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
 
@@ -315,9 +336,51 @@ export function LiveCoachPage({
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
+  const effectiveQuota = useMemo(
+    () => pruneQuotaState(quotaState, nowMs),
+    [quotaState, nowMs],
+  );
+  const resetCountdown = useMemo(() => getTimeUntilQuotaReset(nowMs), [nowMs]);
+  const nextMessageWaitSeconds = useMemo(
+    () => computeNextMessageWaitSeconds(effectiveQuota, nowMs),
+    [effectiveQuota, nowMs],
+  );
+  const remainingToday = Math.max(
+    0,
+    effectiveQuota.dailyLimit - effectiveQuota.dailyCount,
+  );
+  const usedLastMinute = effectiveQuota.recentRequestTimestamps.length;
+  const isCooldownActive = nextMessageWaitSeconds > 0;
+  const needsSecondTick =
+    isCooldownActive || effectiveQuota.recentRequestTimestamps.length > 0;
+
   useEffect(() => {
     setApiKeyDraft(geminiApiKey);
   }, [geminiApiKey]);
+
+  useEffect(() => {
+    const intervalMs = needsSecondTick ? 1000 : 60_000;
+    const timer = window.setInterval(() => {
+      const tickNow = Date.now();
+      setNowMs(tickNow);
+      setQuotaState((prev) => {
+        const pruned = pruneQuotaState(prev, tickNow);
+        if (
+          pruned.quotaDayKey !== prev.quotaDayKey ||
+          pruned.recentRequestTimestamps.length !==
+            prev.recentRequestTimestamps.length ||
+          pruned.cooldownUntilMs !== prev.cooldownUntilMs
+        ) {
+          return pruned;
+        }
+        return prev;
+      });
+    }, intervalMs);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [needsSecondTick]);
 
   useEffect(() => {
     return () => {
@@ -406,9 +469,55 @@ export function LiveCoachPage({
     }
   }
 
+  function handleDailyLimitChange(rawValue: string) {
+    setDailyLimitDraft(rawValue);
+    const parsed = Number(rawValue);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      const now = Date.now();
+      setNowMs(now);
+      const updated = updateCoachQuotaLimits({ dailyLimit: parsed }, now);
+      setQuotaState(updated);
+    }
+  }
+
+  function handleDailyLimitBlur() {
+    const parsed = Number(dailyLimitDraft);
+    const now = Date.now();
+    setNowMs(now);
+    const updated = updateCoachQuotaLimits(
+      { dailyLimit: Number.isFinite(parsed) && parsed >= 1 ? parsed : effectiveQuota.dailyLimit },
+      now,
+    );
+    setQuotaState(updated);
+    setDailyLimitDraft(String(updated.dailyLimit));
+  }
+
+  function handleRpmLimitChange(rawValue: string) {
+    setRpmLimitDraft(rawValue);
+    const parsed = Number(rawValue);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      const now = Date.now();
+      setNowMs(now);
+      const updated = updateCoachQuotaLimits({ rpmLimit: parsed }, now);
+      setQuotaState(updated);
+    }
+  }
+
+  function handleRpmLimitBlur() {
+    const parsed = Number(rpmLimitDraft);
+    const now = Date.now();
+    setNowMs(now);
+    const updated = updateCoachQuotaLimits(
+      { rpmLimit: Number.isFinite(parsed) && parsed >= 1 ? parsed : effectiveQuota.rpmLimit },
+      now,
+    );
+    setQuotaState(updated);
+    setRpmLimitDraft(String(updated.rpmLimit));
+  }
+
   async function sendQuestion(rawQuestion: string) {
     const cleanQuestion = rawQuestion.trim();
-    if (!cleanQuestion || isLoading) return;
+    if (!cleanQuestion || isLoading || isCooldownActive) return;
 
     if (!hasApiKey) {
       setQuestionInput(cleanQuestion);
@@ -416,7 +525,7 @@ export function LiveCoachPage({
       setErrorInfo({
         title: 'Липсва Gemini API ключ',
         message:
-          'Въведи своя безплатен Gemini API ключ от бутона „API Ключ“ горе, за да изпратиш въпроса.',
+          'Въведи своя безплатен Gemini API ключ от бутона „API Ключ / Настройки“ горе, за да изпратиш въпроса.',
       });
       return;
     }
@@ -425,7 +534,11 @@ export function LiveCoachPage({
     setActiveView('chat');
     setQuestionInput('');
 
-    const userTurnId = `user_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const sendNow = Date.now();
+    setNowMs(sendNow);
+    setQuotaState(recordCoachQuotaRequest(sendNow));
+
+    const userTurnId = `user_${sendNow}_${Math.random().toString(36).slice(2, 7)}`;
     const userTurn: ChatTurn = {
       id: userTurnId,
       role: 'user',
@@ -470,6 +583,20 @@ export function LiveCoachPage({
       setMessages((prev) => [...prev, assistantTurn]);
     } catch (err) {
       if (err instanceof GeminiApiError) {
+        if (
+          err.httpStatus === 429 ||
+          err.apiStatus === 'RESOURCE_EXHAUSTED' ||
+          err.retryAfterSeconds !== undefined
+        ) {
+          const retrySeconds =
+            err.retryAfterSeconds ??
+            extractRetryAfterSeconds(err.serverMessage) ??
+            60;
+          const failNow = Date.now();
+          setNowMs(failNow);
+          setQuotaState(setCoachQuotaCooldown(retrySeconds, failNow));
+        }
+
         setErrorInfo({
           title:
             err.httpStatus !== undefined
@@ -603,7 +730,7 @@ export function LiveCoachPage({
             }`}
           >
             <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{hasApiKey ? 'API Ключ · Настроен' : 'API Ключ'}</span>
+            <span>{hasApiKey ? 'API Ключ / Настройки' : 'API Ключ · Липсва'}</span>
           </button>
 
           {messages.length > 0 && activeView === 'chat' && (
@@ -707,6 +834,59 @@ export function LiveCoachPage({
               {apiKeyFeedback}
             </p>
           )}
+
+          {/* Настройки за локален тракер на квотата */}
+          <div className="mt-4 border-t border-white/10 pt-4 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
+            <div className="flex flex-wrap items-end gap-3">
+              <label className="flex flex-col gap-1 text-xs text-slate-300">
+                <span className="font-medium text-slate-300">
+                  Дневен лимит съобщения
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={10000}
+                  step={1}
+                  data-testid="live-coach-daily-limit-input"
+                  value={dailyLimitDraft}
+                  onChange={(e) => handleDailyLimitChange(e.target.value)}
+                  onBlur={handleDailyLimitBlur}
+                  className="h-9 w-28 rounded-lg border border-white/15 bg-[#131924] px-3 font-mono text-xs tabular-nums text-white focus:border-[var(--accent)] focus:outline-none"
+                />
+              </label>
+
+              <label className="flex flex-col gap-1 text-xs text-slate-300">
+                <span className="font-medium text-slate-300">
+                  Лимит в минута (RPM)
+                </span>
+                <input
+                  type="number"
+                  min={1}
+                  max={1000}
+                  step={1}
+                  data-testid="live-coach-rpm-limit-input"
+                  value={rpmLimitDraft}
+                  onChange={(e) => handleRpmLimitChange(e.target.value)}
+                  onBlur={handleRpmLimitBlur}
+                  className="h-9 w-28 rounded-lg border border-white/15 bg-[#131924] px-3 font-mono text-xs tabular-nums text-white focus:border-[var(--accent)] focus:outline-none"
+                />
+              </label>
+            </div>
+
+            <div className="text-xs text-slate-400">
+              <span>Провери реалната квота за своя ключ в </span>
+              <a
+                href="https://ai.dev/rate-limit"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-[var(--accent-text)] underline decoration-white/25 underline-offset-2 hover:text-white"
+              >
+                <span>ai.dev/rate-limit</span>
+                <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+              </a>
+              <span>.</span>
+            </div>
+          </div>
         </div>
       )}
 
@@ -853,7 +1033,7 @@ export function LiveCoachPage({
                 <button
                   key={promptText}
                   type="button"
-                  disabled={isLoading}
+                  disabled={isLoading || isCooldownActive}
                   onClick={() => void sendQuestion(promptText)}
                   className="min-h-[44px] rounded-xl border border-white/10 bg-[#0F141F] px-4 py-3 text-left text-xs font-medium leading-snug text-slate-200 transition-colors hover:border-[var(--accent)]/60 hover:bg-[#131924] hover:text-white disabled:opacity-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
                 >
@@ -1055,6 +1235,72 @@ export function LiveCoachPage({
               </div>
             )}
 
+            {/* Лента за статус на квотата на живо */}
+            <div
+              data-testid="live-coach-quota-bar"
+              className="border-t border-white/10 bg-[#0B1019]/80 px-4 py-2.5 sm:px-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1.5 text-xs tabular-nums">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-300">
+                  <span>
+                    Оставащи днес:{' '}
+                    <strong
+                      className={`font-semibold ${
+                        remainingToday === 0
+                          ? 'text-rose-300'
+                          : remainingToday <= 3
+                            ? 'text-amber-300'
+                            : 'text-white'
+                      }`}
+                    >
+                      ~{remainingToday} / {effectiveQuota.dailyLimit}
+                    </strong>{' '}
+                    съобщения
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">
+                    ·
+                  </span>
+                  <span>
+                    За тази минута:{' '}
+                    <strong
+                      className={`font-semibold ${
+                        usedLastMinute >= effectiveQuota.rpmLimit
+                          ? 'text-amber-300'
+                          : 'text-white'
+                      }`}
+                    >
+                      {usedLastMinute} / {effectiveQuota.rpmLimit}
+                    </strong>
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                  {isCooldownActive && (
+                    <span
+                      data-testid="live-coach-cooldown-timer"
+                      className="inline-flex items-center gap-1.5 font-semibold text-amber-300"
+                    >
+                      <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        Следващо съобщение след: {nextMessageWaitSeconds} сек
+                      </span>
+                    </span>
+                  )}
+
+                  <span className="inline-flex items-center gap-1.5 text-slate-400">
+                    <Clock className="h-3.5 w-3.5 shrink-0 text-slate-500" aria-hidden="true" />
+                    <span>
+                      Пълно нулиране на лимита след:{' '}
+                      <strong className="font-medium text-slate-200">
+                        {resetCountdown.formatted}
+                      </strong>{' '}
+                      (в 10:00 ч.)
+                    </span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
             {/* Поле за въвеждане */}
             <form
               onSubmit={handleFormSubmit}
@@ -1085,11 +1331,20 @@ export function LiveCoachPage({
                   <button
                     type="submit"
                     data-testid="live-coach-send-btn"
-                    disabled={!questionInput.trim()}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0"
+                    disabled={!questionInput.trim() || isCooldownActive}
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0 tabular-nums"
                   >
-                    <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Изпрати</span>
+                    {isCooldownActive ? (
+                      <>
+                        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Изчакай ({nextMessageWaitSeconds}с)</span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Изпрати</span>
+                      </>
+                    )}
                   </button>
                 )}
               </div>
