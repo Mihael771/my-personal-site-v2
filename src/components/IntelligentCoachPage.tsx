@@ -886,7 +886,6 @@ export function IntelligentCoachPage({
             profile={profile}
             trainingGoal={trainingGoal}
             todayKey={todayKey}
-            onChangeTrainingGoal={onChangeTrainingGoal}
             onOpenReadinessGoal={() => onSelectSubTab('readiness')}
           />
         </div>

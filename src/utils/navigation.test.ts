@@ -1,6 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { APP_PAGES, getPageHash, parsePageFromHash } from './navigation';
+import {
+  APP_PAGES,
+  getPageHash,
+  normalizeLocation,
+  parseLocationFromHash,
+  parsePageFromHash,
+} from './navigation';
 
 test('parsePageFromHash maps all page hashes and legacy section anchors cleanly', () => {
   assert.equal(parsePageFromHash(''), 'checkin');
@@ -68,4 +74,26 @@ test('APP_PAGES includes Дневен запис, Тренировки (Hevy), �
   assert.ok(analysisPage);
   assert.equal(analysisPage.label, 'Анализ и Подготовка');
   assert.equal(getPageHash('analysis'), '#/analysis');
+});
+
+test('deprecated duplicate routes redirect cleanly to their canonical tabs', () => {
+  assert.deepEqual(parseLocationFromHash('#/analysis/recovery'), {
+    page: 'coach',
+    coachSubTab: 'readiness',
+  });
+  assert.deepEqual(
+    normalizeLocation({
+      page: 'analysis',
+      analysisSubTab: 'recovery' as never,
+    }),
+    { page: 'coach', coachSubTab: 'readiness' },
+  );
+  assert.deepEqual(parseLocationFromHash('#/weekly'), {
+    page: 'analysis',
+    analysisSubTab: 'weekly-review',
+  });
+  assert.deepEqual(parseLocationFromHash('#scorecard'), {
+    page: 'analysis',
+    analysisSubTab: 'weekly-review',
+  });
 });

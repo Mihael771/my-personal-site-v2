@@ -28,7 +28,6 @@ import { HrvStatusCard } from './analysis/HrvStatusCard';
 import { HypertrophyVolumeMevMrvPanel } from './analysis/HypertrophyVolumeMevMrvPanel';
 import { MountainCardioPanel } from './analysis/MountainCardioPanel';
 import { MuscleAndHealthStatusCard } from './analysis/MuscleAndHealthStatusCard';
-import { MuscleRecoveryTab } from './analysis/MuscleRecoveryTab';
 import { OptimalTrainingTimePanel } from './analysis/OptimalTrainingTimePanel';
 import { RelativeStrengthBoxingPanel } from './analysis/RelativeStrengthBoxingPanel';
 import { SleepCoachingChronotypeCard } from './analysis/SleepCoachingChronotypeCard';
@@ -61,7 +60,6 @@ interface AnalysisPreparationPageProps {
 }
 
 const AUXILIARY_TAB_LABELS: Partial<Record<AnalysisHubSubTab, string>> = {
-  recovery: 'Карта на възстановяването (72 ч.)',
   acwr: 'Натоварване и риск (ACWR)',
   'beat-log': 'Победи дневника',
   standards: 'Нива на сила и стандарти',
@@ -207,17 +205,6 @@ export function AnalysisPreparationPage({
         {/* 3.2 ⏰ Биоритъм, Сън и Тяло */}
         {activeSubTab === 'biorhythm-body' && (
           <div data-testid="analysis-panel-biorhythm-body" className="space-y-6">
-            <MuscleAndHealthStatusCard
-              dailyLogs={dailyLogs}
-              hevyWorkouts={hevyWorkouts}
-              habitItems={habitItems}
-              profile={profile}
-              todayKey={todayKey}
-              dailyStepsGoal={dailyStepsGoal}
-              trainingGoal={trainingGoal}
-              customExerciseMappings={customExerciseMappings}
-            />
-
             <HrvStatusCard dailyLogs={dailyLogs} todayKey={todayKey} />
 
             <SleepArchitectureCard dailyLogs={dailyLogs} todayKey={todayKey} />
@@ -312,15 +299,6 @@ export function AnalysisPreparationPage({
         )}
 
         {/* Помощни подраздели (достъпни през „Още ▾“) */}
-        {activeSubTab === 'recovery' && (
-          <MuscleRecoveryTab
-            hevyWorkouts={hevyWorkouts}
-            dailyLogs={dailyLogs}
-            customExerciseMappings={customExerciseMappings}
-            onNavigateToHevy={() => onNavigateLocation({ page: 'hevy' })}
-          />
-        )}
-
         {activeSubTab === 'acwr' && (
           <AcwrLoadTab hevyWorkouts={hevyWorkouts} dailyLogs={dailyLogs} />
         )}

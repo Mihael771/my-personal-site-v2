@@ -2,7 +2,6 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnalysisPreparationPage } from './components/AnalysisPreparationPage';
 import { BodyComparisonStage } from './components/BodyComparisonStage';
 import { DailyCheckInPage } from './components/DailyCheckInPage';
-import { DataPortabilityBar } from './components/DataPortabilityBar';
 import { DatabaseHistoryTable } from './components/DatabaseHistoryTable';
 import { GoalsSection } from './components/GoalsSection';
 import { HeaderBar } from './components/HeaderBar';
@@ -17,7 +16,6 @@ import { PastDayCalendarPanel } from './components/PastDayCalendarPanel';
 import { ProfileSleepToolbar } from './components/ProfileSleepToolbar';
 import { SleepRecoveryAdvicePanel } from './components/SleepRecoveryAdvicePanel';
 import { WeeklyScorecardBanner } from './components/WeeklyScorecardBanner';
-import { WeeklyScorecardPanel } from './components/coach/WeeklyScorecardPanel';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { OfflineStatusBanner } from './components/PWAInstallButton';
 import {
@@ -1075,14 +1073,6 @@ export default function App() {
     if (latest) setPastDate(latest);
   }
 
-  function handleImportState(next: DiaryState) {
-    commitState(() => next);
-    const latest = getLatestPastLoggedDate(next.logs, todayKey);
-    if (latest) {
-      setPastDate(latest);
-    }
-  }
-
   async function handleSaveHevyWorkouts(nextWorkouts: HevyWorkout[]) {
     const prevState = stateRef.current;
     const nextState: DiaryState = {
@@ -1198,10 +1188,13 @@ export default function App() {
   async function handleUpdateTrainingGoal(nextGoal: TrainingGoalPhase) {
     const prevState = stateRef.current;
     const cleaned = sanitizeTrainingGoal(nextGoal) ?? DEFAULT_TRAINING_GOAL;
+    const existingGeminiKey =
+      prevState.userSettings?.geminiApiKey ?? prevState.geminiApiKey;
     const nextState: DiaryState = {
       ...prevState,
       userSettings: {
         ...(prevState.userSettings ?? { goal: DEFAULT_TRAINING_GOAL }),
+        ...(existingGeminiKey ? { geminiApiKey: existingGeminiKey } : {}),
         goal: cleaned,
       },
     };
@@ -1214,14 +1207,13 @@ export default function App() {
     const prevState = stateRef.current;
     const cleaned = sanitizeSubPriorities(nextSubPriorities);
     const prevSettings = prevState.userSettings ?? { goal: DEFAULT_TRAINING_GOAL };
+    const existingGeminiKey = prevSettings.geminiApiKey ?? prevState.geminiApiKey;
     const nextSettings = {
       goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
       ...(prevSettings.intervalsApiKey
         ? { intervalsApiKey: prevSettings.intervalsApiKey }
         : {}),
-      ...(prevSettings.geminiApiKey
-        ? { geminiApiKey: prevSettings.geminiApiKey }
-        : {}),
+      ...(existingGeminiKey ? { geminiApiKey: existingGeminiKey } : {}),
       ...(prevSettings.targetWeight !== undefined
         ? { targetWeight: prevSettings.targetWeight }
         : {}),
@@ -1238,12 +1230,11 @@ export default function App() {
     const prevState = stateRef.current;
     const cleanedKey = nextKey.trim().slice(0, 200);
     const prevSettings = prevState.userSettings ?? { goal: DEFAULT_TRAINING_GOAL };
+    const existingGeminiKey = prevSettings.geminiApiKey ?? prevState.geminiApiKey;
     const nextSettings = {
       goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
       ...(cleanedKey ? { intervalsApiKey: cleanedKey } : {}),
-      ...(prevSettings.geminiApiKey
-        ? { geminiApiKey: prevSettings.geminiApiKey }
-        : {}),
+      ...(existingGeminiKey ? { geminiApiKey: existingGeminiKey } : {}),
       ...(prevSettings.targetWeight !== undefined
         ? { targetWeight: prevSettings.targetWeight }
         : {}),
@@ -1262,14 +1253,13 @@ export default function App() {
     const prevState = stateRef.current;
     const cleaned = sanitizeTargetWeight(nextWeight);
     const prevSettings = prevState.userSettings ?? { goal: DEFAULT_TRAINING_GOAL };
+    const existingGeminiKey = prevSettings.geminiApiKey ?? prevState.geminiApiKey;
     const nextSettings = {
       goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
       ...(prevSettings.intervalsApiKey
         ? { intervalsApiKey: prevSettings.intervalsApiKey }
         : {}),
-      ...(prevSettings.geminiApiKey
-        ? { geminiApiKey: prevSettings.geminiApiKey }
-        : {}),
+      ...(existingGeminiKey ? { geminiApiKey: existingGeminiKey } : {}),
       ...(cleaned !== undefined ? { targetWeight: cleaned } : {}),
       ...(prevSettings.subPriorities && prevSettings.subPriorities.length > 0
         ? { subPriorities: prevSettings.subPriorities }
@@ -1285,22 +1275,22 @@ export default function App() {
   async function handleSaveGeminiApiKey(nextKey: string) {
     const prevState = stateRef.current;
     const cleanedKey = sanitizeGeminiApiKey(nextKey);
+    const prevSettings = prevState.userSettings ?? { goal: DEFAULT_TRAINING_GOAL };
+    const nextUserSettings = {
+      ...prevSettings,
+      goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
+    };
+    if (cleanedKey) {
+      nextUserSettings.geminiApiKey = cleanedKey;
+    } else {
+      delete nextUserSettings.geminiApiKey;
+    }
     const nextState: DiaryState = {
       ...prevState,
-      ...(cleanedKey ? { geminiApiKey: cleanedKey } : {}),
+      userSettings: nextUserSettings,
     };
-    if (!cleanedKey) {
-      delete nextState.geminiApiKey;
-    }
-    if (nextState.userSettings) {
-      const nextUserSettings = { ...nextState.userSettings };
-      if (cleanedKey) {
-        nextUserSettings.geminiApiKey = cleanedKey;
-      } else {
-        delete nextUserSettings.geminiApiKey;
-      }
-      nextState.userSettings = nextUserSettings;
-    }
+    // Keep canonical storage in userSettings.geminiApiKey; legacy root key stays readable as fallback.
+    delete nextState.geminiApiKey;
     await persistFullStateWithRollback(nextState);
   }
 
@@ -1640,9 +1630,9 @@ export default function App() {
               onSimulateNextDay={handleSimulateNextDay}
             />
 
-            <DataPortabilityBar
+            <ManualBackupBar
               state={state}
-              onImportState={handleImportState}
+              onAfterRestore={handleReloadAfterRestore}
               onLoadSampleWeek={handleLoadSampleWeek}
               onResetAll={handleResetAll}
             />
@@ -1674,7 +1664,6 @@ export default function App() {
             dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
             trainingGoal={activeTrainingGoal}
             intervalsApiKey={state.userSettings?.intervalsApiKey ?? ''}
-            onChangeTrainingGoal={handleUpdateTrainingGoal}
             onSaveIntervalsApiKey={handleUpdateIntervalsApiKey}
             onSaveDailyLog={handleSaveDailyBiometricLog}
             onDeleteDailyLog={handleDeleteDailyBiometricLog}
@@ -1708,18 +1697,6 @@ export default function App() {
             onChangeTrainingGoal={handleUpdateTrainingGoal}
             onChangeSubPriorities={handleUpdateSubPriorities}
             onNavigateLocation={(loc) => navigateToLocation(loc)}
-            onNavigate={(page) => navigateToPage(page)}
-          />
-        )}
-
-        {activePage === 'weekly' && (
-          <WeeklyScorecardPanel
-            dailyLogs={state.dailyLogs ?? []}
-            hevyWorkouts={state.hevyWorkouts ?? []}
-            habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
-            profile={state.profile}
-            todayKey={todayKey}
-            dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
             onNavigate={(page) => navigateToPage(page)}
           />
         )}
@@ -1767,7 +1744,7 @@ export default function App() {
             dailyLogs={state.dailyLogs ?? []}
             hevyWorkouts={state.hevyWorkouts ?? []}
             geminiApiKey={
-              state.geminiApiKey ?? state.userSettings?.geminiApiKey ?? ''
+              state.userSettings?.geminiApiKey ?? state.geminiApiKey ?? ''
             }
             savedProtocols={state.savedCoachProtocols ?? []}
             onSaveGeminiApiKey={handleSaveGeminiApiKey}
@@ -1778,10 +1755,6 @@ export default function App() {
       </main>
 
       <footer className="border-t border-white/10 py-6 text-center text-xs text-slate-500">
-        <ManualBackupBar
-          state={state}
-          onAfterRestore={handleReloadAfterRestore}
-        />
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
           ФизиоПрогрес · Умен личен дневник за мускулна хипертрофия и възстановяване
         </div>

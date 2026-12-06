@@ -190,7 +190,7 @@ export function isDiaryStateEmpty(state: DiaryState): boolean {
   const hasProfileName = Boolean(state.profile?.name?.trim());
   const hasIntervalsKey = Boolean(state.userSettings?.intervalsApiKey?.trim());
   const hasGeminiKey = Boolean(
-    state.geminiApiKey?.trim() || state.userSettings?.geminiApiKey?.trim(),
+    state.userSettings?.geminiApiKey?.trim() || state.geminiApiKey?.trim(),
   );
   return !hasProfileName && !hasIntervalsKey && !hasGeminiKey;
 }

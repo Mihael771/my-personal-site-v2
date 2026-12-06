@@ -23,7 +23,6 @@ export type AnalysisHubSubTab =
   | 'biorhythm-body'
   | 'weekly-review'
   | 'mountain-cardio'
-  | 'recovery'
   | 'acwr'
   | 'beat-log'
   | 'standards'
@@ -204,7 +203,7 @@ export const MORE_MENU_ITEMS: Array<{
     id: 'recovery',
     label: 'Карта на възстановяването (72 ч.)',
     group: 'tools',
-    location: { page: 'analysis', analysisSubTab: 'recovery' },
+    location: { page: 'coach', coachSubTab: 'readiness' },
   },
   {
     id: 'supplements',
@@ -249,7 +248,6 @@ const ANALYSIS_SUBTAB_LABELS: Record<AnalysisHubSubTab, string> = {
   'biorhythm-body': '⏰ Биоритъм, Сън и Тяло',
   'weekly-review': '🏆 Неделен обзор',
   'mountain-cardio': '🏔️ Планина и Кардио',
-  recovery: 'Карта на възстановяването',
   acwr: 'Натоварване (ACWR)',
   'beat-log': 'Победи дневника',
   standards: 'Нива на сила',
@@ -287,6 +285,9 @@ export function normalizeLocation(loc: NavLocation): NavLocation {
     };
   }
   if (loc.page === 'analysis') {
+    if ((loc.analysisSubTab as string | undefined) === 'recovery') {
+      return { page: 'coach', coachSubTab: 'readiness' };
+    }
     return {
       page: 'analysis',
       analysisSubTab: loc.analysisSubTab ?? 'strength-boxing',
@@ -418,8 +419,10 @@ export function parseLocationFromHash(rawHash: string): NavLocation {
     if (sub === 'mountain-cardio' || sub === 'mountain' || sub === 'cardio') {
       return { page: 'analysis', analysisSubTab: 'mountain-cardio' };
     }
+    if (sub === 'recovery') {
+      return { page: 'coach', coachSubTab: 'readiness' };
+    }
     if (
-      sub === 'recovery' ||
       sub === 'acwr' ||
       sub === 'beat-log' ||
       sub === 'standards' ||

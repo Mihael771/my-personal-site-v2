@@ -2201,11 +2201,19 @@ export function parseDiaryPayload(rawText: string): {
     const customExerciseMappings = sanitizeCustomExerciseMappings(
       candidate.customExerciseMappings,
     );
-    const userSettings = sanitizeUserSettings(candidate.userSettings);
+    const rawUserSettings = sanitizeUserSettings(candidate.userSettings);
     const datePrepPlan = sanitizeMaleHealthDatePrepPlan(candidate.datePrepPlan);
-    const geminiApiKey =
-      sanitizeGeminiApiKey(candidate.geminiApiKey) ??
-      sanitizeGeminiApiKey(userSettings?.geminiApiKey);
+    const resolvedGeminiApiKey =
+      sanitizeGeminiApiKey(rawUserSettings?.geminiApiKey) ??
+      sanitizeGeminiApiKey(candidate.geminiApiKey);
+    const userSettings =
+      resolvedGeminiApiKey !== undefined
+        ? {
+            goal: rawUserSettings?.goal ?? 'hypertrophy',
+            ...rawUserSettings,
+            geminiApiKey: resolvedGeminiApiKey,
+          }
+        : rawUserSettings;
     const savedCoachProtocols = sanitizeSavedCoachProtocols(
       candidate.savedCoachProtocols,
     );
@@ -2232,7 +2240,6 @@ export function parseDiaryPayload(rawText: string): {
         ...(customExerciseMappings !== undefined ? { customExerciseMappings } : {}),
         ...(userSettings !== undefined ? { userSettings } : {}),
         ...(datePrepPlan !== undefined ? { datePrepPlan } : {}),
-        ...(geminiApiKey !== undefined ? { geminiApiKey } : {}),
         ...(savedCoachProtocols !== undefined ? { savedCoachProtocols } : {}),
       },
     };

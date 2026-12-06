@@ -38,19 +38,8 @@ interface AnabolicEnvironmentPanelProps {
   profile: UserProfile;
   trainingGoal: TrainingGoalPhase;
   todayKey: string;
-  onChangeTrainingGoal?: (nextGoal: TrainingGoalPhase) => Promise<void>;
   onOpenReadinessGoal?: () => void;
 }
-
-const GOAL_SWITCH_OPTIONS: Array<{
-  id: TrainingGoalPhase;
-  emoji: string;
-  label: string;
-}> = [
-  { id: 'hypertrophy', emoji: '💪', label: 'Хипертрофия' },
-  { id: 'maintenance', emoji: '⚖️', label: 'Поддържане / Бокс' },
-  { id: 'fat_loss', emoji: '🔥', label: 'Сваляне / Релеф' },
-];
 
 type ComparisonViewMode = 'parallel' | 'low' | 'high';
 
@@ -233,7 +222,6 @@ export function AnabolicEnvironmentPanel({
   profile,
   trainingGoal,
   todayKey,
-  onChangeTrainingGoal,
   onOpenReadinessGoal,
 }: AnabolicEnvironmentPanelProps) {
   const report = useMemo(
@@ -250,17 +238,6 @@ export function AnabolicEnvironmentPanel({
 
   const [comparisonView, setComparisonView] =
     useState<ComparisonViewMode>('parallel');
-  const [savingGoal, setSavingGoal] = useState(false);
-
-  async function handleGoalSelect(nextGoal: TrainingGoalPhase) {
-    if (!onChangeTrainingGoal || nextGoal === trainingGoal) return;
-    setSavingGoal(true);
-    try {
-      await onChangeTrainingGoal(nextGoal);
-    } finally {
-      setSavingGoal(false);
-    }
-  }
 
   const zoneVisual = ZONE_VISUALS[report.zone];
   const isLowActiveToday = report.zone === 'low';
@@ -775,7 +752,7 @@ export function AnabolicEnvironmentPanel({
           )}
         </div>
 
-        {/* Директен превключвател на фитнес целта (динамично обновява сравнението) */}
+        {/* Активна фитнес цел и бърз линк към единствения превключвател */}
         <div className="mt-4 flex flex-col gap-3 border-t border-white/10 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex items-center gap-2 text-xs text-slate-400">
             <Target className="h-3.5 w-3.5 text-[var(--accent-text)] shrink-0" aria-hidden="true" />
@@ -787,35 +764,7 @@ export function AnabolicEnvironmentPanel({
             </span>
           </div>
 
-          {onChangeTrainingGoal ? (
-            <div
-              role="group"
-              aria-label="Смяна на фитнес цел"
-              className="inline-flex flex-wrap items-center gap-1 rounded-lg border border-white/12 bg-[#141B27] p-1"
-            >
-              {GOAL_SWITCH_OPTIONS.map((opt) => {
-                const isSelected = trainingGoal === opt.id;
-                return (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    disabled={savingGoal}
-                    data-testid={`anabolic-goal-switch-${opt.id}`}
-                    aria-pressed={isSelected}
-                    onClick={() => void handleGoalSelect(opt.id)}
-                    className={`inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 disabled:opacity-60 ${
-                      isSelected
-                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    <span aria-hidden="true">{opt.emoji}</span>
-                    <span>{opt.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          ) : onOpenReadinessGoal ? (
+          {onOpenReadinessGoal && (
             <button
               type="button"
               onClick={onOpenReadinessGoal}
@@ -824,7 +773,7 @@ export function AnabolicEnvironmentPanel({
               <Flame className="h-3.5 w-3.5" aria-hidden="true" />
               <span>Смени целта в „Днешна готовност“ →</span>
             </button>
-          ) : null}
+          )}
         </div>
       </section>
 

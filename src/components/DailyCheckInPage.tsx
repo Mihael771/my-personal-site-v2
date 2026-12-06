@@ -73,7 +73,6 @@ import {
   isTribulusHabit,
 } from '../utils/testosteroneAndHabits';
 import { DailyActivityEnergyCharts } from './DailyActivityEnergyCharts';
-import { TrainingGoalSwitcher } from './TrainingGoalSwitcher';
 
 interface DailyCheckInPageProps {
   dailyLogs: DailyBiometricLog[];
@@ -84,7 +83,6 @@ interface DailyCheckInPageProps {
   dailyStepsGoal: number;
   trainingGoal: TrainingGoalPhase;
   intervalsApiKey?: string;
-  onChangeTrainingGoal: (nextGoal: TrainingGoalPhase) => Promise<void>;
   onSaveIntervalsApiKey?: (nextKey: string) => Promise<void>;
   onSaveDailyLog: (entry: DailyBiometricLog) => Promise<void>;
   onDeleteDailyLog: (dateKey: string) => Promise<void>;
@@ -128,7 +126,6 @@ export function DailyCheckInPage({
   dailyStepsGoal,
   trainingGoal,
   intervalsApiKey = '',
-  onChangeTrainingGoal,
   onSaveIntervalsApiKey,
   onSaveDailyLog,
   onDeleteDailyLog,
@@ -1567,15 +1564,6 @@ export function DailyCheckInPage({
           </button>
         </div>
       )}
-
-      {/* Бърз превключвател за режим на целта */}
-      <div className="mt-4">
-        <TrainingGoalSwitcher
-          value={trainingGoal}
-          onChange={onChangeTrainingGoal}
-          compact
-        />
-      </div>
 
       {/* Бързо действие: Копиране на навиците и храната от предния ден + статус */}
       <div className="mt-4 flex flex-wrap items-center justify-between gap-3">

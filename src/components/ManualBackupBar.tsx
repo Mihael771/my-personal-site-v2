@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, Download, Upload } from 'lucide-react';
+import { AlertTriangle, Download, RotateCcw, Sparkles, Upload } from 'lucide-react';
 import type { DiaryState } from '../types/fitness';
 import {
   buildBackupFilename,
@@ -16,6 +16,8 @@ import {
 interface ManualBackupBarProps {
   state?: DiaryState;
   onAfterRestore: () => Promise<void> | void;
+  onLoadSampleWeek?: () => void;
+  onResetAll?: () => void;
 }
 
 interface PendingRestoreState {
@@ -24,10 +26,16 @@ interface PendingRestoreState {
   summary: BackupSummary;
 }
 
-export function ManualBackupBar({ state, onAfterRestore }: ManualBackupBarProps) {
+export function ManualBackupBar({
+  state,
+  onAfterRestore,
+  onLoadSampleWeek,
+  onResetAll,
+}: ManualBackupBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [downloading, setDownloading] = useState(false);
   const [restoring, setRestoring] = useState(false);
+  const [confirmingReset, setConfirmingReset] = useState(false);
   const [pendingRestore, setPendingRestore] = useState<PendingRestoreState | null>(null);
   const [status, setStatus] = useState<{
     type: 'success' | 'error';
@@ -140,23 +148,25 @@ export function ManualBackupBar({ state, onAfterRestore }: ManualBackupBarProps)
   }
 
   return (
-    <div
+    <section
+      id="backup"
+      aria-label="Ръчно архивиране и възстановяване"
       data-testid="manual-backup-section"
-      className="mx-auto mb-6 max-w-[1280px] px-4 sm:px-6"
+      className="mx-auto max-w-[1280px] border-t border-white/10 px-4 py-10 sm:px-6"
     >
-      <div className="flex flex-col gap-4 rounded-2xl border border-white/10 bg-[#0F141F] p-5 text-left sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-5 rounded-2xl border border-white/10 bg-[#0F141F] p-6 text-left lg:flex-row lg:items-center lg:justify-between">
         <div className="max-w-xl">
-          <div className="font-display text-sm font-bold text-white">
-            Ръчно архивиране и възстановяване
-          </div>
-          <p className="mt-1 text-xs leading-relaxed text-slate-400">
-            Изтегли текущата база данни като JSON файл (работи и офлайн на телефон) или възстанови предишен архив с презаписване.
+          <h2 className="font-display text-lg font-bold text-white sm:text-xl">
+            Архивиране, възстановяване и локална база данни
+          </h2>
+          <p className="mt-1.5 text-xs leading-relaxed text-slate-400 sm:text-sm">
+            Всички записи се запазват автоматично в локалната база данни. Оттук можеш да изтеглиш резервно копие (.json) или да възстановиш предишен архив с потвърждение.
           </p>
           {status && (
             <p
               role={status.type === 'error' ? 'alert' : 'status'}
               data-testid="manual-backup-status"
-              className={`mt-2 text-xs font-medium ${
+              className={`mt-2.5 text-xs font-medium ${
                 status.type === 'error' ? 'text-rose-400' : 'text-emerald-400'
               }`}
             >
@@ -199,6 +209,61 @@ export function ManualBackupBar({ state, onAfterRestore }: ManualBackupBarProps)
             aria-label="Избери резервно копие (.json)"
             className="hidden"
           />
+
+          {onLoadSampleWeek && (
+            <button
+              type="button"
+              disabled={downloading || restoring}
+              onClick={() => {
+                onLoadSampleWeek();
+                setStatus({
+                  type: 'success',
+                  text: 'Заредена е примерна история от 7 тренировъчни дни.',
+                });
+              }}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-white/12 bg-[#131926] px-3.5 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-white disabled:opacity-50 whitespace-nowrap md:min-h-[40px]"
+            >
+              <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Примерни данни</span>
+            </button>
+          )}
+
+          {onResetAll &&
+            (!confirmingReset ? (
+              <button
+                type="button"
+                disabled={downloading || restoring}
+                onClick={() => setConfirmingReset(true)}
+                className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-lg border border-white/12 bg-[#131926] px-3.5 text-xs font-medium text-slate-400 transition-colors hover:border-rose-500/40 hover:text-rose-300 disabled:opacity-50 whitespace-nowrap md:min-h-[40px]"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Изчисти</span>
+              </button>
+            ) : (
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    onResetAll();
+                    setConfirmingReset(false);
+                    setStatus({
+                      type: 'success',
+                      text: 'Дневникът е изчистен.',
+                    });
+                  }}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-lg bg-rose-600 px-3.5 text-xs font-semibold text-white hover:bg-rose-500 whitespace-nowrap md:min-h-[40px]"
+                >
+                  Потвърди изчистване
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmingReset(false)}
+                  className="inline-flex min-h-[44px] items-center justify-center rounded-lg border border-white/15 px-3 text-xs font-medium text-slate-300 hover:text-white whitespace-nowrap md:min-h-[40px]"
+                >
+                  Отказ
+                </button>
+              </div>
+            ))}
         </div>
       </div>
 
@@ -259,6 +324,6 @@ export function ManualBackupBar({ state, onAfterRestore }: ManualBackupBarProps)
           </div>
         </div>
       )}
-    </div>
+    </section>
   );
 }

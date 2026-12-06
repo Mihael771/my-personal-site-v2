@@ -25,7 +25,6 @@ import {
   computeMuscleAndHealthReport,
   evaluateGoalWithMuscleEngine,
 } from '../utils/muscleAndHealthEngine';
-import { MuscleAndHealthStatusCard } from './analysis/MuscleAndHealthStatusCard';
 
 interface GoalsSectionProps {
   state: DiaryState;
@@ -704,13 +703,6 @@ export function GoalsSection({ state, todayKey, onUpdateGoal }: GoalsSectionProp
             </article>
           );
         })}
-      </div>
-
-      <div className="mt-8">
-        <MuscleAndHealthStatusCard
-          reportOverride={muscleAndHealthReport}
-          todayKey={todayKey}
-        />
       </div>
     </section>
   );
