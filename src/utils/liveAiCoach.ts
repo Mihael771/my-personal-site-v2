@@ -62,7 +62,7 @@ interface GeminiGenerateContentResponse {
   };
 }
 
-export const GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
 const GEMINI_ENDPOINT_BASE = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
 
@@ -737,7 +737,7 @@ async function postGenerateContent(
 }
 
 /**
- * Calls Gemini 2.5 Flash (v1beta) with Google Search Grounding enabled,
+ * Calls Gemini 3.5 Flash-Lite (v1beta) with Google Search Grounding enabled,
  * falling back cleanly without `tools` if HTTP 400 indicates unsupported tools,
  * mode-specific Bulgarian system prompt, and optional 7-day biometric context.
  */
