@@ -5,6 +5,7 @@ import {
   Check,
   ChevronDown,
   ChevronUp,
+  ClipboardPaste,
   Clock,
   Copy,
   Database,
@@ -13,23 +14,29 @@ import {
   EyeOff,
   Globe,
   KeyRound,
+  Link2,
   Loader2,
   MessageSquare,
   RotateCcw,
   Search,
   Send,
+  Sparkles,
   Square,
   Trash2,
+  Users,
 } from 'lucide-react';
 import type {
   DailyBiometricLog,
+  DatingProfile,
   HevyWorkout,
   LiveAiCoachMode,
   LiveAiCoachSource,
   SavedCoachProtocol,
 } from '../types/fitness';
 import {
+  DEFAULT_GEMINI_APP_URL,
   askLiveAiCoach,
+  buildExternalGeminiPacket,
   buildUserBiometricContext,
   computeNextMessageWaitSeconds,
   extractRetryAfterSeconds,
@@ -38,20 +45,29 @@ import {
   loadCoachQuotaState,
   pruneQuotaState,
   recordCoachQuotaRequest,
+  resolveExternalGeminiTargetUrl,
+  sanitizeExternalGeminiUrl,
   setCoachQuotaCooldown,
   updateCoachQuotaLimits,
+  type ExternalGeminiPacketMode,
   type LiveAiCoachHistoryMessage,
   type LiveCoachQuotaState,
 } from '../utils/liveAiCoach';
+import { DatingProfilesPanel } from './DatingProfilesPanel';
 
 interface LiveCoachPageProps {
   dailyLogs: DailyBiometricLog[];
   hevyWorkouts: HevyWorkout[];
   geminiApiKey: string;
+  externalGeminiFitnessUrl: string;
   savedProtocols: SavedCoachProtocol[];
+  datingProfiles: DatingProfile[];
   onSaveGeminiApiKey: (nextKey: string) => Promise<void>;
+  onSaveExternalGeminiFitnessUrl: (nextUrl: string) => Promise<void>;
   onSaveProtocol: (protocol: SavedCoachProtocol) => Promise<void>;
   onDeleteProtocol: (protocolId: string) => Promise<void>;
+  onSaveDatingProfile: (profile: DatingProfile) => Promise<void>;
+  onDeleteDatingProfile: (profileId: string) => Promise<void>;
 }
 
 interface ChatTurn {
@@ -288,19 +304,39 @@ export function LiveCoachPage({
   dailyLogs,
   hevyWorkouts,
   geminiApiKey,
+  externalGeminiFitnessUrl,
   savedProtocols,
+  datingProfiles,
   onSaveGeminiApiKey,
+  onSaveExternalGeminiFitnessUrl,
   onSaveProtocol,
   onDeleteProtocol,
+  onSaveDatingProfile,
+  onDeleteDatingProfile,
 }: LiveCoachPageProps) {
   const [activeMode, setActiveMode] = useState<LiveAiCoachMode>('training');
-  const [activeView, setActiveView] = useState<'chat' | 'saved'>('chat');
+  const [activeView, setActiveView] = useState<'chat' | 'dating' | 'saved'>('chat');
 
   const [apiPanelOpen, setApiPanelOpen] = useState(false);
   const [apiKeyDraft, setApiKeyDraft] = useState(geminiApiKey);
   const [showKeyValue, setShowKeyValue] = useState(false);
   const [apiKeySaving, setApiKeySaving] = useState(false);
   const [apiKeyFeedback, setApiKeyFeedback] = useState<string | null>(null);
+
+  const [fitnessUrlDraft, setFitnessUrlDraft] = useState(externalGeminiFitnessUrl);
+  const [fitnessUrlSaving, setFitnessUrlSaving] = useState(false);
+  const [fitnessUrlFeedback, setFitnessUrlFeedback] = useState<string | null>(null);
+
+  const [bridgeMode, setBridgeMode] = useState<ExternalGeminiPacketMode>('update');
+  const [bridgeRequestSummary, setBridgeRequestSummary] = useState(true);
+  const [bridgeToast, setBridgeToast] = useState<string | null>(null);
+
+  const [pasteProtocolOpen, setPasteProtocolOpen] = useState(false);
+  const [pasteProtocolTitle, setPasteProtocolTitle] = useState('');
+  const [pasteProtocolMode, setPasteProtocolMode] = useState<LiveAiCoachMode>('training');
+  const [pasteProtocolText, setPasteProtocolText] = useState('');
+  const [pasteProtocolSaving, setPasteProtocolSaving] = useState(false);
+  const [pasteProtocolFeedback, setPasteProtocolFeedback] = useState<string | null>(null);
 
   const [contextOpen, setContextOpen] = useState(false);
   const [includeBiometrics, setIncludeBiometrics] = useState(true);
@@ -357,6 +393,10 @@ export function LiveCoachPage({
   useEffect(() => {
     setApiKeyDraft(geminiApiKey);
   }, [geminiApiKey]);
+
+  useEffect(() => {
+    setFitnessUrlDraft(externalGeminiFitnessUrl);
+  }, [externalGeminiFitnessUrl]);
 
   useEffect(() => {
     const intervalMs = needsSecondTick ? 1000 : 60_000;
@@ -466,6 +506,146 @@ export function LiveCoachPage({
       setApiKeyFeedback('Грешка при изчистване на ключа.');
     } finally {
       setApiKeySaving(false);
+    }
+  }
+
+  async function handleSaveFitnessUrlSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    const raw = fitnessUrlDraft.trim();
+    const cleaned = sanitizeExternalGeminiUrl(raw);
+    if (raw && !cleaned) {
+      setFitnessUrlFeedback(
+        'Въведи валиден линк от вида https://gemini.google.com/app/...',
+      );
+      return;
+    }
+
+    setFitnessUrlSaving(true);
+    setFitnessUrlFeedback(null);
+    try {
+      await onSaveExternalGeminiFitnessUrl(cleaned ?? '');
+      setFitnessUrlFeedback(
+        cleaned
+          ? 'Линкът към Gemini Pro чата е запазен в database.json.'
+          : 'Линкът е изчистен (ще се отваря gemini.google.com/app).',
+      );
+    } catch {
+      setFitnessUrlFeedback('Грешка при запис на Gemini линка.');
+    } finally {
+      setFitnessUrlSaving(false);
+    }
+  }
+
+  async function handleClearFitnessUrl() {
+    setFitnessUrlDraft('');
+    setFitnessUrlSaving(true);
+    setFitnessUrlFeedback(null);
+    try {
+      await onSaveExternalGeminiFitnessUrl('');
+      setFitnessUrlFeedback('Линкът е изчистен.');
+    } catch {
+      setFitnessUrlFeedback('Грешка при изчистване на линка.');
+    } finally {
+      setFitnessUrlSaving(false);
+    }
+  }
+
+  async function handleOpenExternalGeminiCoach() {
+    const packet = buildExternalGeminiPacket({
+      type: 'coach',
+      mode: bridgeMode,
+      dailyLogs,
+      hevyWorkouts,
+      userDraftText: questionInput,
+      requestSyncSummary: bridgeRequestSummary,
+    });
+
+    const targetUrl = resolveExternalGeminiTargetUrl(
+      externalGeminiFitnessUrl || fitnessUrlDraft,
+    );
+
+    const copyTask = (async () => {
+      try {
+        if (navigator.clipboard?.writeText) {
+          await navigator.clipboard.writeText(packet);
+          return;
+        }
+      } catch {
+        // Fallback below
+      }
+      try {
+        const el = document.createElement('textarea');
+        el.value = packet;
+        el.setAttribute('readonly', '');
+        el.style.position = 'fixed';
+        el.style.opacity = '0';
+        document.body.appendChild(el);
+        el.select();
+        document.execCommand('copy');
+        document.body.removeChild(el);
+      } catch {
+        // Ignore restricted clipboard environments
+      }
+    })();
+
+    window.open(targetUrl, '_blank', 'noopener,noreferrer');
+    await copyTask;
+
+    const toastMessage =
+      'Контекстът е копиран! Натисни Ctrl + V в отворения Gemini чат.';
+    setBridgeToast(toastMessage);
+    window.setTimeout(() => {
+      setBridgeToast((prev) => (prev === toastMessage ? null : prev));
+    }, 5500);
+  }
+
+  async function handleTogglePasteProtocol() {
+    setPasteProtocolFeedback(null);
+    const nextOpen = !pasteProtocolOpen;
+    setPasteProtocolOpen(nextOpen);
+    if (nextOpen) {
+      setPasteProtocolMode(activeMode);
+      try {
+        if (navigator.clipboard?.readText && !pasteProtocolText.trim()) {
+          const clip = (await navigator.clipboard.readText()).trim();
+          if (clip) {
+            setPasteProtocolText(clip);
+          }
+        }
+      } catch {
+        // User can paste manually with Ctrl+V
+      }
+    }
+  }
+
+  async function handleSavePastedGeminiProtocol(e: React.FormEvent) {
+    e.preventDefault();
+    const cleanText = pasteProtocolText.trim();
+    if (!cleanText) return;
+
+    setPasteProtocolSaving(true);
+    setPasteProtocolFeedback(null);
+    try {
+      const protocol: SavedCoachProtocol = {
+        id: `proto_gemini_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        date: getLocalTodayIso(),
+        mode: pasteProtocolMode,
+        question:
+          pasteProtocolTitle.trim() ||
+          `Резюме от Gemini Pro (${MODE_LABEL_MAP[pasteProtocolMode]})`,
+        answer: cleanText,
+      };
+      await onSaveProtocol(protocol);
+      setPasteProtocolTitle('');
+      setPasteProtocolText('');
+      setPasteProtocolOpen(false);
+      setPasteProtocolFeedback(
+        'Резюмето от Gemini е запазено в „Запазени протоколи“ (database.json).',
+      );
+    } catch {
+      setPasteProtocolFeedback('Грешка при запис на резюмето в database.json.');
+    } finally {
+      setPasteProtocolSaving(false);
     }
   }
 
@@ -887,6 +1067,74 @@ export function LiveCoachPage({
               <span>.</span>
             </div>
           </div>
+
+          {/* Мост към външния Gemini Pro чат (0 API) */}
+          <div className="mt-4 border-t border-white/10 pt-4 flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+            <div className="space-y-1 max-w-xl">
+              <h2 className="flex items-center gap-1.5 text-sm font-semibold text-white">
+                <Link2
+                  className="h-4 w-4 text-emerald-400 shrink-0"
+                  aria-hidden="true"
+                />
+                <span>Мост към моя Gemini Pro чат (0 API)</span>
+              </h2>
+              <p className="text-xs leading-relaxed text-slate-400">
+                Постави линка към основния си чат за тренировки, здраве и либидо в{' '}
+                <code className="font-mono text-slate-300">gemini.google.com</code>.
+                При клик върху „Отвори в Gemini Pro (0 API)“ данните ти се копират
+                и се отваря директно този чат (ако е празно — отваря{' '}
+                <code className="font-mono text-slate-300">gemini.google.com/app</code>
+                ).
+              </p>
+            </div>
+
+            <form
+              onSubmit={handleSaveFitnessUrlSubmit}
+              className="flex w-full flex-col gap-2 sm:flex-row sm:items-center lg:max-w-lg"
+            >
+              <input
+                type="url"
+                data-testid="live-coach-external-url-input"
+                value={fitnessUrlDraft}
+                onChange={(e) => setFitnessUrlDraft(e.target.value)}
+                placeholder={`${DEFAULT_GEMINI_APP_URL}/...`}
+                autoComplete="off"
+                spellCheck={false}
+                aria-label="Линк към външния Gemini Pro чат за тренировки и здраве"
+                className="h-10 flex-1 rounded-lg border border-white/15 bg-[#131924] px-3 font-mono text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+              />
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  data-testid="live-coach-save-external-url-btn"
+                  disabled={fitnessUrlSaving}
+                  className="inline-flex h-10 items-center justify-center rounded-lg border border-emerald-400/50 bg-emerald-500/15 px-4 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-300 hover:bg-emerald-500/25 hover:text-white disabled:opacity-50 whitespace-nowrap shrink-0"
+                >
+                  {fitnessUrlSaving ? 'Запис…' : 'Запази линк'}
+                </button>
+                {externalGeminiFitnessUrl && (
+                  <button
+                    type="button"
+                    onClick={handleClearFitnessUrl}
+                    disabled={fitnessUrlSaving}
+                    className="inline-flex h-10 items-center justify-center rounded-lg border border-white/12 bg-[#131924] px-3 text-xs font-medium text-slate-300 transition-colors hover:border-rose-500/40 hover:text-rose-200 whitespace-nowrap shrink-0"
+                  >
+                    Изчисти
+                  </button>
+                )}
+              </div>
+            </form>
+          </div>
+
+          {fitnessUrlFeedback && (
+            <p
+              role="status"
+              data-testid="live-coach-external-url-feedback"
+              className="mt-2.5 text-xs font-medium text-emerald-300"
+            >
+              {fitnessUrlFeedback}
+            </p>
+          )}
         </div>
       )}
 
@@ -925,7 +1173,7 @@ export function LiveCoachPage({
         <div
           role="tablist"
           aria-label="Изглед на раздела"
-          className="inline-flex items-center gap-1 rounded-xl border border-white/10 bg-[#0F141F] p-1.5 self-start xl:self-auto"
+          className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-white/10 bg-[#0F141F] p-1.5 self-start xl:self-auto"
         >
           <button
             type="button"
@@ -933,7 +1181,7 @@ export function LiveCoachPage({
             aria-selected={activeView === 'chat'}
             data-testid="live-coach-tab-chat"
             onClick={() => setActiveView('chat')}
-            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
               activeView === 'chat'
                 ? 'bg-white/10 text-white'
                 : 'text-slate-400 hover:text-white'
@@ -945,10 +1193,25 @@ export function LiveCoachPage({
           <button
             type="button"
             role="tab"
+            aria-selected={activeView === 'dating'}
+            data-testid="live-coach-tab-dating"
+            onClick={() => setActiveView('dating')}
+            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+              activeView === 'dating'
+                ? 'bg-white/10 text-white'
+                : 'text-slate-400 hover:text-white'
+            }`}
+          >
+            <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+            <span>Социална динамика ({datingProfiles.length})</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={activeView === 'saved'}
             data-testid="live-coach-tab-saved"
             onClick={() => setActiveView('saved')}
-            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
               activeView === 'saved'
                 ? 'bg-white/10 text-white'
                 : 'text-slate-400 hover:text-white'
@@ -960,60 +1223,62 @@ export function LiveCoachPage({
         </div>
       </div>
 
-      {/* Сгъваем преглед: Какви твои данни вижда коучът днес */}
-      <div className="mt-4 rounded-xl border border-white/10 bg-[#0F141F]">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
-          <button
-            type="button"
-            data-testid="live-coach-context-toggle"
-            aria-expanded={contextOpen}
-            onClick={() => setContextOpen((prev) => !prev)}
-            className="inline-flex min-h-[36px] items-center gap-2 text-left text-xs font-semibold text-slate-200 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-md"
-          >
-            <Database
-              className="h-4 w-4 text-[var(--accent-text)] shrink-0"
-              aria-hidden="true"
-            />
-            <span>Какви твои данни вижда коучът днес</span>
-            {contextOpen ? (
-              <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
-            ) : (
-              <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
-            )}
-          </button>
-
-          <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2.5 text-xs text-slate-300 select-none">
-            <input
-              type="checkbox"
-              data-testid="live-coach-include-data-toggle"
-              checked={includeBiometrics}
-              onChange={(e) => setIncludeBiometrics(e.target.checked)}
-              className="h-4 w-4 rounded border-white/25 bg-[#131924] accent-[var(--accent)]"
-            />
-            <span className="font-medium">
-              Включи моите данни от базата
-            </span>
-          </label>
-        </div>
-
-        {contextOpen && (
-          <div className="border-t border-white/[0.08] px-4 py-4 sm:px-5">
-            {!includeBiometrics && (
-              <p className="mb-3 text-xs font-medium text-amber-300">
-                Превключвателят е изключен — при следващия въпрос коучът няма да
-                получава тези лични биометрични данни.
-              </p>
-            )}
-            <pre
-              className={`overflow-x-auto whitespace-pre-wrap font-mono text-xs leading-relaxed tabular-nums ${
-                includeBiometrics ? 'text-slate-300' : 'text-slate-500'
-              }`}
+      {/* Сгъваем преглед: Какви твои данни вижда коучът днес (само за Чат на живо) */}
+      {activeView === 'chat' && (
+        <div className="mt-4 rounded-xl border border-white/10 bg-[#0F141F]">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-5">
+            <button
+              type="button"
+              data-testid="live-coach-context-toggle"
+              aria-expanded={contextOpen}
+              onClick={() => setContextOpen((prev) => !prev)}
+              className="inline-flex min-h-[36px] items-center gap-2 text-left text-xs font-semibold text-slate-200 transition-colors hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] rounded-md"
             >
-              {biometricContextPreview}
-            </pre>
+              <Database
+                className="h-4 w-4 text-[var(--accent-text)] shrink-0"
+                aria-hidden="true"
+              />
+              <span>Какви твои данни вижда коучът днес</span>
+              {contextOpen ? (
+                <ChevronUp className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-slate-400 shrink-0" aria-hidden="true" />
+              )}
+            </button>
+
+            <label className="inline-flex min-h-[36px] cursor-pointer items-center gap-2.5 text-xs text-slate-300 select-none">
+              <input
+                type="checkbox"
+                data-testid="live-coach-include-data-toggle"
+                checked={includeBiometrics}
+                onChange={(e) => setIncludeBiometrics(e.target.checked)}
+                className="h-4 w-4 rounded border-white/25 bg-[#131924] accent-[var(--accent)]"
+              />
+              <span className="font-medium">
+                Включи моите данни от базата
+              </span>
+            </label>
           </div>
-        )}
-      </div>
+
+          {contextOpen && (
+            <div className="border-t border-white/[0.08] px-4 py-4 sm:px-5">
+              {!includeBiometrics && (
+                <p className="mb-3 text-xs font-medium text-amber-300">
+                  Превключвателят е изключен — при следващия въпрос коучът няма да
+                  получава тези лични биометрични данни.
+                </p>
+              )}
+              <pre
+                className={`overflow-x-auto whitespace-pre-wrap font-mono text-xs leading-relaxed tabular-nums ${
+                  includeBiometrics ? 'text-slate-300' : 'text-slate-500'
+                }`}
+              >
+                {biometricContextPreview}
+              </pre>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Основна работна област: Чат на живо */}
       {activeView === 'chat' && (
@@ -1301,10 +1566,10 @@ export function LiveCoachPage({
               </div>
             </div>
 
-            {/* Поле за въвеждане */}
+            {/* Поле за въвеждане + Мост към Gemini Pro (0 API) */}
             <form
               onSubmit={handleFormSubmit}
-              className="border-t border-white/10 p-3 sm:p-4"
+              className="border-t border-white/10 p-3 sm:p-4 space-y-3"
             >
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
                 <textarea
@@ -1318,65 +1583,181 @@ export function LiveCoachPage({
                   className="min-h-[56px] flex-1 resize-y rounded-xl border border-white/12 bg-[#131924] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
                 />
 
-                {isLoading ? (
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {isLoading ? (
+                    <button
+                      type="button"
+                      onClick={handleStopGeneration}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-950/40 px-5 text-xs font-semibold text-rose-200 transition-colors hover:bg-rose-900/50 whitespace-nowrap shrink-0"
+                    >
+                      <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Спри</span>
+                    </button>
+                  ) : (
+                    <button
+                      type="submit"
+                      data-testid="live-coach-send-btn"
+                      disabled={!questionInput.trim() || isCooldownActive}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0 tabular-nums"
+                    >
+                      {isCooldownActive ? (
+                        <>
+                          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Изчакай ({nextMessageWaitSeconds}с)</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Изпрати</span>
+                        </>
+                      )}
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    onClick={handleStopGeneration}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-rose-500/40 bg-rose-950/40 px-5 text-xs font-semibold text-rose-200 transition-colors hover:bg-rose-900/50 whitespace-nowrap shrink-0"
+                    data-testid="live-coach-open-gemini-btn"
+                    onClick={() => void handleOpenExternalGeminiCoach()}
+                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-4 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-300 hover:bg-emerald-500/25 hover:text-white whitespace-nowrap shrink-0"
                   >
-                    <Square className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Спри</span>
+                    <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Отвори в Gemini Pro (0 API)</span>
+                    <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
                   </button>
-                ) : (
-                  <button
-                    type="submit"
-                    data-testid="live-coach-send-btn"
-                    disabled={!questionInput.trim() || isCooldownActive}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0 tabular-nums"
-                  >
-                    {isCooldownActive ? (
-                      <>
-                        <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>Изчакай ({nextMessageWaitSeconds}с)</span>
-                      </>
-                    ) : (
-                      <>
-                        <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                        <span>Изпрати</span>
-                      </>
-                    )}
-                  </button>
-                )}
+                </div>
               </div>
+
+              {/* Компактни опции за 0 API моста */}
+              <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.06] pt-2.5 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div
+                    role="group"
+                    aria-label="Режим на пакета за Gemini Pro"
+                    className="inline-flex rounded-lg border border-white/12 bg-[#131924] p-0.5"
+                  >
+                    <button
+                      type="button"
+                      data-testid="coach-bridge-mode-update"
+                      aria-pressed={bridgeMode === 'update'}
+                      onClick={() => setBridgeMode('update')}
+                      className={`min-h-[30px] rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        bridgeMode === 'update'
+                          ? 'bg-emerald-500/20 text-emerald-200'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Само новото
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="coach-bridge-mode-full"
+                      aria-pressed={bridgeMode === 'full'}
+                      onClick={() => setBridgeMode('full')}
+                      className={`min-h-[30px] rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                        bridgeMode === 'full'
+                          ? 'bg-emerald-500/20 text-emerald-200'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Пълен контекст
+                    </button>
+                  </div>
+
+                  <label className="inline-flex min-h-[30px] cursor-pointer items-center gap-2 text-xs text-slate-300 select-none">
+                    <input
+                      type="checkbox"
+                      data-testid="coach-bridge-sync-summary"
+                      checked={bridgeRequestSummary}
+                      onChange={(e) => setBridgeRequestSummary(e.target.checked)}
+                      className="h-4 w-4 rounded border-white/25 bg-[#131924] accent-emerald-500"
+                    />
+                    <span>+ искай кратко резюме</span>
+                  </label>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => setApiPanelOpen(true)}
+                  className="inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 transition-colors hover:text-emerald-300"
+                >
+                  <Link2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>
+                    {externalGeminiFitnessUrl
+                      ? 'Външен Gemini чат: свързан'
+                      : 'Задай линк към моя Gemini чат'}
+                  </span>
+                </button>
+              </div>
+
+              {bridgeToast && (
+                <div
+                  role="status"
+                  data-testid="live-coach-bridge-toast"
+                  className="flex items-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-950/45 px-3.5 py-2.5 text-xs font-medium text-emerald-200"
+                >
+                  <Check
+                    className="h-4 w-4 text-emerald-400 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{bridgeToast}</span>
+                </div>
+              )}
             </form>
           </div>
         </div>
       )}
 
+      {/* Под-таб: Социална динамика (профили + 0 API мост) */}
+      {activeView === 'dating' && (
+        <DatingProfilesPanel
+          profiles={datingProfiles}
+          dailyLogs={dailyLogs}
+          onSaveProfile={onSaveDatingProfile}
+          onDeleteProfile={onDeleteDatingProfile}
+        />
+      )}
+
       {/* Под-таб: Запазени протоколи */}
       {activeView === 'saved' && (
         <div className="mt-5 space-y-4">
-          <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#0F141F] p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="relative flex-1 max-w-md">
-              <Search
-                className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
-                aria-hidden="true"
-              />
-              <input
-                type="search"
-                value={protocolSearch}
-                onChange={(e) => setProtocolSearch(e.target.value)}
-                placeholder="Търси в запазените протоколи…"
-                aria-label="Търсене в запазените протоколи"
-                className="h-10 w-full rounded-lg border border-white/12 bg-[#131924] pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
-              />
+          <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#0F141F] p-4">
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+              <div className="relative flex-1 max-w-md">
+                <Search
+                  className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500"
+                  aria-hidden="true"
+                />
+                <input
+                  type="search"
+                  value={protocolSearch}
+                  onChange={(e) => setProtocolSearch(e.target.value)}
+                  placeholder="Търси в запазените протоколи…"
+                  aria-label="Търсене в запазените протоколи"
+                  className="h-10 w-full rounded-lg border border-white/12 bg-[#131924] pl-9 pr-3 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="saved-paste-gemini-toggle"
+                  onClick={() => void handleTogglePasteProtocol()}
+                  className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-300 hover:bg-emerald-500/25 hover:text-white whitespace-nowrap shrink-0"
+                >
+                  <ClipboardPaste
+                    className="h-3.5 w-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>Постави резюме от Gemini в паметта</span>
+                </button>
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 border-t border-white/[0.06] pt-3">
               <button
                 type="button"
                 onClick={() => setProtocolModeFilter('all')}
-                className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                   protocolModeFilter === 'all'
                     ? 'bg-white/12 text-white'
                     : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
@@ -1389,7 +1770,7 @@ export function LiveCoachPage({
                   key={m.id}
                   type="button"
                   onClick={() => setProtocolModeFilter(m.id)}
-                  className={`min-h-[36px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`min-h-[34px] rounded-lg px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     protocolModeFilter === m.id
                       ? 'bg-white/12 text-white'
                       : 'text-slate-400 hover:bg-white/[0.05] hover:text-white'
@@ -1399,6 +1780,92 @@ export function LiveCoachPage({
                 </button>
               ))}
             </div>
+
+            {pasteProtocolOpen && (
+              <form
+                onSubmit={handleSavePastedGeminiProtocol}
+                data-testid="saved-paste-gemini-form"
+                className="rounded-xl border border-emerald-500/30 bg-emerald-950/20 p-4 space-y-3"
+              >
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <label className="flex flex-col gap-1 text-xs text-slate-300 sm:col-span-2">
+                    <span className="font-medium text-emerald-200">
+                      Заглавие / тема (по избор)
+                    </span>
+                    <input
+                      type="text"
+                      data-testid="saved-paste-title-input"
+                      value={pasteProtocolTitle}
+                      onChange={(e) => setPasteProtocolTitle(e.target.value)}
+                      placeholder="напр. Протокол за сън и HRV от Gemini Pro"
+                      className="h-9 rounded-lg border border-white/15 bg-[#0F141F] px-3 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+                    />
+                  </label>
+                  <label className="flex flex-col gap-1 text-xs text-slate-300">
+                    <span className="font-medium text-emerald-200">Категория</span>
+                    <select
+                      data-testid="saved-paste-mode-select"
+                      value={pasteProtocolMode}
+                      onChange={(e) =>
+                        setPasteProtocolMode(e.target.value as LiveAiCoachMode)
+                      }
+                      className="h-9 rounded-lg border border-white/15 bg-[#0F141F] px-2.5 text-xs text-white focus:border-emerald-400 focus:outline-none"
+                    >
+                      {COACH_MODES.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+
+                <label className="flex flex-col gap-1 text-xs text-slate-300">
+                  <span className="font-medium text-emerald-200">
+                    Резюме / важни изводи от външния Gemini чат:
+                  </span>
+                  <textarea
+                    rows={3}
+                    data-testid="saved-paste-text-input"
+                    value={pasteProtocolText}
+                    onChange={(e) => setPasteProtocolText(e.target.value)}
+                    placeholder="Натисни Ctrl + V, за да поставиш важните 2–3 реда от Gemini Pro…"
+                    className="w-full resize-y rounded-lg border border-white/15 bg-[#0F141F] px-3 py-2 text-xs text-white placeholder:text-slate-500 focus:border-emerald-400 focus:outline-none"
+                  />
+                </label>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="submit"
+                    data-testid="saved-paste-submit-btn"
+                    disabled={pasteProtocolSaving || !pasteProtocolText.trim()}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-emerald-500 px-4 text-xs font-semibold text-slate-950 transition-opacity hover:opacity-90 disabled:opacity-45"
+                  >
+                    <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      {pasteProtocolSaving ? 'Запис…' : 'Запази в database.json'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPasteProtocolOpen(false)}
+                    className="inline-flex h-9 items-center rounded-lg border border-white/12 bg-[#131924] px-3 text-xs font-medium text-slate-300 hover:text-white"
+                  >
+                    Отказ
+                  </button>
+                </div>
+              </form>
+            )}
+
+            {pasteProtocolFeedback && (
+              <p
+                role="status"
+                data-testid="saved-paste-feedback"
+                className="text-xs font-medium text-emerald-300"
+              >
+                {pasteProtocolFeedback}
+              </p>
+            )}
           </div>
 
           {filteredProtocols.length === 0 ? (
@@ -1414,7 +1881,7 @@ export function LiveCoachPage({
               </h2>
               <p className="mt-1 text-xs text-slate-400">
                 {savedProtocols.length === 0
-                  ? 'Натисни „Запази протокол“ под всеки полезен отговор в чата, за да остане за бърз достъп в database.json.'
+                  ? 'Натисни „Запази протокол“ под отговор в чата или „Постави резюме от Gemini в паметта“ по-горе, за да остане в database.json.'
                   : 'Опитай с друга ключова дума или превключи филтъра на „Всички“.'}
               </p>
               {savedProtocols.length === 0 && (

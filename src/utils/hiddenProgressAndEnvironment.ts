@@ -193,6 +193,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | undefined {
     goal?: unknown;
     intervalsApiKey?: unknown;
     geminiApiKey?: unknown;
+    externalGeminiFitnessUrl?: unknown;
     targetWeight?: unknown;
     subPriorities?: unknown;
   };
@@ -205,12 +206,26 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | undefined {
     typeof obj.geminiApiKey === 'string' && obj.geminiApiKey.trim()
       ? obj.geminiApiKey.trim().slice(0, 256)
       : undefined;
+  let externalGeminiFitnessUrl: string | undefined;
+  if (typeof obj.externalGeminiFitnessUrl === 'string' && obj.externalGeminiFitnessUrl.trim()) {
+    const trimmed = obj.externalGeminiFitnessUrl.trim().slice(0, 600);
+    const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+    try {
+      const parsed = new URL(candidate);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        externalGeminiFitnessUrl = parsed.toString();
+      }
+    } catch {
+      externalGeminiFitnessUrl = undefined;
+    }
+  }
   const targetWeight = sanitizeTargetWeight(obj.targetWeight);
   const subPriorities = sanitizeSubPriorities(obj.subPriorities);
   if (
     !goal &&
     !intervalsApiKey &&
     !geminiApiKey &&
+    !externalGeminiFitnessUrl &&
     targetWeight === undefined &&
     subPriorities === undefined
   ) {
@@ -220,6 +235,7 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | undefined {
     goal: goal ?? DEFAULT_TRAINING_GOAL,
     ...(intervalsApiKey ? { intervalsApiKey } : {}),
     ...(geminiApiKey ? { geminiApiKey } : {}),
+    ...(externalGeminiFitnessUrl ? { externalGeminiFitnessUrl } : {}),
     ...(targetWeight !== undefined ? { targetWeight } : {}),
     ...(subPriorities !== undefined ? { subPriorities } : {}),
   };

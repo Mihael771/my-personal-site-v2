@@ -11,6 +11,7 @@ import {
   analyzeHypertrophyVolumeZones,
   analyzeProteinAndLeanMassGuard,
   analyzeSleepArchitecture,
+  computeVascularVolumeAndNoIndicator,
 } from './maleHealthAnalyticsEngine';
 
 const PROFILE: UserProfile = {
@@ -361,3 +362,90 @@ test('Module 5: analyzeProteinAndLeanMassGuard detects fat-gain aromatization ri
     '🥩 Оптимален белтъчен синтез и чиста прогресия',
   );
 });
+
+test('computeVascularVolumeAndNoIndicator calculates daily water, electrolytes, and vascular tone statuses', () => {
+  const todayKey = '2026-11-20';
+  const todayWorkout = makeWorkout({
+    id: 'w-today',
+    date: todayKey,
+    title: 'Upper Hypertrophy',
+    exercises: [
+      { title: 'Bench Press (Barbell)', sets: 4, weightKg: 100, reps: 8 },
+      { title: 'Barbell Row', sets: 4, weightKg: 90, reps: 10 },
+    ],
+  });
+
+  // 1. High fluid demand without hydration habit -> needs_hydration
+  const highDemandReport = computeVascularVolumeAndNoIndicator({
+    dailyLogs: [
+      {
+        date: todayKey,
+        weightKg: 80,
+        steps: 10000,
+        notes: 'Сутрешно еспресо преди зала',
+        completedHabits: [],
+      },
+    ],
+    hevyWorkouts: [todayWorkout],
+    profile: PROFILE,
+    todayKey,
+  });
+
+  assert.equal(highDemandReport.weightKg, 80);
+  assert.equal(highDemandReport.hasHevyWorkoutToday, true);
+  assert.equal(highDemandReport.caffeineDetected, true);
+  assert.equal(highDemandReport.nicotineDetected, false);
+  assert.equal(highDemandReport.waterBreakdown.baseMl, 2800);
+  assert.equal(highDemandReport.waterBreakdown.stepsMl, 300);
+  assert.equal(highDemandReport.waterBreakdown.workoutMl, 650);
+  assert.equal(highDemandReport.waterBreakdown.stimulantMl, 250);
+  assert.equal(highDemandReport.waterBreakdown.totalMl, 4000);
+  assert.equal(highDemandReport.electrolytes.sodiumMg, 3650);
+  assert.equal(highDemandReport.electrolytes.potassiumMg, 3900);
+  assert.equal(highDemandReport.electrolytes.magnesiumMg, 450);
+  assert.equal(highDemandReport.status, 'needs_hydration');
+  assert.equal(highDemandReport.statusLabel, 'Нужда от вода и електролити');
+
+  // 2. Nicotine / vascular stressor -> constricted
+  const constrictedReport = computeVascularVolumeAndNoIndicator({
+    dailyLogs: [
+      {
+        date: todayKey,
+        weightKg: 80,
+        steps: 6000,
+        vascularStressors: true,
+        completedHabits: ['Вода 3+ л'],
+      },
+    ],
+    hevyWorkouts: [],
+    profile: PROFILE,
+    todayKey,
+  });
+
+  assert.equal(constrictedReport.nicotineActive, true);
+  assert.equal(constrictedReport.status, 'constricted');
+  assert.equal(constrictedReport.statusLabel, 'Временно свити съдове');
+  assert.equal(constrictedReport.electrolytes.preSessionWaterMl, 600);
+
+  // 3. Clean vascular state with hydration habit completed -> optimal
+  const optimalReport = computeVascularVolumeAndNoIndicator({
+    dailyLogs: [
+      {
+        date: todayKey,
+        weightKg: 80,
+        steps: 10000,
+        completedHabits: ['Вода 3+ л'],
+      },
+    ],
+    hevyWorkouts: [todayWorkout],
+    profile: PROFILE,
+    todayKey,
+    caffeineOverride: false,
+    nicotineOverride: false,
+  });
+
+  assert.equal(optimalReport.hydrationHabitDoneToday, true);
+  assert.equal(optimalReport.status, 'optimal');
+  assert.equal(optimalReport.statusLabel, 'Оптимален');
+});
+

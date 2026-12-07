@@ -68,6 +68,7 @@ import type {
   CustomExerciseMapping,
   CustomExerciseMappings,
   DailyBiometricLog,
+  DatingProfile,
   DayLog,
   DiaryState,
   FitnessGoal,
@@ -76,6 +77,7 @@ import type {
   MuscleAllocationConfig,
   MuscleGainMode,
   MuscleId,
+  PersonalWinEntry,
   RecoveryMode,
   SavedCoachProtocol,
   SupplementCycleConfig,
@@ -84,9 +86,12 @@ import type {
   UserProfile,
 } from './types/fitness';
 import {
+  sanitizeDatingProfiles,
+  sanitizeExternalGeminiUrl,
   sanitizeGeminiApiKey,
   sanitizeSavedCoachProtocols,
 } from './utils/liveAiCoach';
+import { sanitizePersonalWins } from './utils/personalMomentumEngine';
 import {
   DEFAULT_SLEEP_HOURS,
   MUSCLE_GROUPS,
@@ -1208,12 +1213,17 @@ export default function App() {
     const cleaned = sanitizeSubPriorities(nextSubPriorities);
     const prevSettings = prevState.userSettings ?? { goal: DEFAULT_TRAINING_GOAL };
     const existingGeminiKey = prevSettings.geminiApiKey ?? prevState.geminiApiKey;
+    const existingExternalGeminiUrl =
+      prevSettings.externalGeminiFitnessUrl ?? prevState.externalGeminiFitnessUrl;
     const nextSettings = {
       goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
       ...(prevSettings.intervalsApiKey
         ? { intervalsApiKey: prevSettings.intervalsApiKey }
         : {}),
       ...(existingGeminiKey ? { geminiApiKey: existingGeminiKey } : {}),
+      ...(existingExternalGeminiUrl
+        ? { externalGeminiFitnessUrl: existingExternalGeminiUrl }
+        : {}),
       ...(prevSettings.targetWeight !== undefined
         ? { targetWeight: prevSettings.targetWeight }
         : {}),
@@ -1231,10 +1241,15 @@ export default function App() {
     const cleanedKey = nextKey.trim().slice(0, 200);
     const prevSettings = prevState.userSettings ?? { goal: DEFAULT_TRAINING_GOAL };
     const existingGeminiKey = prevSettings.geminiApiKey ?? prevState.geminiApiKey;
+    const existingExternalGeminiUrl =
+      prevSettings.externalGeminiFitnessUrl ?? prevState.externalGeminiFitnessUrl;
     const nextSettings = {
       goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
       ...(cleanedKey ? { intervalsApiKey: cleanedKey } : {}),
       ...(existingGeminiKey ? { geminiApiKey: existingGeminiKey } : {}),
+      ...(existingExternalGeminiUrl
+        ? { externalGeminiFitnessUrl: existingExternalGeminiUrl }
+        : {}),
       ...(prevSettings.targetWeight !== undefined
         ? { targetWeight: prevSettings.targetWeight }
         : {}),
@@ -1254,12 +1269,17 @@ export default function App() {
     const cleaned = sanitizeTargetWeight(nextWeight);
     const prevSettings = prevState.userSettings ?? { goal: DEFAULT_TRAINING_GOAL };
     const existingGeminiKey = prevSettings.geminiApiKey ?? prevState.geminiApiKey;
+    const existingExternalGeminiUrl =
+      prevSettings.externalGeminiFitnessUrl ?? prevState.externalGeminiFitnessUrl;
     const nextSettings = {
       goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
       ...(prevSettings.intervalsApiKey
         ? { intervalsApiKey: prevSettings.intervalsApiKey }
         : {}),
       ...(existingGeminiKey ? { geminiApiKey: existingGeminiKey } : {}),
+      ...(existingExternalGeminiUrl
+        ? { externalGeminiFitnessUrl: existingExternalGeminiUrl }
+        : {}),
       ...(cleaned !== undefined ? { targetWeight: cleaned } : {}),
       ...(prevSettings.subPriorities && prevSettings.subPriorities.length > 0
         ? { subPriorities: prevSettings.subPriorities }
@@ -1294,6 +1314,66 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSaveExternalGeminiFitnessUrl(nextUrl: string) {
+    const prevState = stateRef.current;
+    const cleanedUrl = sanitizeExternalGeminiUrl(nextUrl);
+    const prevSettings = prevState.userSettings ?? { goal: DEFAULT_TRAINING_GOAL };
+    const nextUserSettings = {
+      ...prevSettings,
+      goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
+    };
+    if (cleanedUrl) {
+      nextUserSettings.externalGeminiFitnessUrl = cleanedUrl;
+    } else {
+      delete nextUserSettings.externalGeminiFitnessUrl;
+    }
+
+    const nextState: DiaryState = {
+      ...prevState,
+      userSettings: nextUserSettings,
+      ...(cleanedUrl ? { externalGeminiFitnessUrl: cleanedUrl } : {}),
+    };
+    if (!cleanedUrl) {
+      delete nextState.externalGeminiFitnessUrl;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveDatingProfile(profile: DatingProfile) {
+    const prevState = stateRef.current;
+    const existingList = prevState.datingProfiles ?? [];
+    const existsIndex = existingList.findIndex((p) => p.id === profile.id);
+    const merged =
+      existsIndex >= 0
+        ? existingList.map((p) => (p.id === profile.id ? profile : p))
+        : [profile, ...existingList];
+    const cleaned = sanitizeDatingProfiles(merged);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { datingProfiles: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.datingProfiles;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleDeleteDatingProfile(profileId: string) {
+    const prevState = stateRef.current;
+    const remaining = (prevState.datingProfiles ?? []).filter(
+      (p) => p.id !== profileId,
+    );
+    const cleaned = sanitizeDatingProfiles(remaining);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { datingProfiles: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.datingProfiles;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
   async function handleSaveCoachProtocol(protocol: SavedCoachProtocol) {
     const prevState = stateRef.current;
     const merged = [
@@ -1323,6 +1403,39 @@ export default function App() {
     };
     if (!cleaned) {
       delete nextState.savedCoachProtocols;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSavePersonalWin(win: PersonalWinEntry) {
+    const prevState = stateRef.current;
+    const merged = [
+      win,
+      ...(prevState.personalWins ?? []).filter((w) => w.id !== win.id),
+    ];
+    const cleaned = sanitizePersonalWins(merged);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { personalWins: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.personalWins;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleDeletePersonalWin(winId: string) {
+    const prevState = stateRef.current;
+    const remaining = (prevState.personalWins ?? []).filter(
+      (w) => w.id !== winId,
+    );
+    const cleaned = sanitizePersonalWins(remaining);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { personalWins: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.personalWins;
     }
     await persistFullStateWithRollback(nextState);
   }
@@ -1717,6 +1830,9 @@ export default function App() {
             analysisManualWeightKg={state.analysisManualWeightKg}
             targetWeight={state.userSettings?.targetWeight}
             customExerciseMappings={state.customExerciseMappings}
+            personalWins={state.personalWins ?? []}
+            onAddPersonalWin={handleSavePersonalWin}
+            onDeletePersonalWin={handleDeletePersonalWin}
             onSaveCycleConfig={handleSaveSupplementCycle}
             onUpdateHabitItems={handleUpdateHabitItems}
             onSaveManualWeight={handleSaveAnalysisManualWeight}
@@ -1746,10 +1862,19 @@ export default function App() {
             geminiApiKey={
               state.userSettings?.geminiApiKey ?? state.geminiApiKey ?? ''
             }
+            externalGeminiFitnessUrl={
+              state.externalGeminiFitnessUrl ??
+              state.userSettings?.externalGeminiFitnessUrl ??
+              ''
+            }
             savedProtocols={state.savedCoachProtocols ?? []}
+            datingProfiles={state.datingProfiles ?? []}
             onSaveGeminiApiKey={handleSaveGeminiApiKey}
+            onSaveExternalGeminiFitnessUrl={handleSaveExternalGeminiFitnessUrl}
             onSaveProtocol={handleSaveCoachProtocol}
             onDeleteProtocol={handleDeleteCoachProtocol}
+            onSaveDatingProfile={handleSaveDatingProfile}
+            onDeleteDatingProfile={handleDeleteDatingProfile}
           />
         )}
       </main>

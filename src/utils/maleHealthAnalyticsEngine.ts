@@ -1251,3 +1251,274 @@ export function analyzeProteinAndLeanMassGuard(params: {
     statusMessage,
   };
 }
+
+// ============================================================================
+// МОДУЛ 4B: Съдов обем, Електролити и NO (Пъмп & Кръвоток) — дневен калкулатор
+// ============================================================================
+
+export type VascularVolumeStatus =
+  | 'optimal'
+  | 'needs_hydration'
+  | 'constricted';
+
+export interface VascularVolumeAndNoReport {
+  date: string;
+  weightKg: number;
+  isWeightFallback: boolean;
+  stepsToday: number;
+  hasHevyWorkoutToday: boolean;
+  todayWorkoutsCount: number;
+  todayWorkoutTitle: string | null;
+  caffeineDetected: boolean;
+  nicotineDetected: boolean;
+  caffeineActive: boolean;
+  nicotineActive: boolean;
+  hydrationHabitDoneToday: boolean;
+  waterBreakdown: {
+    baseMl: number;
+    stepsMl: number;
+    workoutMl: number;
+    stimulantMl: number;
+    totalMl: number;
+    totalLiters: number;
+  };
+  electrolytes: {
+    sodiumMg: number;
+    potassiumMg: number;
+    magnesiumMg: number;
+    preSessionWaterMl: number;
+    preSessionSaltLabel: string;
+  };
+  status: VascularVolumeStatus;
+  statusLabel: string;
+  recommendationBg: string;
+}
+
+function roundToNearest50(val: number): number {
+  return Math.round(val / 50) * 50;
+}
+
+function matchesAnyPattern(texts: string[], pattern: RegExp): boolean {
+  return texts.some((t) => pattern.test(t));
+}
+
+/**
+ * Изчислява днешния съдов обем, целева хидратация, електролити (Na/K/Mg)
+ * и статус на съдовия тонус / азотен оксид (NO) на база:
+ * - последно тегло (dailyLogs / profile)
+ * - крачки от часовника за днес
+ * - наличие на тренировка в Hevy днес
+ * - активен прием на кофеин или никотин (автоматично от навици/бележки + live override)
+ */
+export function computeVascularVolumeAndNoIndicator(params: {
+  dailyLogs: DailyBiometricLog[];
+  hevyWorkouts?: HevyWorkout[];
+  profile?: UserProfile;
+  todayKey: string;
+  caffeineOverride?: boolean | null;
+  nicotineOverride?: boolean | null;
+}): VascularVolumeAndNoReport {
+  const {
+    dailyLogs,
+    hevyWorkouts = [],
+    profile,
+    todayKey,
+    caffeineOverride = null,
+    nicotineOverride = null,
+  } = params;
+
+  const todayLog = dailyLogs.find((l) => l.date === todayKey) ?? null;
+
+  // 1. Тегло: днес -> най-скорошен запис -> профил -> 80 кг по подразбиране
+  let resolvedWeight: number | null = null;
+  if (
+    todayLog &&
+    typeof todayLog.weightKg === 'number' &&
+    Number.isFinite(todayLog.weightKg) &&
+    todayLog.weightKg > 25
+  ) {
+    resolvedWeight = todayLog.weightKg;
+  } else {
+    const sortedWithWeight = dailyLogs
+      .filter(
+        (l) =>
+          isValidDateKey(l.date) &&
+          typeof l.weightKg === 'number' &&
+          Number.isFinite(l.weightKg) &&
+          l.weightKg > 25,
+      )
+      .sort((a, b) => b.date.localeCompare(a.date));
+    if (sortedWithWeight.length > 0 && sortedWithWeight[0].weightKg) {
+      resolvedWeight = sortedWithWeight[0].weightKg;
+    } else if (
+      profile &&
+      typeof profile.weightKg === 'number' &&
+      Number.isFinite(profile.weightKg) &&
+      profile.weightKg > 25
+    ) {
+      resolvedWeight = profile.weightKg;
+    }
+  }
+  const isWeightFallback = resolvedWeight === null;
+  const weightKg = round1(resolvedWeight ?? 80);
+
+  // 2. Крачки днес от часовника
+  const stepsToday =
+    todayLog && typeof todayLog.steps === 'number' && todayLog.steps > 0
+      ? Math.round(todayLog.steps)
+      : 0;
+
+  // 3. Тренировка в Hevy днес
+  const todayHevyWorkouts = hevyWorkouts.filter((w) => {
+    const wDate =
+      typeof w.date === 'string' && isValidDateKey(w.date)
+        ? w.date
+        : typeof w.startTime === 'string' && w.startTime.length >= 10
+          ? w.startTime.slice(0, 10)
+          : '';
+    return wDate === todayKey;
+  });
+  const hasHevyWorkoutToday = todayHevyWorkouts.length > 0;
+  const todayWorkoutsCount = todayHevyWorkouts.length;
+  const todayWorkoutTitle =
+    todayHevyWorkouts.length > 0 && todayHevyWorkouts[0].title
+      ? todayHevyWorkouts[0].title
+      : null;
+  const todayTotalSets = todayHevyWorkouts.reduce(
+    (sum, w) => sum + (typeof w.totalSets === 'number' ? w.totalSets : 0),
+    0,
+  );
+
+  // 4. Автоматично разпознаване на кофеин, никотин и хидратация от днешния лог
+  const todayTexts: string[] = [
+    ...(todayLog?.completedHabits ?? []),
+    ...(todayLog?.notes ? [todayLog.notes] : []),
+  ];
+
+  const caffeineDetected = matchesAnyPattern(
+    todayTexts,
+    /кофеин|кафе|еспресо|енергий|pre-?workout|предтрениров|caffeine|coffee|energy/i,
+  );
+  const nicotineExplicit = matchesAnyPattern(
+    todayTexts,
+    /никотин|цигар|вейп|vape|снюс|snus|пушен|тютюн|nicotine|iqos/i,
+  );
+  const nicotineDetected = nicotineExplicit || todayLog?.vascularStressors === true;
+
+  const caffeineActive =
+    caffeineOverride !== null ? caffeineOverride : caffeineDetected;
+  const nicotineActive =
+    nicotineOverride !== null ? nicotineOverride : nicotineDetected;
+
+  const hydrationHabitDoneToday = matchesAnyPattern(
+    todayLog?.completedHabits ?? [],
+    /вода|хидрат|water|2\.5\+|3\+\s*л/i,
+  );
+
+  // 5. Изчисление на целева хидратация (мл)
+  const baseMl = roundToNearest50(weightKg * 35);
+  const stepsAboveBaseline = Math.max(0, stepsToday - 4000);
+  const stepsMl = Math.min(
+    1200,
+    roundToNearest50((stepsAboveBaseline / 2000) * 100),
+  );
+  const workoutMl = hasHevyWorkoutToday
+    ? todayTotalSets >= 20 || todayWorkoutsCount >= 2
+      ? 850
+      : 650
+    : 0;
+  const stimulantMl =
+    (caffeineActive ? 250 : 0) + (nicotineActive ? 300 : 0);
+
+  const totalMl = roundToNearest50(baseMl + stepsMl + workoutMl + stimulantMl);
+  const totalLiters = round2(totalMl / 1000);
+
+  // 6. Електролити (Na, K, Mg) и пред-сесиен протокол
+  const sodiumMg =
+    2500 +
+    (hasHevyWorkoutToday ? 600 : 0) +
+    (stepsToday >= 14000 ? 500 : stepsToday >= 9000 ? 300 : 0) +
+    (caffeineActive ? 250 : 0);
+  const potassiumMg =
+    3500 + (hasHevyWorkoutToday || stepsToday >= 10000 ? 400 : 0);
+  const magnesiumMg =
+    400 + (hasHevyWorkoutToday || caffeineActive || nicotineActive ? 50 : 0);
+
+  const preSessionWaterMl =
+    nicotineActive || (hasHevyWorkoutToday && stepsToday >= 10000) ? 600 : 500;
+  const preSessionSaltLabel =
+    hasHevyWorkoutToday || stepsToday >= 10000
+      ? '1–2 щипки сол (~600–800 мг Na)'
+      : '1 щипка сол (~400–500 мг Na)';
+
+  // 7. Статус на кръвния обем и съдовия тонус (NO)
+  const hasHighFluidDemand =
+    hasHevyWorkoutToday ||
+    stepsToday >= 8000 ||
+    caffeineActive ||
+    stepsMl + workoutMl + stimulantMl >= 400;
+
+  let status: VascularVolumeStatus;
+  let statusLabel: string;
+  let recommendationBg: string;
+
+  if (nicotineActive) {
+    status = 'constricted';
+    statusLabel = 'Временно свити съдове';
+    recommendationBg = caffeineActive
+      ? `Комбинацията от никотин и кофеин временно свива периферните съдове и потиска азотния оксид (NO). Изпий ${preSessionWaterMl} мл вода с ${preSessionSaltLabel} и направи 3 мин бавно назално дишане 60 мин преди тренировка или среща; спри никотина поне 2 ч. предварително.`
+      : `Никотинът временно свива капилярите и намалява NO кръвотока. Изпий ${preSessionWaterMl} мл вода с ${preSessionSaltLabel} 60 мин преди тренировка или среща и избягвай никотин в последните 2 часа за пълен пъмп и кръвоснабдяване.`;
+  } else if (hasHighFluidDemand && !hydrationHabitDoneToday) {
+    status = 'needs_hydration';
+    statusLabel = 'Нужда от вода и електролити';
+    const drivers: string[] = [];
+    if (hasHevyWorkoutToday) drivers.push('тренировка в Hevy');
+    if (stepsToday >= 8000) {
+      drivers.push(`${stepsToday.toLocaleString('bg-BG')} крачки`);
+    }
+    if (caffeineActive) drivers.push('кофеин');
+    const driverPrefix =
+      drivers.length > 0 ? `Засечени са ${drivers.join(' + ')} днес. ` : '';
+    recommendationBg = `${driverPrefix}Изпий ${preSessionWaterMl} мл вода с щипка сол (${preSessionSaltLabel}) 60 мин преди тренировка или среща за максимален кръвоток, плазмен обем и напомпване.`;
+  } else {
+    status = 'optimal';
+    statusLabel = 'Оптимален';
+    recommendationBg = hasHevyWorkoutToday
+      ? `Съдовият тонус и NO средата са чисти — поддържай равномерен прием до ${totalLiters.toFixed(2)} л вода и изпий 500 мл вода с щипка сол 45–60 мин преди зала или среща за пиково напомпване.`
+      : `Кръвният обем и съдовият тонус са в оптимална зона (цел ${totalLiters.toFixed(2)} л вода и ~${sodiumMg} мг Na за деня). При предстояща среща или тренировка добави 500 мл вода с щипка сол 60 мин предварително.`;
+  }
+
+  return {
+    date: todayKey,
+    weightKg,
+    isWeightFallback,
+    stepsToday,
+    hasHevyWorkoutToday,
+    todayWorkoutsCount,
+    todayWorkoutTitle,
+    caffeineDetected,
+    nicotineDetected,
+    caffeineActive,
+    nicotineActive,
+    hydrationHabitDoneToday,
+    waterBreakdown: {
+      baseMl,
+      stepsMl,
+      workoutMl,
+      stimulantMl,
+      totalMl,
+      totalLiters,
+    },
+    electrolytes: {
+      sodiumMg,
+      potassiumMg,
+      magnesiumMg,
+      preSessionWaterMl,
+      preSessionSaltLabel,
+    },
+    status,
+    statusLabel,
+    recommendationBg,
+  };
+}
+

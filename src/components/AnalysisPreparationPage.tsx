@@ -3,6 +3,7 @@ import type {
   CustomExerciseMappings,
   DailyBiometricLog,
   HevyWorkout,
+  PersonalWinEntry,
   SupplementCycleConfig,
   TrainingGoalPhase,
   UserProfile,
@@ -51,6 +52,9 @@ interface AnalysisPreparationPageProps {
   analysisManualWeightKg?: number;
   targetWeight?: number;
   customExerciseMappings?: CustomExerciseMappings;
+  personalWins?: PersonalWinEntry[];
+  onAddPersonalWin?: (win: PersonalWinEntry) => Promise<void>;
+  onDeletePersonalWin?: (winId: string) => Promise<void>;
   onSaveCycleConfig: (config: SupplementCycleConfig) => Promise<void>;
   onUpdateHabitItems: (nextHabits: string[]) => Promise<void>;
   onSaveManualWeight: (weightKg: number | undefined) => Promise<void>;
@@ -79,6 +83,9 @@ export function AnalysisPreparationPage({
   analysisManualWeightKg,
   targetWeight,
   customExerciseMappings,
+  personalWins = [],
+  onAddPersonalWin,
+  onDeletePersonalWin,
   onSaveCycleConfig,
   onUpdateHabitItems,
   onSaveManualWeight,
@@ -283,6 +290,9 @@ export function AnalysisPreparationPage({
               profile={profile}
               todayKey={todayKey}
               customExerciseMappings={customExerciseMappings}
+              personalWins={personalWins}
+              onAddPersonalWin={onAddPersonalWin}
+              onDeletePersonalWin={onDeletePersonalWin}
             />
           </div>
         )}

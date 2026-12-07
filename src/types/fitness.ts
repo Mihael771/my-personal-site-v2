@@ -137,6 +137,7 @@ export interface UserSettings {
   goal: TrainingGoalPhase;
   intervalsApiKey?: string;
   geminiApiKey?: string;
+  externalGeminiFitnessUrl?: string;
   targetWeight?: number;
   subPriorities?: CoachSubPriority[];
 }
@@ -223,6 +224,7 @@ export interface DailyBiometricLog {
   morningErection?: MorningErectionQuality; // сутрешна ерекция ('strong' | 'moderate' | 'none')
   libidoScore?: number; // либидо и сексуална енергия (1–5)
   pelvicFloorDone?: boolean; // тренировка за тазово дъно (Kegel / Reverse Kegel)
+  preDatePrimingDone?: boolean; // 3-минутна настройка преди среща (Присъствие, Глас и Социална Увереност)
   vascularStressors?: boolean; // съдови спирачки през деня (алкохол, никотин или силен стрес)
   performanceHardness?: number; // самооценка твърдост 1–5 (при sexCount >= 1)
   performanceStamina?: PerformanceStaminaLevel; // самооценка контрол и издръжливост ('low' | 'good' | 'peak') при sexCount >= 1
@@ -496,6 +498,33 @@ export interface SavedCoachProtocol {
   sources?: LiveAiCoachSource[];
 }
 
+export type PersonalWinCategory = 'social' | 'discipline' | 'mindset';
+
+export interface PersonalWinEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  text: string;
+  category: PersonalWinCategory;
+}
+
+export interface DatingProfileNote {
+  id: string;
+  date: string; // YYYY-MM-DD
+  text: string;
+  important?: boolean;
+  source?: 'manual' | 'gemini';
+}
+
+export interface DatingProfile {
+  id: string;
+  name: string;
+  stage: string;
+  memoryContext: string;
+  notes?: DatingProfileNote[];
+  externalGeminiChatUrl?: string;
+  updatedAt?: string;
+}
+
 export interface DiaryState {
   profile: UserProfile;
   themeAccent: ThemeAccent;
@@ -517,7 +546,10 @@ export interface DiaryState {
   userSettings?: UserSettings;
   datePrepPlan?: MaleHealthDatePrepPlan;
   geminiApiKey?: string;
+  externalGeminiFitnessUrl?: string;
   savedCoachProtocols?: SavedCoachProtocol[];
+  personalWins?: PersonalWinEntry[];
+  datingProfiles?: DatingProfile[];
 }
 
 export interface MuscleDefinition {

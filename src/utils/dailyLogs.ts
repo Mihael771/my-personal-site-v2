@@ -254,6 +254,8 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
     libidoScoreRaw !== undefined ? Math.round(libidoScoreRaw) : undefined;
   const pelvicFloorDone =
     typeof obj.pelvicFloorDone === 'boolean' ? obj.pelvicFloorDone : undefined;
+  const preDatePrimingDone =
+    typeof obj.preDatePrimingDone === 'boolean' ? obj.preDatePrimingDone : undefined;
   const vascularStressors =
     typeof obj.vascularStressors === 'boolean' ? obj.vascularStressors : undefined;
   const performanceHardnessRaw = hasSex
@@ -309,6 +311,7 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
     ...(morningErection !== undefined ? { morningErection } : {}),
     ...(libidoScore !== undefined ? { libidoScore } : {}),
     ...(pelvicFloorDone !== undefined ? { pelvicFloorDone } : {}),
+    ...(preDatePrimingDone !== undefined ? { preDatePrimingDone } : {}),
     ...(vascularStressors !== undefined ? { vascularStressors } : {}),
     ...(performanceHardness !== undefined ? { performanceHardness } : {}),
     ...(performanceStamina !== undefined ? { performanceStamina } : {}),
@@ -889,6 +892,7 @@ export function mergePartialDailyLog(
       morningErection: draft.morningErection ?? existing?.morningErection,
       libidoScore: draft.libidoScore ?? existing?.libidoScore,
       pelvicFloorDone: draft.pelvicFloorDone ?? existing?.pelvicFloorDone,
+      preDatePrimingDone: draft.preDatePrimingDone ?? existing?.preDatePrimingDone,
       vascularStressors: draft.vascularStressors ?? existing?.vascularStressors,
       performanceHardness: draft.performanceHardness ?? existing?.performanceHardness,
       performanceStamina: draft.performanceStamina ?? existing?.performanceStamina,
@@ -926,6 +930,7 @@ export function mergePartialDailyLog(
     morningErection: draft.morningErection ?? existing?.morningErection,
     libidoScore: draft.libidoScore ?? existing?.libidoScore,
     pelvicFloorDone: draft.pelvicFloorDone ?? existing?.pelvicFloorDone,
+    preDatePrimingDone: draft.preDatePrimingDone ?? existing?.preDatePrimingDone,
     vascularStressors: draft.vascularStressors ?? existing?.vascularStressors,
     performanceHardness: draft.performanceHardness ?? existing?.performanceHardness,
     performanceStamina: draft.performanceStamina ?? existing?.performanceStamina,
@@ -989,6 +994,7 @@ type OptionalDailyLogField =
   | 'morningErection'
   | 'libidoScore'
   | 'pelvicFloorDone'
+  | 'preDatePrimingDone'
   | 'vascularStressors'
   | 'performanceHardness'
   | 'performanceStamina'
@@ -1051,6 +1057,7 @@ export function mergeUnifiedDailyLog(
     morningErection: pick('morningErection'),
     libidoScore: pick('libidoScore'),
     pelvicFloorDone: pick('pelvicFloorDone'),
+    preDatePrimingDone: pick('preDatePrimingDone'),
     vascularStressors: pick('vascularStressors'),
     performanceHardness: hasSex ? pick('performanceHardness') : undefined,
     performanceStamina: hasSex ? pick('performanceStamina') : undefined,
@@ -1155,7 +1162,8 @@ export function buildLast7CompletedDaysOverview(params: {
       log?.libidoScore !== undefined ||
       (log?.sexCount ?? 0) > 0 ||
       (log?.masturbationCount ?? 0) > 0 ||
-      Boolean(log?.pelvicFloorDone);
+      Boolean(log?.pelvicFloorDone) ||
+      Boolean(log?.preDatePrimingDone);
     const isComplete = morningFilled && (stepsFilled || caloriesFilled);
 
     const energy = log

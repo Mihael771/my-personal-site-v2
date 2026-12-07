@@ -1,5 +1,7 @@
 import {
   DailyBiometricLog,
+  DatingProfile,
+  DatingProfileNote,
   HevyWorkout,
   LiveAiCoachMode,
   LiveAiCoachSource,
@@ -1229,3 +1231,431 @@ export async function askLiveAiCoach({
     searchQueries,
   };
 }
+
+export const DEFAULT_GEMINI_APP_URL = 'https://gemini.google.com/app';
+
+export const EXTERNAL_GEMINI_SYNC_SUMMARY_LINE =
+  'В края на отговора добави блок от 2–3 сбити реда с най-важното, което да запазя в личната си база.';
+
+export type ExternalGeminiPacketType = 'coach' | 'dating';
+export type ExternalGeminiPacketMode = 'update' | 'full';
+
+export interface BuildExternalGeminiPacketParams {
+  type: ExternalGeminiPacketType;
+  mode: ExternalGeminiPacketMode;
+  dailyLogs?: DailyBiometricLog[];
+  hevyWorkouts?: HevyWorkout[];
+  profile?: DatingProfile;
+  userDraftText?: string;
+  requestSyncSummary?: boolean;
+}
+
+/**
+ * Sanitizes an external Gemini chat URL (supports https/http; auto-prepends https:// if omitted).
+ */
+export function sanitizeExternalGeminiUrl(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().slice(0, 600);
+  if (!trimmed) return undefined;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+      return undefined;
+    }
+    if (!parsed.hostname || !parsed.hostname.includes('.')) {
+      return undefined;
+    }
+    return parsed.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+export function resolveExternalGeminiTargetUrl(savedUrl?: string): string {
+  return sanitizeExternalGeminiUrl(savedUrl) ?? DEFAULT_GEMINI_APP_URL;
+}
+
+export function sanitizeDatingProfiles(raw: unknown): DatingProfile[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const seenIds = new Set<string>();
+  const cleaned: DatingProfile[] = [];
+
+  for (const item of raw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const obj = item as Record<string, unknown>;
+    const id = typeof obj.id === 'string' ? obj.id.trim().slice(0, 120) : '';
+    const name = typeof obj.name === 'string' ? obj.name.trim().slice(0, 120) : '';
+    if (!id || !name || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const stage =
+      typeof obj.stage === 'string' && obj.stage.trim()
+        ? obj.stage.trim().slice(0, 80)
+        : 'Запознанство';
+    const memoryContext =
+      typeof obj.memoryContext === 'string'
+        ? obj.memoryContext.trim().slice(0, 20_000)
+        : '';
+    const externalGeminiChatUrl = sanitizeExternalGeminiUrl(
+      obj.externalGeminiChatUrl
+    );
+    const updatedAt =
+      typeof obj.updatedAt === 'string' && obj.updatedAt.trim()
+        ? obj.updatedAt.trim().slice(0, 40)
+        : undefined;
+
+    let notes: DatingProfileNote[] | undefined;
+    if (Array.isArray(obj.notes)) {
+      const seenNoteIds = new Set<string>();
+      const validNotes: DatingProfileNote[] = [];
+      for (const rawNote of obj.notes) {
+        if (!rawNote || typeof rawNote !== 'object' || Array.isArray(rawNote)) {
+          continue;
+        }
+        const nObj = rawNote as Record<string, unknown>;
+        const noteId =
+          typeof nObj.id === 'string' ? nObj.id.trim().slice(0, 120) : '';
+        const date =
+          typeof nObj.date === 'string' && nObj.date.trim()
+            ? nObj.date.trim().slice(0, 40)
+            : getLocalTodayIso();
+        const text =
+          typeof nObj.text === 'string' ? nObj.text.trim().slice(0, 4000) : '';
+        if (!noteId || !text || seenNoteIds.has(noteId)) continue;
+        seenNoteIds.add(noteId);
+
+        const important = typeof nObj.important === 'boolean' ? nObj.important : undefined;
+        const source =
+          nObj.source === 'gemini' || nObj.source === 'manual'
+            ? nObj.source
+            : undefined;
+
+        validNotes.push({
+          id: noteId,
+          date,
+          text,
+          ...(important !== undefined ? { important } : {}),
+          ...(source !== undefined ? { source } : {}),
+        });
+      }
+      if (validNotes.length > 0) {
+        notes = validNotes.slice(0, 100);
+      }
+    }
+
+    cleaned.push({
+      id,
+      name,
+      stage,
+      memoryContext,
+      ...(notes ? { notes } : {}),
+      ...(externalGeminiChatUrl ? { externalGeminiChatUrl } : {}),
+      ...(updatedAt ? { updatedAt } : {}),
+    });
+  }
+
+  return cleaned.length > 0 ? cleaned.slice(0, 80) : undefined;
+}
+
+/**
+ * Appends a concise Gemini summary block to a dating profile's memoryContext and
+ * records it as an important note so it is persisted in database.json.
+ */
+export function appendGeminiSummaryToProfile(
+  profile: DatingProfile,
+  rawSummaryText: string,
+  dateIso = getLocalTodayIso()
+): DatingProfile {
+  const cleanSummary = rawSummaryText.trim();
+  if (!cleanSummary) return profile;
+
+  const entryHeader = `[${dateIso} · Gemini]`;
+  const block = `${entryHeader} ${cleanSummary}`;
+  const prevContext = profile.memoryContext.trim();
+  const nextMemoryContext = prevContext ? `${prevContext}\n${block}` : block;
+
+  const newNote: DatingProfileNote = {
+    id: `note_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    date: dateIso,
+    text: cleanSummary,
+    important: true,
+    source: 'gemini',
+  };
+
+  return {
+    ...profile,
+    memoryContext: nextMemoryContext.slice(0, 20_000),
+    notes: [newNote, ...(profile.notes ?? [])].slice(0, 100),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+function buildCompactTodayUserStateLine(dailyLogs: DailyBiometricLog[]): string {
+  const sortedLogsAsc = [...dailyLogs]
+    .filter((log) => Boolean(log?.date))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  if (sortedLogsAsc.length === 0) {
+    return 'Моето състояние днес: няма записани биометрични данни.';
+  }
+
+  const latest = sortedLogsAsc[sortedLogsAsc.length - 1];
+  const parts: string[] = [];
+
+  if (isValidNumber(latest.sleepHours) && latest.sleepHours > 0) {
+    parts.push(`Сън ${formatNumber(latest.sleepHours, 1)}ч`);
+  }
+  if (isValidNumber(latest.hrv) && latest.hrv > 0) {
+    parts.push(`HRV ${Math.round(latest.hrv)}ms`);
+  }
+  if (isValidNumber(latest.restingHr) && latest.restingHr > 0) {
+    parts.push(`RHR ${Math.round(latest.restingHr)}bpm`);
+  }
+  if (isValidNumber(latest.sleepQuality) && latest.sleepQuality > 0) {
+    parts.push(`Енергия/свежест ${formatNumber(latest.sleepQuality, 1)}/5`);
+  }
+  if (isValidNumber(latest.libidoScore) && latest.libidoScore > 0) {
+    parts.push(`Либидо ${formatNumber(latest.libidoScore, 1)}/5`);
+  }
+  if (isValidNumber(latest.steps) && latest.steps > 0) {
+    parts.push(`Крачки ${Math.round(latest.steps).toLocaleString('bg-BG')}`);
+  }
+
+  if (parts.length === 0) {
+    return `Моето състояние днес (${latest.date}): няма измерени показатели за сън/HRV/енергия.`;
+  }
+
+  return `Моето състояние днес (${latest.date}): ${parts.join(' | ')}`;
+}
+
+function buildCoachUpdateSummary(
+  dailyLogs: DailyBiometricLog[],
+  hevyWorkouts: HevyWorkout[]
+): string {
+  const sortedLogsAsc = [...dailyLogs]
+    .filter((log) => Boolean(log?.date))
+    .sort((a, b) => a.date.localeCompare(b.date));
+
+  const sortedWorkoutsDesc = [...hevyWorkouts]
+    .filter((w) => Boolean(w?.date))
+    .sort((a, b) => {
+      const dateCmp = b.date.localeCompare(a.date);
+      if (dateCmp !== 0) return dateCmp;
+      return (b.startTime ?? '').localeCompare(a.startTime ?? '');
+    });
+
+  const todayIso = getLocalTodayIso();
+  const latestLog = sortedLogsAsc[sortedLogsAsc.length - 1] ?? null;
+  const anchorDate =
+    [todayIso, latestLog?.date ?? null, sortedWorkoutsDesc[0]?.date ?? null]
+      .filter((d): d is string => Boolean(d))
+      .sort()
+      .pop() ?? todayIso;
+
+  const recentLogs = sortedLogsAsc.filter((log) => {
+    const diff = diffDaysBetweenIso(log.date, anchorDate);
+    return diff !== null && diff >= 0 && diff <= 6;
+  });
+  const effectiveLogs = recentLogs.length > 0 ? recentLogs : sortedLogsAsc.slice(-7);
+
+  const lines: string[] = [`АКТУАЛНИ ДАННИ (${latestLog?.date ?? anchorDate}):`];
+
+  // Sleep + Deep/REM (latest available)
+  const latestSleepLog = [...effectiveLogs]
+    .reverse()
+    .find((l) => isValidNumber(l.sleepHours) && l.sleepHours > 0);
+  if (latestSleepLog && isValidNumber(latestSleepLog.sleepHours)) {
+    const deepPart =
+      isValidNumber(latestSleepLog.deepSleepSecs) && latestSleepLog.deepSleepSecs > 0
+        ? `, Deep ${Math.round(latestSleepLog.deepSleepSecs / 60)}м`
+        : '';
+    const remPart =
+      isValidNumber(latestSleepLog.remSleepSecs) && latestSleepLog.remSleepSecs > 0
+        ? `, REM ${Math.round(latestSleepLog.remSleepSecs / 60)}м`
+        : '';
+    lines.push(
+      `- Сън: ${formatNumber(latestSleepLog.sleepHours, 2)}ч${deepPart}${remPart}`
+    );
+  } else {
+    lines.push('- Сън: няма данни');
+  }
+
+  // HRV, RHR, Steps (latest available)
+  const latestHrv = [...effectiveLogs]
+    .reverse()
+    .find((l) => isValidNumber(l.hrv) && l.hrv > 0)?.hrv;
+  const latestRhr = [...effectiveLogs]
+    .reverse()
+    .find((l) => isValidNumber(l.restingHr) && l.restingHr > 0)?.restingHr;
+  const latestSteps = [...effectiveLogs]
+    .reverse()
+    .find((l) => isValidNumber(l.steps) && l.steps > 0)?.steps;
+
+  const vitalParts: string[] = [];
+  if (isValidNumber(latestHrv)) vitalParts.push(`HRV ${Math.round(latestHrv)}ms`);
+  if (isValidNumber(latestRhr)) vitalParts.push(`RHR ${Math.round(latestRhr)}bpm`);
+  if (isValidNumber(latestSteps)) {
+    vitalParts.push(`Крачки ${Math.round(latestSteps).toLocaleString('bg-BG')}`);
+  }
+  if (vitalParts.length > 0) {
+    lines.push(`- Биометрия: ${vitalParts.join(' | ')}`);
+  }
+
+  // Ejaculation streak, libido, morning erection
+  const streakInfo = computeDaysSinceLastEjaculation(sortedLogsAsc, anchorDate);
+  const latestLibido = [...effectiveLogs]
+    .reverse()
+    .find((l) => isValidNumber(l.libidoScore) && l.libidoScore > 0)?.libidoScore;
+  const latestErection = [...effectiveLogs]
+    .reverse()
+    .find((l) => l.morningErection !== undefined)?.morningErection;
+
+  const maleParts: string[] = [];
+  if (streakInfo.days !== null) {
+    maleParts.push(`Без еякулация: ${streakInfo.days}д`);
+  }
+  if (isValidNumber(latestLibido)) {
+    maleParts.push(`Либидо: ${formatNumber(latestLibido, 1)}/5`);
+  }
+  if (latestErection) {
+    maleParts.push(`Сутр. ерекция: ${formatMorningErectionLabel(latestErection)}`);
+  }
+  if (maleParts.length > 0) {
+    lines.push(`- Либидо/Въздържание: ${maleParts.join(' | ')}`);
+  }
+
+  // Active stimulants
+  const nicotineScan = scanSubstanceAcrossLogs(
+    effectiveLogs,
+    /(никотин|цигар|вейп|снюс|пауч|пушен|iqos|glo|vape|nicotine|snus|smoke)/i,
+    /(без\s+(никотин|цигар|вейп|снюс|пушен)|0\s*(никотин|цигар)|no\s+nicotine|nicotine[-\s]?free|smoke[-\s]?free)/i
+  );
+  const caffeineScan = scanSubstanceAcrossLogs(
+    effectiveLogs,
+    /(кофеин|кафе|еспресо|енергийн|ред\s*бул|монстър|pre[-\s]?workout|caffeine|coffee|espresso|energy\s*drink)/i,
+    /(без\s+(кофеин|кафе|енергийн)|0\s*(кофеин|кафе)|decaf|безкофеин|no\s+caffeine|caffeine[-\s]?free)/i
+  );
+  const alcoholScan = scanSubstanceAcrossLogs(
+    effectiveLogs,
+    /(алкохол|бира|вино|уиски|водка|ракия|джин|ром|коктейл|alcohol|beer|wine|whiskey|vodka)/i,
+    /(без\s+(алкохол|бира|вино)|0\s*алкохол|безалкохол|no\s+alcohol|alcohol[-\s]?free|sober)/i
+  );
+  const vascularDays = effectiveLogs.filter((l) => l.vascularStressors === true).length;
+
+  const stimulantParts: string[] = [];
+  if (nicotineScan.activeDays > 0) {
+    stimulantParts.push(`Никотин (${nicotineScan.activeDays}д/7д)`);
+  }
+  if (caffeineScan.activeDays > 0) {
+    stimulantParts.push(`Кофеин (${caffeineScan.activeDays}д/7д)`);
+  }
+  if (alcoholScan.activeDays > 0) {
+    stimulantParts.push(`Алкохол (${alcoholScan.activeDays}д/7д)`);
+  }
+  if (vascularDays > 0) {
+    stimulantParts.push(`Съдови стресори (${vascularDays}д/7д)`);
+  }
+  lines.push(
+    `- Активни стимуланти: ${stimulantParts.length > 0 ? stimulantParts.join(' | ') : 'няма отбелязани'}`
+  );
+
+  // Last 3 workouts in Hevy
+  const recentWorkouts = sortedWorkoutsDesc.slice(0, 3);
+  if (recentWorkouts.length > 0) {
+    lines.push(`- Последни ${recentWorkouts.length} тренировки (Hevy):`);
+    for (const workout of recentWorkouts) {
+      const volumeText =
+        isValidNumber(workout.totalVolumeKg) && workout.totalVolumeKg > 0
+          ? `${Math.round(workout.totalVolumeKg).toLocaleString('bg-BG')}кг`
+          : 'ТТ/кардио';
+      lines.push(
+        `  * ${workout.date} ${workout.title.slice(0, 36)} (${workout.totalSets}с, ${volumeText})`
+      );
+    }
+  } else {
+    lines.push('- Последни тренировки (Hevy): няма данни');
+  }
+
+  return lines.join('\n');
+}
+
+function selectLastTwoImportantNotes(notes: DatingProfileNote[] = []): DatingProfileNote[] {
+  if (!Array.isArray(notes) || notes.length === 0) return [];
+  const sortedDesc = [...notes].sort((a, b) => b.date.localeCompare(a.date));
+  const importantOnly = sortedDesc.filter((n) => n.important === true);
+  if (importantOnly.length >= 2) {
+    return importantOnly.slice(0, 2);
+  }
+  const selectedIds = new Set(importantOnly.map((n) => n.id));
+  const combined = [...importantOnly];
+  for (const note of sortedDesc) {
+    if (combined.length >= 2) break;
+    if (!selectedIds.has(note.id)) {
+      combined.push(note);
+      selectedIds.add(note.id);
+    }
+  }
+  return combined.slice(0, 2);
+}
+
+/**
+ * Generates a ready-to-paste context packet for external Gemini Pro chats (0 API cost).
+ */
+export function buildExternalGeminiPacket({
+  type,
+  mode,
+  dailyLogs = [],
+  hevyWorkouts = [],
+  profile,
+  userDraftText,
+  requestSyncSummary = false,
+}: BuildExternalGeminiPacketParams): string {
+  const sections: string[] = [];
+  const cleanDraft = (userDraftText ?? '').trim();
+
+  if (type === 'coach') {
+    const bioBlock =
+      mode === 'full'
+        ? buildUserBiometricContext(dailyLogs, hevyWorkouts)
+        : buildCoachUpdateSummary(dailyLogs, hevyWorkouts);
+    sections.push(bioBlock);
+
+    if (cleanDraft) {
+      sections.push(`ВЪПРОС:\n${cleanDraft}`);
+    }
+  } else {
+    const profileName = profile?.name?.trim() || 'Профил';
+    const profileStage = profile?.stage?.trim() || 'Запознанство';
+    const headerLines: string[] = [
+      `ПРОФИЛ: ${profileName} | Етап: ${profileStage}`,
+      buildCompactTodayUserStateLine(dailyLogs),
+    ];
+    sections.push(headerLines.join('\n'));
+
+    if (mode === 'full' && profile) {
+      const cleanMemory = profile.memoryContext?.trim();
+      if (cleanMemory) {
+        sections.push(`ПАМЕТ / КОНТЕКСТ:\n${cleanMemory}`);
+      }
+      const lastTwoNotes = selectLastTwoImportantNotes(profile.notes);
+      if (lastTwoNotes.length > 0) {
+        const noteLines = lastTwoNotes.map(
+          (n) => `- [${n.date}] ${n.text}`
+        );
+        sections.push(`ПОСЛЕДНИ ВАЖНИ БЕЛЕЖКИ:\n${noteLines.join('\n')}`);
+      }
+    }
+
+    if (cleanDraft) {
+      sections.push(`СИТУАЦИЯ / ВЪПРОС:\n${cleanDraft}`);
+    }
+  }
+
+  if (requestSyncSummary) {
+    sections.push(EXTERNAL_GEMINI_SYNC_SUMMARY_LINE);
+  }
+
+  return sections.join('\n\n').trim();
+}
+

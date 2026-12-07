@@ -794,7 +794,12 @@ export function AnabolicEnvironmentPanel({
       {/* ================================================================= */}
       {/* 6. МОДУЛ 4: ❤️ Съдово здраве и кръвоснабдяване (GT 6)             */}
       {/* ================================================================= */}
-      <CardioVascularHealthCard dailyLogs={dailyLogs} todayKey={todayKey} />
+      <CardioVascularHealthCard
+        dailyLogs={dailyLogs}
+        hevyWorkouts={hevyWorkouts}
+        profile={profile}
+        todayKey={todayKey}
+      />
 
       {/* ================================================================= */}
       {/* 7. МОДУЛ 5: 🥩 Анаболен праг на протеина и защита от омазняване   */}

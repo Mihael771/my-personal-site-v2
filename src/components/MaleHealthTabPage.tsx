@@ -11,6 +11,7 @@ import {
   Eye,
   Flame,
   HeartPulse,
+  Mic,
   Pause,
   Play,
   RotateCcw,
@@ -46,6 +47,7 @@ import {
   type MaleHealthDailyPoint,
   type ScoreTier,
 } from '../utils/testosteroneAndLibidoEngine';
+import { PreDatePrimingPanel } from './PreDatePrimingPanel';
 
 interface MaleHealthTabPageProps {
   dailyLogs: DailyBiometricLog[];
@@ -1217,8 +1219,10 @@ export function MaleHealthTabPage({
   const [quickDateKey, setQuickDateKey] = useState<string>(todayKey);
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
   const [previewT60, setPreviewT60] = useState<boolean>(false);
+  const [showPreDatePriming, setShowPreDatePriming] = useState<boolean>(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const saveNoticeTimerRef = useRef<number | null>(null);
+  const primingContainerRef = useRef<HTMLDivElement | null>(null);
 
   // Refresh clock every 30s so countdown and active phase update live
   useEffect(() => {
@@ -1454,6 +1458,19 @@ export function MaleHealthTabPage({
   }
 
   const showT60Checklist = report.t60Window.isAutoActive || previewT60;
+  const preDatePrimingDoneToday = Boolean(
+    dailyLogs.find((d) => d.date === todayKey)?.preDatePrimingDone,
+  );
+
+  function handleOpenPreDatePriming() {
+    setShowPreDatePriming(true);
+    window.requestAnimationFrame(() => {
+      primingContainerRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+    });
+  }
 
   const targetDateLog = useMemo(
     () => dailyLogs.find((d) => d.date === report.datePrep.targetDate) ?? null,
@@ -1622,7 +1639,28 @@ export function MaleHealthTabPage({
             )}
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="pre-date-priming-toggle-btn"
+              aria-expanded={showPreDatePriming}
+              onClick={() => setShowPreDatePriming((prev) => !prev)}
+              className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border px-3.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                showPreDatePriming
+                  ? 'border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-contrast)]'
+                  : preDatePrimingDoneToday
+                    ? 'border-emerald-500/50 bg-emerald-950/35 text-emerald-200 hover:border-emerald-400'
+                    : 'border-white/15 bg-[#131924] text-slate-200 hover:border-[var(--accent)] hover:text-white'
+              }`}
+            >
+              {preDatePrimingDoneToday ? (
+                <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              ) : (
+                <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              )}
+              <span>3-мин настройка преди среща</span>
+            </button>
+
             <button
               type="button"
               data-testid="t60-preview-toggle-btn"
@@ -1644,6 +1682,24 @@ export function MaleHealthTabPage({
             </button>
           </div>
         </div>
+
+        {/* ОПЕРАТИВЕН РЕЖИМ 0: 3-минутна настройка „Присъствие, Глас и Социална Увереност“ */}
+        {showPreDatePriming && (
+          <div ref={primingContainerRef}>
+            <PreDatePrimingPanel
+              doneToday={preDatePrimingDoneToday}
+              onCompleteSession={() => {
+                void patchDailyLogForDate(todayKey, { preDatePrimingDone: true });
+              }}
+              onToggleDoneToday={(nextDone) => {
+                void patchDailyLogForDate(todayKey, {
+                  preDatePrimingDone: nextDone,
+                });
+              }}
+              onClose={() => setShowPreDatePriming(false)}
+            />
+          </div>
+        )}
 
         {/* ОПЕРАТИВЕН РЕЖИМ 1: Компактен чеклист „T-60 минути преди среща“ */}
         {showT60Checklist && (
@@ -2990,8 +3046,27 @@ export function MaleHealthTabPage({
                   </div>
                 )}
 
-                {/* Интерактивен блок за T-90мин до T-0ч: 5-минутен дихателен таймер */}
-                {step.id === 't90m_to_t0' && <NasalBreathingTimer />}
+                {/* Интерактивен блок за T-90мин до T-0ч: 5-минутен дихателен таймер + връзка към 3-мин настройка */}
+                {step.id === 't90m_to_t0' && (
+                  <>
+                    <NasalBreathingTimer />
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-3 text-xs">
+                      <span className="text-slate-300">
+                        Преди самото излизане: 3-минутен режим „Присъствие, Глас и Социална Увереност“
+                        {preDatePrimingDoneToday ? ' (направено днес)' : ''}.
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="date-prep-open-priming-btn"
+                        onClick={handleOpenPreDatePriming}
+                        className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#131924] px-3 text-xs font-semibold text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] whitespace-nowrap shrink-0"
+                      >
+                        <Mic className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>3-мин настройка преди среща</span>
+                      </button>
+                    </div>
+                  </>
+                )}
               </div>
             );
           })}

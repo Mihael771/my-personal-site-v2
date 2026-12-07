@@ -38,9 +38,12 @@ import { sanitizeCustomExerciseMappings } from './exerciseMuscleEngine';
 import { sanitizeUserSettings } from './hiddenProgressAndEnvironment';
 import { sanitizeHevyWorkoutsArray } from './hevyParser';
 import {
+  sanitizeDatingProfiles,
+  sanitizeExternalGeminiUrl,
   sanitizeGeminiApiKey,
   sanitizeSavedCoachProtocols,
 } from './liveAiCoach';
+import { sanitizePersonalWins } from './personalMomentumEngine';
 
 export const MUSCLE_GROUPS: MuscleDefinition[] = [
   {
@@ -2217,6 +2220,11 @@ export function parseDiaryPayload(rawText: string): {
     const savedCoachProtocols = sanitizeSavedCoachProtocols(
       candidate.savedCoachProtocols,
     );
+    const personalWins = sanitizePersonalWins(candidate.personalWins);
+    const externalGeminiFitnessUrl =
+      sanitizeExternalGeminiUrl(candidate.externalGeminiFitnessUrl) ??
+      sanitizeExternalGeminiUrl(rawUserSettings?.externalGeminiFitnessUrl);
+    const datingProfiles = sanitizeDatingProfiles(candidate.datingProfiles);
 
     return {
       ok: true,
@@ -2240,7 +2248,10 @@ export function parseDiaryPayload(rawText: string): {
         ...(customExerciseMappings !== undefined ? { customExerciseMappings } : {}),
         ...(userSettings !== undefined ? { userSettings } : {}),
         ...(datePrepPlan !== undefined ? { datePrepPlan } : {}),
+        ...(externalGeminiFitnessUrl !== undefined ? { externalGeminiFitnessUrl } : {}),
         ...(savedCoachProtocols !== undefined ? { savedCoachProtocols } : {}),
+        ...(personalWins !== undefined ? { personalWins } : {}),
+        ...(datingProfiles !== undefined ? { datingProfiles } : {}),
       },
     };
   } catch {
