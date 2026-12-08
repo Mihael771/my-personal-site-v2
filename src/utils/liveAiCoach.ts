@@ -1,12 +1,17 @@
 import {
   DailyBiometricLog,
+  DatingInteractionEffortLevel,
+  DatingInteractionInitiator,
+  DatingInteractionMeetupSuggestion,
   DatingProfile,
+  DatingProfileInteraction,
   DatingProfileNote,
   HevyWorkout,
   LiveAiCoachMode,
   LiveAiCoachSource,
   SavedCoachProtocol,
 } from '../types/fitness';
+import { computeReciprocitySummary } from './datingReciprocity';
 
 export interface LiveAiCoachHistoryMessage {
   role: 'user' | 'model' | 'assistant';
@@ -1297,6 +1302,10 @@ export function sanitizeDatingProfiles(raw: unknown): DatingProfile[] | undefine
       typeof obj.memoryContext === 'string'
         ? obj.memoryContext.trim().slice(0, 20_000)
         : '';
+    const intimacyNotes =
+      typeof obj.intimacyNotes === 'string' && obj.intimacyNotes.trim()
+        ? obj.intimacyNotes.trim().slice(0, 8_000)
+        : undefined;
     const externalGeminiChatUrl = sanitizeExternalGeminiUrl(
       obj.externalGeminiChatUrl
     );
@@ -1344,12 +1353,82 @@ export function sanitizeDatingProfiles(raw: unknown): DatingProfile[] | undefine
       }
     }
 
+    let interactions: DatingProfileInteraction[] | undefined;
+    if (Array.isArray(obj.interactions)) {
+      const seenInteractionIds = new Set<string>();
+      const validInteractions: DatingProfileInteraction[] = [];
+      for (const rawInteraction of obj.interactions) {
+        if (
+          !rawInteraction ||
+          typeof rawInteraction !== 'object' ||
+          Array.isArray(rawInteraction)
+        ) {
+          continue;
+        }
+        const iObj = rawInteraction as Record<string, unknown>;
+        const interactionId =
+          typeof iObj.id === 'string' ? iObj.id.trim().slice(0, 120) : '';
+        const date =
+          typeof iObj.date === 'string' && iObj.date.trim()
+            ? iObj.date.trim().slice(0, 40)
+            : getLocalTodayIso();
+        const initiator: DatingInteractionInitiator | null =
+          iObj.initiator === 'me' ||
+          iObj.initiator === 'her' ||
+          iObj.initiator === 'mutual'
+            ? iObj.initiator
+            : null;
+        const suggestedMeetup: DatingInteractionMeetupSuggestion | null =
+          iObj.suggestedMeetup === 'me' ||
+          iObj.suggestedMeetup === 'her' ||
+          iObj.suggestedMeetup === 'none'
+            ? iObj.suggestedMeetup
+            : null;
+        const effortLevel: DatingInteractionEffortLevel | null =
+          iObj.effortLevel === 'low' ||
+          iObj.effortLevel === 'balanced' ||
+          iObj.effortLevel === 'chasing'
+            ? iObj.effortLevel
+            : null;
+
+        if (
+          !interactionId ||
+          !initiator ||
+          !suggestedMeetup ||
+          !effortLevel ||
+          seenInteractionIds.has(interactionId)
+        ) {
+          continue;
+        }
+        seenInteractionIds.add(interactionId);
+
+        const note =
+          typeof iObj.note === 'string' && iObj.note.trim()
+            ? iObj.note.trim().slice(0, 400)
+            : undefined;
+
+        validInteractions.push({
+          id: interactionId,
+          date,
+          initiator,
+          suggestedMeetup,
+          effortLevel,
+          ...(note ? { note } : {}),
+        });
+      }
+      if (validInteractions.length > 0) {
+        interactions = validInteractions.slice(0, 200);
+      }
+    }
+
     cleaned.push({
       id,
       name,
       stage,
       memoryContext,
+      ...(intimacyNotes ? { intimacyNotes } : {}),
       ...(notes ? { notes } : {}),
+      ...(interactions ? { interactions } : {}),
       ...(externalGeminiChatUrl ? { externalGeminiChatUrl } : {}),
       ...(updatedAt ? { updatedAt } : {}),
     });
@@ -1644,6 +1723,15 @@ export function buildExternalGeminiPacket({
           (n) => `- [${n.date}] ${n.text}`
         );
         sections.push(`ПОСЛЕДНИ ВАЖНИ БЕЛЕЖКИ:\n${noteLines.join('\n')}`);
+      }
+      if (profile.interactions && profile.interactions.length > 0) {
+        const rec = computeReciprocitySummary(profile.interactions);
+        const warnSuffix = rec.shouldPullHandbrake
+          ? ' | ВНИМАНИЕ: 3+ поредни хода са само от мен'
+          : '';
+        sections.push(
+          `РЕЦИПРОЧНОСТ (${rec.totalCount} записа): ${rec.mySharePct}% Ти / ${rec.herSharePct}% Тя (${rec.statusLabel})${warnSuffix}`,
+        );
       }
     }
 

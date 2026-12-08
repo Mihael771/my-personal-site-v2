@@ -23,6 +23,7 @@ import {
 import type {
   CustomExerciseMappings,
   DailyBiometricLog,
+  DatingProfile,
   HevyWorkout,
   MaleHealthDatePrepPlan,
   MaleHealthT60Checklist,
@@ -48,6 +49,8 @@ import {
   type ScoreTier,
 } from '../utils/testosteroneAndLibidoEngine';
 import { PreDatePrimingPanel } from './PreDatePrimingPanel';
+import { MobileNotesChecklistCard } from './MobileNotesChecklistCard';
+import { ArousalPacingPelvicResetCard } from './ArousalPacingPelvicResetCard';
 
 interface MaleHealthTabPageProps {
   dailyLogs: DailyBiometricLog[];
@@ -56,6 +59,7 @@ interface MaleHealthTabPageProps {
   bodyWeightKg: number | null;
   dailyStepsGoal: number;
   datePrepPlan?: MaleHealthDatePrepPlan;
+  datingProfiles?: DatingProfile[];
   onSaveDailyLog: (entry: DailyBiometricLog) => Promise<void>;
   onSaveDatePrepPlan: (plan: MaleHealthDatePrepPlan) => Promise<void>;
 }
@@ -1210,6 +1214,7 @@ export function MaleHealthTabPage({
   bodyWeightKg,
   dailyStepsGoal,
   datePrepPlan,
+  datingProfiles = [],
   onSaveDailyLog,
   onSaveDatePrepPlan,
 }: MaleHealthTabPageProps) {
@@ -3074,6 +3079,15 @@ export function MaleHealthTabPage({
       </section>
 
       {/* ================================================================= */}
+      {/* КАРТА ЗА ТЕЛЕФОНА (NOTES) — 1-КЛИК КОПИРАНЕ                       */}
+      {/* ================================================================= */}
+      <MobileNotesChecklistCard
+        dailyLogs={dailyLogs}
+        todayKey={todayKey}
+        datingProfiles={datingProfiles}
+      />
+
+      {/* ================================================================= */}
       {/* СЕКЦИЯ 3: 2-МИНУТЕН ТРЕНАЖОР ЗА ТАЗОВО ДЪНО                       */}
       {/* ================================================================= */}
       <PelvicFloorTrainer
@@ -3087,6 +3101,16 @@ export function MaleHealthTabPage({
         }}
         onToggleDoneToday={(nextDone) => {
           void patchDailyLogForDate(todayKey, { pelvicFloorDone: nextDone });
+        }}
+      />
+
+      {/* ================================================================= */}
+      {/* ПРОТОКОЛ: КОНТРОЛ НА ВЪЗБУДАТА И ОТПУСКАНЕ НА ТАЗОВОТО ДЪНО       */}
+      {/* ================================================================= */}
+      <ArousalPacingPelvicResetCard
+        doneToday={Boolean(dailyLogs.find((d) => d.date === todayKey)?.pelvicFloorDone)}
+        onCompleteSession={() => {
+          void patchDailyLogForDate(todayKey, { pelvicFloorDone: true });
         }}
       />
 

@@ -53,6 +53,7 @@ import {
   type LiveAiCoachHistoryMessage,
   type LiveCoachQuotaState,
 } from '../utils/liveAiCoach';
+import { DateBlueprintPlannerCard } from './DateBlueprintPlannerCard';
 import { DatingProfilesPanel } from './DatingProfilesPanel';
 
 interface LiveCoachPageProps {
@@ -1707,14 +1708,17 @@ export function LiveCoachPage({
         </div>
       )}
 
-      {/* Под-таб: Социална динамика (профили + 0 API мост) */}
+      {/* Под-таб: Социална динамика (профили + реципрочност + генератор на срещи, 0 API) */}
       {activeView === 'dating' && (
-        <DatingProfilesPanel
-          profiles={datingProfiles}
-          dailyLogs={dailyLogs}
-          onSaveProfile={onSaveDatingProfile}
-          onDeleteProfile={onDeleteDatingProfile}
-        />
+        <>
+          <DatingProfilesPanel
+            profiles={datingProfiles}
+            dailyLogs={dailyLogs}
+            onSaveProfile={onSaveDatingProfile}
+            onDeleteProfile={onDeleteDatingProfile}
+          />
+          <DateBlueprintPlannerCard />
+        </>
       )}
 
       {/* Под-таб: Запазени протоколи */}

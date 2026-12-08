@@ -2,7 +2,10 @@ import { useMemo } from 'react';
 import type {
   CustomExerciseMappings,
   DailyBiometricLog,
+  DecisionLogEntry,
+  DiaryState,
   HevyWorkout,
+  NutritionGoal,
   PersonalWinEntry,
   SupplementCycleConfig,
   TrainingGoalPhase,
@@ -20,6 +23,7 @@ import {
   type NavLocation,
 } from '../utils/navigation';
 import { AcwrLoadTab } from './analysis/AcwrLoadTab';
+import { AdaptiveNutritionCalculatorCard } from './analysis/AdaptiveNutritionCalculatorCard';
 import { BeatTheLogTab } from './analysis/BeatTheLogTab';
 import { BodyAndBiometricsChartsPanel } from './analysis/BodyAndBiometricsChartsPanel';
 import { BoxingSessionsSummaryCard } from './analysis/BoxingSessionsSummaryCard';
@@ -51,14 +55,23 @@ interface AnalysisPreparationPageProps {
   trainingGoal?: TrainingGoalPhase;
   analysisManualWeightKg?: number;
   targetWeight?: number;
+  userSettings?: DiaryState['userSettings'];
+  externalGeminiFitnessUrl?: string;
   customExerciseMappings?: CustomExerciseMappings;
   personalWins?: PersonalWinEntry[];
   onAddPersonalWin?: (win: PersonalWinEntry) => Promise<void>;
   onDeletePersonalWin?: (winId: string) => Promise<void>;
+  decisionLogs?: DecisionLogEntry[];
+  onSaveDecisionLog?: (entry: DecisionLogEntry) => Promise<void>;
+  onDeleteDecisionLog?: (decisionId: string) => Promise<void>;
   onSaveCycleConfig: (config: SupplementCycleConfig) => Promise<void>;
   onUpdateHabitItems: (nextHabits: string[]) => Promise<void>;
   onSaveManualWeight: (weightKg: number | undefined) => Promise<void>;
   onSaveTargetWeight: (weightKg: number | undefined) => Promise<void>;
+  onSaveNutritionSettings?: (patch: {
+    nutritionGoal?: NutritionGoal;
+    targetProteinPerKg?: number;
+  }) => Promise<void>;
   onNavigateLocation: (location: NavLocation) => void;
   onNavigate?: (page: AppPage) => void;
 }
@@ -82,14 +95,20 @@ export function AnalysisPreparationPage({
   trainingGoal = 'hypertrophy',
   analysisManualWeightKg,
   targetWeight,
+  userSettings,
+  externalGeminiFitnessUrl,
   customExerciseMappings,
   personalWins = [],
   onAddPersonalWin,
   onDeletePersonalWin,
+  decisionLogs = [],
+  onSaveDecisionLog,
+  onDeleteDecisionLog,
   onSaveCycleConfig,
   onUpdateHabitItems,
   onSaveManualWeight,
   onSaveTargetWeight,
+  onSaveNutritionSettings,
   onNavigateLocation,
 }: AnalysisPreparationPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
@@ -230,6 +249,19 @@ export function AnalysisPreparationPage({
               onNavigateToCheckin={() => onNavigateLocation({ page: 'checkin' })}
             />
 
+            <AdaptiveNutritionCalculatorCard
+              dailyLogs={dailyLogs}
+              hevyWorkouts={hevyWorkouts}
+              profile={profile}
+              todayKey={todayKey}
+              analysisManualWeightKg={analysisManualWeightKg}
+              nutritionGoal={userSettings?.nutritionGoal}
+              targetProteinPerKg={userSettings?.targetProteinPerKg}
+              onSaveNutritionSettings={
+                onSaveNutritionSettings ?? (async () => undefined)
+              }
+            />
+
             <BodyAndBiometricsChartsPanel
               dailyLogs={dailyLogs}
               dailyStepsGoal={dailyStepsGoal}
@@ -258,6 +290,9 @@ export function AnalysisPreparationPage({
               dailyLogs={dailyLogs}
               hevyWorkouts={hevyWorkouts}
               habitItems={habitItems}
+              personalWins={personalWins}
+              userSettings={userSettings}
+              externalGeminiFitnessUrl={externalGeminiFitnessUrl}
               profile={profile}
               todayKey={todayKey}
               dailyStepsGoal={dailyStepsGoal}
@@ -293,6 +328,9 @@ export function AnalysisPreparationPage({
               personalWins={personalWins}
               onAddPersonalWin={onAddPersonalWin}
               onDeletePersonalWin={onDeletePersonalWin}
+              decisionLogs={decisionLogs}
+              onSaveDecisionLog={onSaveDecisionLog}
+              onDeleteDecisionLog={onDeleteDecisionLog}
             />
           </div>
         )}

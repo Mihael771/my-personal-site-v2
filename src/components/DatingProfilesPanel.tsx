@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   Check,
   ClipboardPaste,
   ExternalLink,
+  Eye,
+  EyeOff,
   Link2,
+  Lock,
   Plus,
   Save,
+  Scale,
   Sparkles,
   Star,
   Trash2,
@@ -15,9 +20,20 @@ import {
 } from 'lucide-react';
 import type {
   DailyBiometricLog,
+  DatingInteractionEffortLevel,
+  DatingInteractionInitiator,
+  DatingInteractionMeetupSuggestion,
   DatingProfile,
+  DatingProfileInteraction,
   DatingProfileNote,
 } from '../types/fitness';
+import {
+  EFFORT_LEVEL_LABELS,
+  INITIATOR_LABELS,
+  MEETUP_SUGGESTION_LABELS,
+  computeReciprocitySummary,
+  sortInteractionsNewestFirst,
+} from '../utils/datingReciprocity';
 import {
   DEFAULT_GEMINI_APP_URL,
   appendGeminiSummaryToProfile,
@@ -123,6 +139,31 @@ export function DatingProfilesPanel({
   const [noteImportant, setNoteImportant] = useState(true);
   const [noteSaving, setNoteSaving] = useState(false);
 
+  // Discrete chemistry & intimacy notes (collapsed by default)
+  const [intimacyOpen, setIntimacyOpen] = useState(false);
+  const [intimacyDraft, setIntimacyDraft] = useState('');
+  const [savingIntimacy, setSavingIntimacy] = useState(false);
+  const [intimacyFeedback, setIntimacyFeedback] = useState<string | null>(null);
+
+  // Reciprocity & Effort Gauge quick-log state
+  const [interactionInitiator, setInteractionInitiator] =
+    useState<DatingInteractionInitiator>('mutual');
+  const [interactionMeetup, setInteractionMeetup] =
+    useState<DatingInteractionMeetupSuggestion>('none');
+  const [interactionEffort, setInteractionEffort] =
+    useState<DatingInteractionEffortLevel>('balanced');
+  const [interactionNote, setInteractionNote] = useState('');
+  const [interactionSaving, setInteractionSaving] = useState(false);
+
+  const orderedInteractions = useMemo(
+    () => sortInteractionsNewestFirst(activeProfile?.interactions ?? []),
+    [activeProfile?.interactions],
+  );
+  const reciprocity = useMemo(
+    () => computeReciprocitySummary(activeProfile?.interactions ?? []),
+    [activeProfile?.interactions],
+  );
+
   useEffect(() => {
     if (!selectedId && profiles[0]) {
       setSelectedId(profiles[0].id);
@@ -132,11 +173,17 @@ export function DatingProfilesPanel({
   }, [profiles, selectedId]);
 
   useEffect(() => {
+    setIntimacyOpen(false);
+    setIntimacyFeedback(null);
+  }, [activeProfile?.id]);
+
+  useEffect(() => {
     if (!activeProfile) return;
     setNameDraft(activeProfile.name);
     setStageDraft(activeProfile.stage || STAGE_OPTIONS[0]);
     setUrlDraft(activeProfile.externalGeminiChatUrl ?? '');
     setMemoryDraft(activeProfile.memoryContext ?? '');
+    setIntimacyDraft(activeProfile.intimacyNotes ?? '');
     setSettingsFeedback(null);
     setPasteFeedback(null);
   }, [
@@ -145,6 +192,7 @@ export function DatingProfilesPanel({
     activeProfile?.stage,
     activeProfile?.externalGeminiChatUrl,
     activeProfile?.memoryContext,
+    activeProfile?.intimacyNotes,
   ]);
 
   async function handleCreateProfile(e: React.FormEvent) {
@@ -221,6 +269,30 @@ export function DatingProfilesPanel({
       setSettingsFeedback('Грешка при запис в database.json.');
     } finally {
       setSavingSettings(false);
+    }
+  }
+
+  async function handleSaveIntimacyNotes(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeProfile) return;
+    setSavingIntimacy(true);
+    setIntimacyFeedback(null);
+    try {
+      const cleaned = intimacyDraft.trim();
+      const next: DatingProfile = {
+        ...activeProfile,
+        ...(cleaned ? { intimacyNotes: cleaned } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      if (!cleaned) {
+        delete next.intimacyNotes;
+      }
+      await onSaveProfile(next);
+      setIntimacyFeedback('Картата на химията е запазена локално в database.json.');
+    } catch {
+      setIntimacyFeedback('Грешка при запис в database.json.');
+    } finally {
+      setSavingIntimacy(false);
     }
   }
 
@@ -350,6 +422,43 @@ export function DatingProfilesPanel({
     await onSaveProfile({
       ...activeProfile,
       notes: nextNotes.length > 0 ? nextNotes : undefined,
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  async function handleAddInteraction(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeProfile) return;
+    setInteractionSaving(true);
+    try {
+      const cleanNote = interactionNote.trim();
+      const newInteraction: DatingProfileInteraction = {
+        id: `int_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        date: getLocalTodayIso(),
+        initiator: interactionInitiator,
+        suggestedMeetup: interactionMeetup,
+        effortLevel: interactionEffort,
+        ...(cleanNote ? { note: cleanNote } : {}),
+      };
+      await onSaveProfile({
+        ...activeProfile,
+        interactions: [newInteraction, ...(activeProfile.interactions ?? [])],
+        updatedAt: new Date().toISOString(),
+      });
+      setInteractionNote('');
+    } finally {
+      setInteractionSaving(false);
+    }
+  }
+
+  async function handleDeleteInteraction(interactionId: string) {
+    if (!activeProfile) return;
+    const nextInteractions = (activeProfile.interactions ?? []).filter(
+      (i) => i.id !== interactionId,
+    );
+    await onSaveProfile({
+      ...activeProfile,
+      interactions: nextInteractions.length > 0 ? nextInteractions : undefined,
       updatedAt: new Date().toISOString(),
     });
   }
@@ -498,6 +607,10 @@ export function DatingProfilesPanel({
               {profiles.map((profile) => {
                 const isSelected = activeProfile?.id === profile.id;
                 const hasUrl = Boolean(profile.externalGeminiChatUrl);
+                const profileRec =
+                  profile.interactions && profile.interactions.length > 0
+                    ? computeReciprocitySummary(profile.interactions)
+                    : null;
                 return (
                   <button
                     key={profile.id}
@@ -514,16 +627,27 @@ export function DatingProfilesPanel({
                       <span className="truncate text-sm font-semibold">
                         {profile.name}
                       </span>
-                      {hasUrl && (
-                        <Link2
-                          className="h-3.5 w-3.5 text-emerald-400 shrink-0"
-                          aria-label="Свързан Gemini чат"
-                        />
-                      )}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        {profileRec?.shouldPullHandbrake && (
+                          <AlertTriangle
+                            className="h-3.5 w-3.5 text-amber-400 shrink-0"
+                            aria-label="3 поредни хода са само от теб"
+                          />
+                        )}
+                        {hasUrl && (
+                          <Link2
+                            className="h-3.5 w-3.5 text-emerald-400 shrink-0"
+                            aria-label="Свързан Gemini чат"
+                          />
+                        )}
+                      </div>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
                       <span className="truncate">{profile.stage}</span>
                       <span className="font-mono tabular-nums shrink-0">
+                        {profileRec
+                          ? `${profileRec.mySharePct}/${profileRec.herSharePct} · `
+                          : ''}
                         {profile.notes?.length ?? 0} бел.
                       </span>
                     </div>
@@ -731,6 +855,291 @@ export function DatingProfilesPanel({
               </div>
             </div>
 
+            {/* Блок 1.5: Измерител на реципрочността (Reciprocity & Effort Gauge) */}
+            <section
+              data-testid="dating-reciprocity-gauge"
+              aria-label="Измерител на реципрочността"
+              className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 space-y-4"
+            >
+              <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/[0.08] pb-3">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Scale
+                      className="h-4 w-4 text-[var(--accent-text)] shrink-0"
+                      aria-hidden="true"
+                    />
+                    <h3 className="text-sm font-semibold text-white">
+                      Измерител на реципрочността · {activeProfile.name}
+                    </h3>
+                  </div>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    Следи реалния баланс на инициатива и инвестиция при важни контакти и срещи.
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2 text-xs text-slate-400 whitespace-nowrap shrink-0">
+                  <span
+                    className={`font-semibold ${
+                      reciprocity.status === 'over_investing'
+                        ? 'text-rose-300'
+                        : reciprocity.status === 'slightly_me'
+                          ? 'text-amber-300'
+                          : reciprocity.status === 'balanced' ||
+                              reciprocity.status === 'her_leading'
+                            ? 'text-emerald-300'
+                            : 'text-slate-400'
+                    }`}
+                  >
+                    {reciprocity.statusLabel}
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span className="font-mono tabular-nums">
+                    {reciprocity.totalCount} ходове
+                  </span>
+                </div>
+              </div>
+
+              {/* Предупредителен банер при 3+ поредни хода само от потребителя или chasing */}
+              {reciprocity.shouldPullHandbrake && reciprocity.handbrakeMessage && (
+                <div
+                  role="alert"
+                  data-testid="reciprocity-handbrake-warning"
+                  className="flex items-start gap-2.5 rounded-xl border border-amber-400/50 bg-amber-950/35 px-3.5 py-3 text-xs font-semibold text-amber-100"
+                >
+                  <AlertTriangle
+                    className="mt-0.5 h-4 w-4 text-amber-300 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span>{reciprocity.handbrakeMessage}</span>
+                </div>
+              )}
+
+              {/* Визуален индикатор за баланса на инвестиция */}
+              <div className="space-y-2">
+                <div className="flex items-baseline justify-between gap-2 text-xs">
+                  <span
+                    data-testid="reciprocity-balance-text"
+                    className="font-mono text-sm font-bold tabular-nums text-white"
+                  >
+                    {reciprocity.mySharePct}% Ти / {reciprocity.herSharePct}% Тя
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    {reciprocity.totalCount > 0
+                      ? `Инициатива: ${reciprocity.initiatorCounts.me} ти · ${reciprocity.initiatorCounts.mutual} взаимно · ${reciprocity.initiatorCounts.her} тя`
+                      : 'Цел: 45–55% баланс'}
+                  </span>
+                </div>
+
+                <div
+                  role="img"
+                  aria-label={`Баланс на инвестицията: ${reciprocity.mySharePct}% Ти срещу ${reciprocity.herSharePct}% Тя`}
+                  className="flex h-2.5 w-full overflow-hidden rounded-full bg-white/[0.08]"
+                >
+                  <div
+                    className={`h-full transition-all duration-200 ${
+                      reciprocity.status === 'over_investing'
+                        ? 'bg-rose-400'
+                        : reciprocity.status === 'slightly_me'
+                          ? 'bg-amber-400'
+                          : 'bg-[var(--accent)]'
+                    }`}
+                    style={{ width: `${reciprocity.mySharePct}%` }}
+                  />
+                  <div
+                    className="h-full bg-emerald-400/85 transition-all duration-200"
+                    style={{ width: `${reciprocity.herSharePct}%` }}
+                  />
+                </div>
+
+                <p className="text-xs text-slate-300">
+                  {reciprocity.summaryText}
+                </p>
+              </div>
+
+              {/* Компактна лента с 3 бързи групи бутони за запис */}
+              <form
+                onSubmit={handleAddInteraction}
+                data-testid="reciprocity-log-form"
+                className="space-y-3 border-t border-white/[0.08] pt-4"
+              >
+                <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+                  {/* Група 1: Кой инициира? */}
+                  <div className="space-y-1">
+                    <span className="block text-[11px] font-medium text-slate-300">
+                      Кой инициира?
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Кой инициира?"
+                      className="grid grid-cols-3 gap-1 rounded-lg border border-white/10 bg-[#131924] p-0.5"
+                    >
+                      {(['me', 'her', 'mutual'] as const).map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          data-testid={`rec-initiator-${opt}`}
+                          aria-pressed={interactionInitiator === opt}
+                          onClick={() => setInteractionInitiator(opt)}
+                          className={`min-h-[34px] rounded-md px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            interactionInitiator === opt
+                              ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                              : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
+                          }`}
+                        >
+                          {INITIATOR_LABELS[opt]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Група 2: Кой предложи среща? */}
+                  <div className="space-y-1">
+                    <span className="block text-[11px] font-medium text-slate-300">
+                      Кой предложи среща?
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Кой предложи среща?"
+                      className="grid grid-cols-3 gap-1 rounded-lg border border-white/10 bg-[#131924] p-0.5"
+                    >
+                      {(['me', 'her', 'none'] as const).map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          data-testid={`rec-meetup-${opt}`}
+                          aria-pressed={interactionMeetup === opt}
+                          onClick={() => setInteractionMeetup(opt)}
+                          className={`min-h-[34px] rounded-md px-2 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            interactionMeetup === opt
+                              ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                              : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
+                          }`}
+                        >
+                          {MEETUP_SUGGESTION_LABELS[opt]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  {/* Група 3: Твоята инвестиция */}
+                  <div className="space-y-1">
+                    <span className="block text-[11px] font-medium text-slate-300">
+                      Твоята инвестиция
+                    </span>
+                    <div
+                      role="group"
+                      aria-label="Твоята инвестиция"
+                      className="grid grid-cols-3 gap-1 rounded-lg border border-white/10 bg-[#131924] p-0.5"
+                    >
+                      {(['low', 'balanced', 'chasing'] as const).map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          data-testid={`rec-effort-${opt}`}
+                          aria-pressed={interactionEffort === opt}
+                          onClick={() => setInteractionEffort(opt)}
+                          className={`min-h-[34px] rounded-md px-1.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            interactionEffort === opt
+                              ? opt === 'chasing'
+                                ? 'bg-rose-500/85 text-white'
+                                : 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                              : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
+                          }`}
+                        >
+                          {EFFORT_LEVEL_LABELS[opt]}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                  <input
+                    type="text"
+                    data-testid="rec-note-input"
+                    value={interactionNote}
+                    onChange={(e) => setInteractionNote(e.target.value)}
+                    placeholder="Кратка бележка за контакта/срещата (по избор)…"
+                    className="h-9 flex-1 rounded-lg border border-white/15 bg-[#131924] px-3 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
+                  />
+                  <button
+                    type="submit"
+                    data-testid="rec-submit-btn"
+                    disabled={interactionSaving}
+                    className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>{interactionSaving ? 'Запис…' : 'Запиши контакт'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Последни записани контакти */}
+              {orderedInteractions.length > 0 && (
+                <ul
+                  data-testid="reciprocity-history-list"
+                  className="divide-y divide-white/[0.07] border-t border-white/[0.07]"
+                >
+                  {orderedInteractions.slice(0, 6).map((item) => (
+                    <li
+                      key={item.id}
+                      data-testid={`rec-item-${item.id}`}
+                      className="flex items-start justify-between gap-3 py-2"
+                    >
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+                          <span className="font-mono tabular-nums text-slate-300">
+                            {item.date}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            Инициира:{' '}
+                            <strong
+                              className={
+                                item.initiator === 'her'
+                                  ? 'text-emerald-300'
+                                  : item.initiator === 'me'
+                                    ? 'text-amber-200'
+                                    : 'text-slate-200'
+                              }
+                            >
+                              {INITIATOR_LABELS[item.initiator]}
+                            </strong>
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span>
+                            Среща: {MEETUP_SUGGESTION_LABELS[item.suggestedMeetup]}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={
+                              item.effortLevel === 'chasing'
+                                ? 'font-semibold text-rose-300'
+                                : 'text-slate-300'
+                            }
+                          >
+                            {EFFORT_LEVEL_LABELS[item.effortLevel]}
+                          </span>
+                        </div>
+                        {item.note && (
+                          <p className="text-xs text-slate-200">{item.note}</p>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => void handleDeleteInteraction(item.id)}
+                        aria-label="Изтрий записа за контакт"
+                        className="rounded-md p-1.5 text-slate-500 transition-colors hover:bg-rose-500/15 hover:text-rose-200 shrink-0"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+
             {/* Блок 2: Настройки на профила, външен Gemini линк и Памет */}
             <form
               onSubmit={handleSaveProfileDetails}
@@ -836,6 +1245,101 @@ export function DatingProfilesPanel({
                 )}
               </div>
             </form>
+
+            {/* Блок 2.5: Дискретна „Карта на химията и предпочитанията“ (сгъната по подразбиране) */}
+            <section
+              data-testid="dating-intimacy-notes-section"
+              aria-label="Карта на химията и предпочитанията"
+              className="rounded-2xl border border-white/10 bg-[#0F141F] p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <Lock
+                      className="h-4 w-4 text-slate-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <h3 className="text-sm font-semibold text-white">
+                      Карта на химията и предпочитанията
+                    </h3>
+                  </div>
+                  <p className="text-xs text-slate-400">
+                    {activeProfile.intimacyNotes?.trim()
+                      ? 'Скрито за дискретност · Има записани лични бележки (пазят се само локално, не влизат в Gemini пакета).'
+                      : 'Скрито по подразбиране · Място за темпо, допир, детайли и атмосфера (само локално в database.json).'}
+                  </p>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="dating-intimacy-toggle-btn"
+                  aria-expanded={intimacyOpen}
+                  onClick={() => {
+                    setIntimacyOpen((prev) => !prev);
+                    setIntimacyFeedback(null);
+                  }}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#131924] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-[var(--accent)] hover:text-white whitespace-nowrap shrink-0"
+                >
+                  {intimacyOpen ? (
+                    <>
+                      <EyeOff className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Скрий</span>
+                    </>
+                  ) : (
+                    <>
+                      <Eye className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Покажи</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {intimacyOpen && (
+                <form
+                  onSubmit={handleSaveIntimacyNotes}
+                  data-testid="dating-intimacy-form"
+                  className="mt-4 space-y-3 border-t border-white/[0.08] pt-4"
+                >
+                  <label className="flex flex-col gap-1.5 text-xs text-slate-300">
+                    <span className="font-medium">
+                      Темпо, допир, детайли и атмосфера (строго лично)
+                    </span>
+                    <textarea
+                      rows={4}
+                      data-testid="dating-intimacy-textarea"
+                      value={intimacyDraft}
+                      onChange={(e) => setIntimacyDraft(e.target.value)}
+                      placeholder="Какво темпо и загрявка обича, на какъв допир и глас реагира най-добре, малки детайли, любима атмосфера и aftercare…"
+                      className="w-full resize-y rounded-lg border border-white/15 bg-[#131924] px-3 py-2 text-xs leading-relaxed text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
+                    />
+                  </label>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <button
+                      type="submit"
+                      data-testid="dating-intimacy-save-btn"
+                      disabled={savingIntimacy}
+                      className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                    >
+                      <Save className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>
+                        {savingIntimacy ? 'Запис…' : 'Запази картата на химията'}
+                      </span>
+                    </button>
+
+                    {intimacyFeedback && (
+                      <span
+                        role="status"
+                        data-testid="dating-intimacy-feedback"
+                        className="text-xs font-medium text-emerald-300"
+                      >
+                        {intimacyFeedback}
+                      </span>
+                    )}
+                  </div>
+                </form>
+              )}
+            </section>
 
             {/* Блок 3: Бележки (последните 2 важни влизат в „Пълен контекст“) */}
             <div className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 space-y-3.5">

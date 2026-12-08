@@ -133,6 +133,8 @@ export type TodayScenarioId =
   | 'pr_attack'
   | 'light_fatigue';
 
+export type NutritionGoal = 'recomp' | 'lean_bulk' | 'cut';
+
 export interface UserSettings {
   goal: TrainingGoalPhase;
   intervalsApiKey?: string;
@@ -140,6 +142,8 @@ export interface UserSettings {
   externalGeminiFitnessUrl?: string;
   targetWeight?: number;
   subPriorities?: CoachSubPriority[];
+  nutritionGoal?: NutritionGoal;
+  targetProteinPerKg?: number;
 }
 
 export type WorkoutEnvironment = 'gym' | 'street' | 'home';
@@ -515,14 +519,49 @@ export interface DatingProfileNote {
   source?: 'manual' | 'gemini';
 }
 
+export type DatingInteractionInitiator = 'me' | 'her' | 'mutual';
+export type DatingInteractionMeetupSuggestion = 'me' | 'her' | 'none';
+export type DatingInteractionEffortLevel = 'low' | 'balanced' | 'chasing';
+
+export interface DatingProfileInteraction {
+  id: string;
+  date: string; // YYYY-MM-DD
+  initiator: DatingInteractionInitiator;
+  suggestedMeetup: DatingInteractionMeetupSuggestion;
+  effortLevel: DatingInteractionEffortLevel;
+  note?: string;
+}
+
 export interface DatingProfile {
   id: string;
   name: string;
   stage: string;
   memoryContext: string;
+  intimacyNotes?: string;
   notes?: DatingProfileNote[];
+  interactions?: DatingProfileInteraction[];
   externalGeminiChatUrl?: string;
   updatedAt?: string;
+}
+
+export type DecisionCategory = 'dating' | 'training' | 'finance' | 'personal';
+export type DecisionMentalState =
+  | 'calm_logic'
+  | 'gut_feeling'
+  | 'emotional_impulse';
+export type DecisionReviewDays = 7 | 14 | 30;
+
+export interface DecisionLogEntry {
+  id: string;
+  date: string; // YYYY-MM-DD
+  category: DecisionCategory;
+  decision: string;
+  expectedOutcome: string;
+  mentalState: DecisionMentalState;
+  reviewDays: DecisionReviewDays;
+  reviewDate: string; // YYYY-MM-DD
+  actualOutcome?: string;
+  wasRight?: boolean;
 }
 
 export interface DiaryState {
@@ -550,6 +589,7 @@ export interface DiaryState {
   savedCoachProtocols?: SavedCoachProtocol[];
   personalWins?: PersonalWinEntry[];
   datingProfiles?: DatingProfile[];
+  decisionLogs?: DecisionLogEntry[];
 }
 
 export interface MuscleDefinition {

@@ -58,7 +58,9 @@ import {
 } from './utils/exerciseMuscleEngine';
 import {
   DEFAULT_TRAINING_GOAL,
+  sanitizeNutritionGoal,
   sanitizeSubPriorities,
+  sanitizeTargetProteinPerKg,
   sanitizeTargetWeight,
   sanitizeTrainingGoal,
 } from './utils/hiddenProgressAndEnvironment';
@@ -70,6 +72,7 @@ import type {
   DailyBiometricLog,
   DatingProfile,
   DayLog,
+  DecisionLogEntry,
   DiaryState,
   FitnessGoal,
   HevyWorkout,
@@ -77,6 +80,7 @@ import type {
   MuscleAllocationConfig,
   MuscleGainMode,
   MuscleId,
+  NutritionGoal,
   PersonalWinEntry,
   RecoveryMode,
   SavedCoachProtocol,
@@ -85,6 +89,7 @@ import type {
   TrainingGoalPhase,
   UserProfile,
 } from './types/fitness';
+import { sanitizeDecisionLogs } from './utils/decisionJournal';
 import {
   sanitizeDatingProfiles,
   sanitizeExternalGeminiUrl,
@@ -1216,6 +1221,7 @@ export default function App() {
     const existingExternalGeminiUrl =
       prevSettings.externalGeminiFitnessUrl ?? prevState.externalGeminiFitnessUrl;
     const nextSettings = {
+      ...prevSettings,
       goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
       ...(prevSettings.intervalsApiKey
         ? { intervalsApiKey: prevSettings.intervalsApiKey }
@@ -1227,8 +1233,12 @@ export default function App() {
       ...(prevSettings.targetWeight !== undefined
         ? { targetWeight: prevSettings.targetWeight }
         : {}),
-      ...(cleaned && cleaned.length > 0 ? { subPriorities: cleaned } : {}),
     };
+    if (cleaned && cleaned.length > 0) {
+      nextSettings.subPriorities = cleaned;
+    } else {
+      delete nextSettings.subPriorities;
+    }
     const nextState: DiaryState = {
       ...prevState,
       userSettings: nextSettings,
@@ -1244,19 +1254,18 @@ export default function App() {
     const existingExternalGeminiUrl =
       prevSettings.externalGeminiFitnessUrl ?? prevState.externalGeminiFitnessUrl;
     const nextSettings = {
+      ...prevSettings,
       goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
-      ...(cleanedKey ? { intervalsApiKey: cleanedKey } : {}),
       ...(existingGeminiKey ? { geminiApiKey: existingGeminiKey } : {}),
       ...(existingExternalGeminiUrl
         ? { externalGeminiFitnessUrl: existingExternalGeminiUrl }
         : {}),
-      ...(prevSettings.targetWeight !== undefined
-        ? { targetWeight: prevSettings.targetWeight }
-        : {}),
-      ...(prevSettings.subPriorities && prevSettings.subPriorities.length > 0
-        ? { subPriorities: prevSettings.subPriorities }
-        : {}),
     };
+    if (cleanedKey) {
+      nextSettings.intervalsApiKey = cleanedKey;
+    } else {
+      delete nextSettings.intervalsApiKey;
+    }
     const nextState: DiaryState = {
       ...prevState,
       userSettings: nextSettings,
@@ -1272,19 +1281,47 @@ export default function App() {
     const existingExternalGeminiUrl =
       prevSettings.externalGeminiFitnessUrl ?? prevState.externalGeminiFitnessUrl;
     const nextSettings = {
+      ...prevSettings,
       goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
-      ...(prevSettings.intervalsApiKey
-        ? { intervalsApiKey: prevSettings.intervalsApiKey }
-        : {}),
       ...(existingGeminiKey ? { geminiApiKey: existingGeminiKey } : {}),
       ...(existingExternalGeminiUrl
         ? { externalGeminiFitnessUrl: existingExternalGeminiUrl }
         : {}),
-      ...(cleaned !== undefined ? { targetWeight: cleaned } : {}),
-      ...(prevSettings.subPriorities && prevSettings.subPriorities.length > 0
-        ? { subPriorities: prevSettings.subPriorities }
-        : {}),
     };
+    if (cleaned !== undefined) {
+      nextSettings.targetWeight = cleaned;
+    } else {
+      delete nextSettings.targetWeight;
+    }
+    const nextState: DiaryState = {
+      ...prevState,
+      userSettings: nextSettings,
+    };
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleUpdateNutritionSettings(patch: {
+    nutritionGoal?: NutritionGoal;
+    targetProteinPerKg?: number;
+  }) {
+    const prevState = stateRef.current;
+    const prevSettings = prevState.userSettings ?? { goal: DEFAULT_TRAINING_GOAL };
+    const nextSettings = {
+      ...prevSettings,
+      goal: prevSettings.goal ?? DEFAULT_TRAINING_GOAL,
+    };
+    if (patch.nutritionGoal !== undefined) {
+      const cleanGoal = sanitizeNutritionGoal(patch.nutritionGoal);
+      if (cleanGoal) {
+        nextSettings.nutritionGoal = cleanGoal;
+      }
+    }
+    if (patch.targetProteinPerKg !== undefined) {
+      const cleanProt = sanitizeTargetProteinPerKg(patch.targetProteinPerKg);
+      if (cleanProt !== undefined) {
+        nextSettings.targetProteinPerKg = cleanProt;
+      }
+    }
     const nextState: DiaryState = {
       ...prevState,
       userSettings: nextSettings,
@@ -1370,6 +1407,41 @@ export default function App() {
     };
     if (!cleaned) {
       delete nextState.datingProfiles;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveDecisionLog(entry: DecisionLogEntry) {
+    const prevState = stateRef.current;
+    const existingList = prevState.decisionLogs ?? [];
+    const existsIndex = existingList.findIndex((d) => d.id === entry.id);
+    const merged =
+      existsIndex >= 0
+        ? existingList.map((d) => (d.id === entry.id ? entry : d))
+        : [entry, ...existingList];
+    const cleaned = sanitizeDecisionLogs(merged);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { decisionLogs: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.decisionLogs;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleDeleteDecisionLog(decisionId: string) {
+    const prevState = stateRef.current;
+    const remaining = (prevState.decisionLogs ?? []).filter(
+      (d) => d.id !== decisionId,
+    );
+    const cleaned = sanitizeDecisionLogs(remaining);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { decisionLogs: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.decisionLogs;
     }
     await persistFullStateWithRollback(nextState);
   }
@@ -1829,14 +1901,23 @@ export default function App() {
             trainingGoal={activeTrainingGoal}
             analysisManualWeightKg={state.analysisManualWeightKg}
             targetWeight={state.userSettings?.targetWeight}
+            userSettings={state.userSettings}
+            externalGeminiFitnessUrl={
+              state.externalGeminiFitnessUrl ??
+              state.userSettings?.externalGeminiFitnessUrl
+            }
             customExerciseMappings={state.customExerciseMappings}
             personalWins={state.personalWins ?? []}
             onAddPersonalWin={handleSavePersonalWin}
             onDeletePersonalWin={handleDeletePersonalWin}
+            decisionLogs={state.decisionLogs ?? []}
+            onSaveDecisionLog={handleSaveDecisionLog}
+            onDeleteDecisionLog={handleDeleteDecisionLog}
             onSaveCycleConfig={handleSaveSupplementCycle}
             onUpdateHabitItems={handleUpdateHabitItems}
             onSaveManualWeight={handleSaveAnalysisManualWeight}
             onSaveTargetWeight={handleUpdateTargetWeight}
+            onSaveNutritionSettings={handleUpdateNutritionSettings}
             onNavigateLocation={(loc) => navigateToLocation(loc)}
             onNavigate={(page) => navigateToPage(page)}
           />
@@ -1850,6 +1931,7 @@ export default function App() {
             bodyWeightKg={latestBodyWeightKg ?? null}
             dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
             datePrepPlan={state.datePrepPlan}
+            datingProfiles={state.datingProfiles ?? []}
             onSaveDailyLog={handleSaveDailyBiometricLog}
             onSaveDatePrepPlan={handleSaveDatePrepPlan}
           />

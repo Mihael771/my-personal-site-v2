@@ -1,12 +1,24 @@
-import { useMemo } from 'react';
-import { CalendarCheck2, Target } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  CalendarCheck2,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  ClipboardCopy,
+  ExternalLink,
+  Target,
+} from 'lucide-react';
 import type {
   DailyBiometricLog,
+  DiaryState,
   HevyWorkout,
+  PersonalWinEntry,
   UserProfile,
 } from '../../types/fitness';
-import { formatBgDate } from '../../utils/fitnessMath';
+import { formatBgDate, formatBgNumericDate } from '../../utils/fitnessMath';
+import { resolveExternalGeminiTargetUrl } from '../../utils/liveAiCoach';
 import type { AppPage } from '../../utils/navigation';
+import { generateWeeklyAudit } from '../../utils/weeklyAudit';
 import {
   computeWeeklyScorecardReport,
   type WeeklyComparisonItem,
@@ -19,6 +31,9 @@ interface WeeklyScorecardPanelProps {
   profile: UserProfile;
   todayKey: string;
   dailyStepsGoal?: number;
+  personalWins?: PersonalWinEntry[];
+  userSettings?: DiaryState['userSettings'];
+  externalGeminiFitnessUrl?: string;
   onNavigate?: (page: AppPage) => void;
   embedded?: boolean;
 }
@@ -52,6 +67,34 @@ function getDirectionArrow(direction: WeeklyComparisonItem['direction']): string
   return '—';
 }
 
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // Fallback below
+  }
+  try {
+    if (typeof document !== 'undefined') {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
+
 export function WeeklyScorecardPanel({
   dailyLogs,
   hevyWorkouts,
@@ -59,9 +102,15 @@ export function WeeklyScorecardPanel({
   profile,
   todayKey,
   dailyStepsGoal = 10000,
+  personalWins = [],
+  userSettings,
+  externalGeminiFitnessUrl,
   onNavigate,
   embedded = false,
 }: WeeklyScorecardPanelProps) {
+  const [auditCopied, setAuditCopied] = useState(false);
+  const [showAuditPreview, setShowAuditPreview] = useState(false);
+
   const report = useMemo(
     () =>
       computeWeeklyScorecardReport({
@@ -74,6 +123,35 @@ export function WeeklyScorecardPanel({
       }),
     [dailyLogs, hevyWorkouts, habitItems, profile, todayKey, dailyStepsGoal],
   );
+
+  const weeklyAudit = useMemo(
+    () =>
+      generateWeeklyAudit({
+        dailyLogs,
+        hevyWorkouts,
+        personalWins,
+        profile,
+        userSettings,
+        todayKey,
+      }),
+    [dailyLogs, hevyWorkouts, personalWins, profile, userSettings, todayKey],
+  );
+
+  const geminiTargetUrl = useMemo(
+    () =>
+      resolveExternalGeminiTargetUrl(
+        externalGeminiFitnessUrl ?? userSettings?.externalGeminiFitnessUrl,
+      ),
+    [externalGeminiFitnessUrl, userSettings?.externalGeminiFitnessUrl],
+  );
+
+  async function handleCopyWeeklyAudit() {
+    const ok = await copyTextToClipboard(weeklyAudit.clipboardText);
+    if (ok) {
+      setAuditCopied(true);
+      window.setTimeout(() => setAuditCopied(false), 2600);
+    }
+  }
 
   const gaugeRadius = 54;
   const gaugeCircumference = 2 * Math.PI * gaugeRadius;
@@ -121,7 +199,7 @@ export function WeeklyScorecardPanel({
             </h1>
           )}
           <p className="mt-1 max-w-2xl text-xs sm:text-sm text-slate-400">
-            Сравнение на последните 7 приключени дни (от вчера назад, без днешния незавършен ден) спрямо предходната седмица по 6 ключови показателя.
+            Сравнение на последните 7 приключени дни (от вчера назад, без днешния незавършен ден) спрямо предходната седмица по ключови показатели и Авто-Одит.
           </p>
         </div>
 
@@ -142,6 +220,240 @@ export function WeeklyScorecardPanel({
               Към Интелигентен треньор
             </button>
           </div>
+        )}
+      </div>
+
+      {/* Компактна карта: Седмичен „Авто-Одит“ (0 API) с бутон за копиране към Gemini Pro */}
+      <div
+        data-testid="weekly-auto-audit-card"
+        className="mt-5 rounded-2xl border border-white/12 bg-[#0F141F] p-4 sm:p-5"
+      >
+        <div className="flex flex-col gap-3 border-b border-white/10 pb-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px] font-medium text-slate-400">
+              <span>Седмичен „Авто-Одит“ · 0 API</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono tabular-nums text-slate-300">
+                {formatBgNumericDate(weeklyAudit.current.startDate)} –{' '}
+                {formatBgNumericDate(weeklyAudit.current.endDate)} vs предх. 7 д.
+              </span>
+            </div>
+            <h3 className="mt-0.5 font-display text-base font-bold text-white">
+              📋 Сравнителен седмичен отчет за Gemini Pro
+            </h3>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="copy-weekly-audit-btn"
+              onClick={() => void handleCopyWeeklyAudit()}
+              className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-semibold transition-all whitespace-nowrap cursor-pointer ${
+                auditCopied
+                  ? 'bg-emerald-500 text-slate-950'
+                  : 'bg-[var(--accent)] text-[var(--accent-contrast)] hover:opacity-90'
+              }`}
+            >
+              {auditCopied ? (
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ClipboardCopy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+              <span>
+                {auditCopied ? 'Отчетът е копиран ✓' : 'Копирай седмичния отчет'}
+              </span>
+            </button>
+
+            <a
+              href={geminiTargetUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-white/15 bg-[#141B27] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap"
+            >
+              <span>Gemini Pro</span>
+              <ExternalLink className="h-3 w-3" aria-hidden="true" />
+            </a>
+
+            <button
+              type="button"
+              data-testid="toggle-weekly-audit-preview-btn"
+              onClick={() => setShowAuditPreview((prev) => !prev)}
+              aria-expanded={showAuditPreview}
+              className="inline-flex h-9 items-center gap-1 rounded-lg border border-white/10 bg-white/[0.03] px-2.5 text-xs font-medium text-slate-300 transition-colors hover:bg-white/[0.07] hover:text-white whitespace-nowrap cursor-pointer"
+            >
+              <span>{showAuditPreview ? 'Скрий' : 'Преглед'}</span>
+              {showAuditPreview ? (
+                <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+              ) : (
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </button>
+          </div>
+        </div>
+
+        {/* 6 компактни сравнителни показателя */}
+        <div className="mt-3.5 grid grid-cols-2 gap-2.5 md:grid-cols-3 xl:grid-cols-6">
+          {/* 1. Тренировки и обем */}
+          <div className="rounded-xl border border-white/8 bg-[#141B27] px-3 py-2.5">
+            <div className="text-[11px] text-slate-400">Тренировки & обем</div>
+            <div className="mt-1 font-mono text-sm font-bold tabular-nums text-white">
+              {weeklyAudit.current.workoutsCount} тр. ·{' '}
+              {weeklyAudit.current.totalVolumeKg.toLocaleString('bg-BG')} кг
+            </div>
+            <div
+              className={`mt-0.5 font-mono text-[10px] tabular-nums ${
+                weeklyAudit.deltas.volumeDeltaKg > 0
+                  ? 'text-emerald-400'
+                  : weeklyAudit.deltas.volumeDeltaKg < 0
+                    ? 'text-amber-300'
+                    : 'text-slate-400'
+              }`}
+            >
+              {weeklyAudit.deltas.workoutsDelta >= 0 ? '+' : ''}
+              {weeklyAudit.deltas.workoutsDelta} тр. ·{' '}
+              {weeklyAudit.deltas.volumeDeltaPct !== null
+                ? `${weeklyAudit.deltas.volumeDeltaPct >= 0 ? '+' : ''}${weeklyAudit.deltas.volumeDeltaPct.toFixed(1)}%`
+                : `${weeklyAudit.deltas.volumeDeltaKg >= 0 ? '+' : ''}${weeklyAudit.deltas.volumeDeltaKg} кг`}
+            </div>
+          </div>
+
+          {/* 2. Среден сън */}
+          <div className="rounded-xl border border-white/8 bg-[#141B27] px-3 py-2.5">
+            <div className="text-[11px] text-slate-400">Среден сън</div>
+            <div className="mt-1 font-mono text-sm font-bold tabular-nums text-white">
+              {weeklyAudit.current.avgSleepHours !== null
+                ? `${weeklyAudit.current.avgSleepHours.toFixed(1)} ч`
+                : '—'}
+            </div>
+            <div
+              className={`mt-0.5 font-mono text-[10px] tabular-nums ${
+                (weeklyAudit.deltas.sleepDeltaHours ?? 0) > 0.05
+                  ? 'text-emerald-400'
+                  : (weeklyAudit.deltas.sleepDeltaHours ?? 0) < -0.15
+                    ? 'text-rose-400'
+                    : 'text-slate-400'
+              }`}
+            >
+              {weeklyAudit.deltas.sleepDeltaHours !== null
+                ? `${weeklyAudit.deltas.sleepDeltaHours >= 0 ? '+' : ''}${weeklyAudit.deltas.sleepDeltaHours.toFixed(1)} ч vs предх.`
+                : 'Няма база предх. 7д'}
+            </div>
+          </div>
+
+          {/* 3. Среден HRV и RHR */}
+          <div className="rounded-xl border border-white/8 bg-[#141B27] px-3 py-2.5">
+            <div className="text-[11px] text-slate-400">HRV / RHR</div>
+            <div className="mt-1 font-mono text-sm font-bold tabular-nums text-white">
+              {weeklyAudit.current.avgHrvMs !== null
+                ? `${weeklyAudit.current.avgHrvMs.toFixed(0)} ms`
+                : '—'}{' '}
+              /{' '}
+              {weeklyAudit.current.avgRhrBpm !== null
+                ? `${weeklyAudit.current.avgRhrBpm.toFixed(0)} bpm`
+                : '—'}
+            </div>
+            <div className="mt-0.5 font-mono text-[10px] tabular-nums text-slate-400">
+              {weeklyAudit.deltas.hrvDeltaMs !== null
+                ? `HRV ${weeklyAudit.deltas.hrvDeltaMs >= 0 ? '+' : ''}${weeklyAudit.deltas.hrvDeltaMs.toFixed(1)}`
+                : 'HRV —'}
+              {' · '}
+              {weeklyAudit.deltas.rhrDeltaBpm !== null
+                ? `RHR ${weeklyAudit.deltas.rhrDeltaBpm >= 0 ? '+' : ''}${weeklyAudit.deltas.rhrDeltaBpm.toFixed(1)}`
+                : 'RHR —'}
+            </div>
+          </div>
+
+          {/* 4. % Дни без пороци */}
+          <div className="rounded-xl border border-white/8 bg-[#141B27] px-3 py-2.5">
+            <div className="text-[11px] text-slate-400">Дни без пороци</div>
+            <div
+              className={`mt-1 font-mono text-sm font-bold tabular-nums ${
+                (weeklyAudit.current.viceFreePct ?? 0) >= 85
+                  ? 'text-emerald-400'
+                  : (weeklyAudit.current.viceFreePct ?? 100) < 60
+                    ? 'text-rose-400'
+                    : 'text-white'
+              }`}
+            >
+              {weeklyAudit.current.viceFreePct !== null
+                ? `${weeklyAudit.current.viceFreePct}%`
+                : '—'}
+              {weeklyAudit.current.loggedHabitDays > 0 && (
+                <span className="ml-1 text-[11px] font-normal text-slate-400">
+                  ({weeklyAudit.current.viceFreeDays}/{weeklyAudit.current.loggedHabitDays})
+                </span>
+              )}
+            </div>
+            <div
+              className={`mt-0.5 font-mono text-[10px] tabular-nums ${
+                (weeklyAudit.deltas.viceFreePctDelta ?? 0) > 0
+                  ? 'text-emerald-400'
+                  : (weeklyAudit.deltas.viceFreePctDelta ?? 0) < 0
+                    ? 'text-rose-400'
+                    : 'text-slate-400'
+              }`}
+            >
+              {weeklyAudit.deltas.viceFreePctDelta !== null
+                ? `${weeklyAudit.deltas.viceFreePctDelta >= 0 ? '+' : ''}${weeklyAudit.deltas.viceFreePctDelta}% vs предх.`
+                : 'Няма предх. база'}
+            </div>
+          </div>
+
+          {/* 5. Най-чест саботьор */}
+          <div className="rounded-xl border border-white/8 bg-[#141B27] px-3 py-2.5">
+            <div className="text-[11px] text-slate-400">Най-чест саботьор</div>
+            <div
+              className={`mt-1 truncate text-xs font-bold ${
+                weeklyAudit.current.topSaboteur
+                  ? 'text-amber-300'
+                  : 'text-emerald-400'
+              }`}
+              title={weeklyAudit.current.topSaboteur?.label ?? 'Няма'}
+            >
+              {weeklyAudit.current.topSaboteur
+                ? weeklyAudit.current.topSaboteur.label
+                : weeklyAudit.current.loggedHabitDays > 0
+                  ? 'Няма (чисто)'
+                  : '—'}
+            </div>
+            <div className="mt-0.5 font-mono text-[10px] tabular-nums text-slate-400">
+              {weeklyAudit.current.topSaboteur
+                ? `${weeklyAudit.current.topSaboteur.count}× за 7 дни`
+                : weeklyAudit.previous.topSaboteur
+                  ? `Предх.: ${weeklyAudit.previous.topSaboteur.label}`
+                  : '0 отбелязани пороци'}
+            </div>
+          </div>
+
+          {/* 6. Лични победи */}
+          <div className="rounded-xl border border-white/8 bg-[#141B27] px-3 py-2.5">
+            <div className="text-[11px] text-slate-400">Лични победи</div>
+            <div className="mt-1 font-mono text-sm font-bold tabular-nums text-white">
+              {weeklyAudit.current.personalWins.length}{' '}
+              <span className="text-[11px] font-normal text-slate-400">
+                ({weeklyAudit.deltas.personalWinsDelta >= 0 ? '+' : ''}
+                {weeklyAudit.deltas.personalWinsDelta})
+              </span>
+            </div>
+            <div
+              className="mt-0.5 truncate text-[10px] text-slate-400"
+              title={weeklyAudit.current.personalWins[0]?.text ?? ''}
+            >
+              {weeklyAudit.current.personalWins[0]
+                ? weeklyAudit.current.personalWins[0].text
+                : 'Запиши долу в Моментум'}
+            </div>
+          </div>
+        </div>
+
+        {/* Разгъваем преглед на точния текст за Gemini Pro */}
+        {showAuditPreview && (
+          <pre
+            data-testid="weekly-audit-preview-text"
+            className="mt-3.5 max-h-60 overflow-y-auto whitespace-pre-wrap rounded-xl border border-white/10 bg-[#0A0E16] p-3.5 font-mono text-[11px] leading-relaxed text-slate-200"
+          >
+            {weeklyAudit.clipboardText}
+          </pre>
         )}
       </div>
 

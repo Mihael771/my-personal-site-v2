@@ -34,6 +34,7 @@ import {
   sanitizeOptionalAnalysisWeight,
   sanitizeSupplementCyclesMap,
 } from './dailyLogs';
+import { sanitizeDecisionLogs } from './decisionJournal';
 import { sanitizeCustomExerciseMappings } from './exerciseMuscleEngine';
 import { sanitizeUserSettings } from './hiddenProgressAndEnvironment';
 import { sanitizeHevyWorkoutsArray } from './hevyParser';
@@ -2225,6 +2226,7 @@ export function parseDiaryPayload(rawText: string): {
       sanitizeExternalGeminiUrl(candidate.externalGeminiFitnessUrl) ??
       sanitizeExternalGeminiUrl(rawUserSettings?.externalGeminiFitnessUrl);
     const datingProfiles = sanitizeDatingProfiles(candidate.datingProfiles);
+    const decisionLogs = sanitizeDecisionLogs(candidate.decisionLogs);
 
     return {
       ok: true,
@@ -2252,6 +2254,7 @@ export function parseDiaryPayload(rawText: string): {
         ...(savedCoachProtocols !== undefined ? { savedCoachProtocols } : {}),
         ...(personalWins !== undefined ? { personalWins } : {}),
         ...(datingProfiles !== undefined ? { datingProfiles } : {}),
+        ...(decisionLogs !== undefined ? { decisionLogs } : {}),
       },
     };
   } catch {

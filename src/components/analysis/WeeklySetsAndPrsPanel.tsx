@@ -3,11 +3,13 @@ import { Plus, Trash2 } from 'lucide-react';
 import type {
   CustomExerciseMappings,
   DailyBiometricLog,
+  DecisionLogEntry,
   HevyWorkout,
   PersonalWinCategory,
   PersonalWinEntry,
   UserProfile,
 } from '../../types/fitness';
+import { computeDecisionJournalReport } from '../../utils/decisionJournal';
 import { computeDetailedWeeklyEffectiveVolume } from '../../utils/exerciseMuscleEngine';
 import {
   diffCalendarDays,
@@ -21,6 +23,7 @@ import {
   computePersonalMomentumReport,
   createPersonalWinEntry,
 } from '../../utils/personalMomentumEngine';
+import { DecisionJournalPanel } from './DecisionJournalPanel';
 
 interface WeeklySetsAndPrsPanelProps {
   hevyWorkouts: HevyWorkout[];
@@ -31,6 +34,9 @@ interface WeeklySetsAndPrsPanelProps {
   personalWins?: PersonalWinEntry[];
   onAddPersonalWin?: (win: PersonalWinEntry) => Promise<void>;
   onDeletePersonalWin?: (winId: string) => Promise<void>;
+  decisionLogs?: DecisionLogEntry[];
+  onSaveDecisionLog?: (entry: DecisionLogEntry) => Promise<void>;
+  onDeleteDecisionLog?: (decisionId: string) => Promise<void>;
 }
 
 export function WeeklySetsAndPrsPanel({
@@ -42,13 +48,22 @@ export function WeeklySetsAndPrsPanel({
   personalWins = [],
   onAddPersonalWin,
   onDeletePersonalWin,
+  decisionLogs = [],
+  onSaveDecisionLog,
+  onDeleteDecisionLog,
 }: WeeklySetsAndPrsPanelProps) {
+  const [rightPanelTab, setRightPanelTab] = useState<'wins' | 'decisions'>('wins');
   const [winText, setWinText] = useState('');
   const [winCategory, setWinCategory] = useState<PersonalWinCategory>('discipline');
   const [savingWin, setSavingWin] = useState(false);
   const [deletingWinId, setDeletingWinId] = useState<string | null>(null);
   const [winFeedback, setWinFeedback] = useState<string | null>(null);
   const [showAllWins, setShowAllWins] = useState(false);
+
+  const decisionSummary = useMemo(
+    () => computeDecisionJournalReport(decisionLogs, todayKey),
+    [decisionLogs, todayKey],
+  );
 
   const { startDate, endDate } = useMemo(() => {
     const yesterday = shiftDateKey(todayKey, -1);
@@ -214,18 +229,83 @@ export function WeeklySetsAndPrsPanel({
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/10 pb-3">
           <div>
             <h3 className="font-display text-base font-bold text-white">
-              Личен Моментум и Увереност
+              {rightPanelTab === 'wins'
+                ? 'Личен Моментум и Увереност'
+                : 'Дневник на решенията и интуицията'}
             </h3>
             <p className="mt-0.5 text-xs text-slate-400">
-              Рекорди от Hevy, чисти серии без пороци, силен сън/HRV и лични победи
+              {rightPanelTab === 'wins'
+                ? 'Рекорди от Hevy, чисти серии без пороци, силен сън/HRV и лични победи'
+                : 'Записвай ключови решения за 30 сек и проверявай реалната точност на преценката си'}
             </p>
           </div>
           <span className="font-mono text-xs tabular-nums text-emerald-400">
-            {momentum.weeklyPrs.length} PR седм. · {sortedWins.length}{' '}
-            {sortedWins.length === 1 ? 'победа' : 'победи'}
+            {rightPanelTab === 'wins'
+              ? `${momentum.weeklyPrs.length} PR седм. · ${sortedWins.length} ${sortedWins.length === 1 ? 'победа' : 'победи'}`
+              : decisionSummary.overall.accuracyPct !== null
+                ? `${decisionSummary.overall.accuracyPct}% точност · ${decisionSummary.totalCount} зап.`
+                : `${decisionSummary.totalCount} записа`}
           </span>
         </div>
 
+        {/* Под-табове вътре в картата: Лични победи и PR | Дневник на решенията */}
+        <div
+          role="tablist"
+          aria-label="Лични победи и дневник на решенията"
+          className="mt-3.5 grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#141B27] p-1"
+        >
+          <button
+            type="button"
+            role="tab"
+            data-testid="momentum-subtab-wins"
+            aria-selected={rightPanelTab === 'wins'}
+            onClick={() => setRightPanelTab('wins')}
+            className={`min-h-[36px] rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap truncate cursor-pointer ${
+              rightPanelTab === 'wins'
+                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
+            }`}
+          >
+            Лични победи и PR ({sortedWins.length})
+          </button>
+
+          <button
+            type="button"
+            role="tab"
+            data-testid="momentum-subtab-decisions"
+            aria-selected={rightPanelTab === 'decisions'}
+            onClick={() => setRightPanelTab('decisions')}
+            className={`inline-flex min-h-[36px] items-center justify-center gap-1.5 rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap truncate cursor-pointer ${
+              rightPanelTab === 'decisions'
+                ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
+            }`}
+          >
+            <span className="truncate">Дневник на решенията</span>
+            {decisionSummary.dueForReview.length > 0 && (
+              <span
+                data-testid="momentum-decisions-due-tab-badge"
+                className={`font-mono text-[11px] font-bold tabular-nums shrink-0 ${
+                  rightPanelTab === 'decisions'
+                    ? 'text-[var(--accent-contrast)] underline'
+                    : 'text-amber-300'
+                }`}
+              >
+                · Чака проверка ({decisionSummary.dueForReview.length})
+              </span>
+            )}
+          </button>
+        </div>
+
+        {rightPanelTab === 'decisions' ? (
+          <DecisionJournalPanel
+            decisionLogs={decisionLogs}
+            todayKey={todayKey}
+            onSaveDecisionLog={onSaveDecisionLog}
+            onDeleteDecisionLog={onDeleteDecisionLog}
+          />
+        ) : (
+          <>
         {/* Автоматично напомняне при по-нисък днешен HRV или енергия */}
         {momentum.isLowDay && momentum.resilienceReminders.length > 0 && (
           <div
@@ -504,6 +584,8 @@ export function WeeklySetsAndPrsPanel({
             </div>
           )}
         </div>
+          </>
+        )}
       </div>
     </div>
   );

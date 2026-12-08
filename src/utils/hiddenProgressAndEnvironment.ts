@@ -187,6 +187,30 @@ export function sanitizeTargetWeight(raw: unknown): number | undefined {
   return Math.round(num * 10) / 10;
 }
 
+export const DEFAULT_NUTRITION_GOAL: import('../types/fitness').NutritionGoal = 'recomp';
+export const DEFAULT_TARGET_PROTEIN_PER_KG = 2.0;
+
+export function sanitizeNutritionGoal(
+  raw: unknown,
+): import('../types/fitness').NutritionGoal | undefined {
+  if (raw === 'recomp' || raw === 'lean_bulk' || raw === 'cut') {
+    return raw;
+  }
+  return undefined;
+}
+
+export function sanitizeTargetProteinPerKg(raw: unknown): number | undefined {
+  if (raw === undefined || raw === null || raw === '') return undefined;
+  const num =
+    typeof raw === 'number'
+      ? raw
+      : typeof raw === 'string'
+        ? Number(raw.trim().replace(',', '.'))
+        : Number.NaN;
+  if (!Number.isFinite(num) || num < 1.2 || num > 3.2) return undefined;
+  return Math.round(num * 10) / 10;
+}
+
 export function sanitizeUserSettings(raw: unknown): UserSettings | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const obj = raw as {
@@ -196,6 +220,8 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | undefined {
     externalGeminiFitnessUrl?: unknown;
     targetWeight?: unknown;
     subPriorities?: unknown;
+    nutritionGoal?: unknown;
+    targetProteinPerKg?: unknown;
   };
   const goal = sanitizeTrainingGoal(obj.goal);
   const intervalsApiKey =
@@ -221,13 +247,17 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | undefined {
   }
   const targetWeight = sanitizeTargetWeight(obj.targetWeight);
   const subPriorities = sanitizeSubPriorities(obj.subPriorities);
+  const nutritionGoal = sanitizeNutritionGoal(obj.nutritionGoal);
+  const targetProteinPerKg = sanitizeTargetProteinPerKg(obj.targetProteinPerKg);
   if (
     !goal &&
     !intervalsApiKey &&
     !geminiApiKey &&
     !externalGeminiFitnessUrl &&
     targetWeight === undefined &&
-    subPriorities === undefined
+    subPriorities === undefined &&
+    nutritionGoal === undefined &&
+    targetProteinPerKg === undefined
   ) {
     return undefined;
   }
@@ -238,6 +268,8 @@ export function sanitizeUserSettings(raw: unknown): UserSettings | undefined {
     ...(externalGeminiFitnessUrl ? { externalGeminiFitnessUrl } : {}),
     ...(targetWeight !== undefined ? { targetWeight } : {}),
     ...(subPriorities !== undefined ? { subPriorities } : {}),
+    ...(nutritionGoal !== undefined ? { nutritionGoal } : {}),
+    ...(targetProteinPerKg !== undefined ? { targetProteinPerKg } : {}),
   };
 }
 
