@@ -10,7 +10,7 @@ import { defineConfig, type Plugin } from 'vite';
 const DATABASE_DIR = path.join(os.homedir(), 'Documents', 'SiteData');
 const DATABASE_FILE = path.join(DATABASE_DIR, 'database.json');
 const DOWNLOADS_DIR = path.join(os.homedir(), 'Downloads');
-const BACKUPS_DIR = path.resolve(__dirname, 'backups');
+const BACKUPS_DIR = path.join(DATABASE_DIR, 'backups');
 const MAX_BACKUP_FILES = 10;
 
 function getLocalYmd(date: Date = new Date()): string {

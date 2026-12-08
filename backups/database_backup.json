@@ -1,2 +1,0 @@
-﻿Get-Clipboard | Out-File -FilePath "database.json" -Encoding utf8
-Copy-Item -Force "database.json" "backups\database_backup.json"
