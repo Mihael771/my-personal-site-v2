@@ -270,6 +270,7 @@ export function PreDatePrimingPanel({
   return (
     <section
       data-testid="pre-date-priming-panel"
+      data-module-id="pre-date-priming"
       aria-label="3-минутна настройка Присъствие, Глас и Социална Увереност"
       className={`rounded-2xl border bg-[#0F141F] p-5 sm:p-6 ${
         isDone || doneToday ? 'border-emerald-500/40' : 'border-white/15'

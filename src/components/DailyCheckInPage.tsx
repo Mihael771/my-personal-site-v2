@@ -26,11 +26,17 @@ import {
 import type { HevyAutoSyncResult } from '../services/hevyAutoSync';
 import type {
   DailyBiometricLog,
+  EnergyRoiStatus,
   HevyWorkout,
+  MainFocusPillar,
   MorningErectionQuality,
   PerformanceStaminaLevel,
   TrainingGoalPhase,
 } from '../types/fitness';
+import {
+  ENERGY_ROI_LIST,
+  FOCUS_PILLAR_LIST,
+} from '../utils/energyRoiAndCodex';
 import {
   DEFAULT_DAILY_STEPS_GOAL,
   DEFAULT_HABIT_ITEMS,
@@ -72,6 +78,7 @@ import {
   hasTribulusInLog,
   isTribulusHabit,
 } from '../utils/testosteroneAndHabits';
+import { AntiSpiralResetBanner } from './AntiSpiralResetBanner';
 import { DailyActivityEnergyCharts } from './DailyActivityEnergyCharts';
 
 interface DailyCheckInPageProps {
@@ -90,6 +97,8 @@ interface DailyCheckInPageProps {
   onUpdateStepsGoal: (nextGoal: number) => Promise<void>;
   onSaveHevyWorkouts: (nextWorkouts: HevyWorkout[]) => Promise<void>;
   onCheckHevyDownloads?: () => Promise<HevyAutoSyncResult | null>;
+  emergencyResetActive?: boolean;
+  onToggleEmergencyReset?: (nextActive: boolean) => Promise<void> | void;
 }
 
 const FRESHNESS_LABELS: Record<number, string> = {
@@ -133,6 +142,8 @@ export function DailyCheckInPage({
   onUpdateStepsGoal,
   onSaveHevyWorkouts,
   onCheckHevyDownloads,
+  emergencyResetActive = false,
+  onToggleEmergencyReset,
 }: DailyCheckInPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -210,6 +221,15 @@ export function DailyCheckInPage({
   const [performanceStamina, setPerformanceStamina] = useState<
     PerformanceStaminaLevel | undefined
   >(undefined);
+  const [mainFocusPillar, setMainFocusPillar] = useState<
+    MainFocusPillar | undefined
+  >(undefined);
+  const [energyRoi, setEnergyRoi] = useState<EnergyRoiStatus | undefined>(
+    undefined,
+  );
+  const [codexFollowed, setCodexFollowed] = useState<boolean | undefined>(
+    undefined,
+  );
   const [clearedFields, setClearedFields] = useState<Set<string>>(() => new Set());
 
   const [backupStatus, setBackupStatus] = useState<{
@@ -333,6 +353,9 @@ export function DailyCheckInPage({
       vascularStressors,
       performanceHardness: hasSex ? performanceHardness : undefined,
       performanceStamina: hasSex ? performanceStamina : undefined,
+      mainFocusPillar,
+      energyRoi,
+      codexFollowed,
     };
     return mergeUnifiedDailyLog(baseExisting, draftEntry, cleared);
   }
@@ -352,6 +375,9 @@ export function DailyCheckInPage({
     vascularStressors,
     performanceHardness,
     performanceStamina,
+    mainFocusPillar,
+    energyRoi,
+    codexFollowed,
   });
   nonWatchFieldsRef.current = {
     caloriesStr,
@@ -368,6 +394,9 @@ export function DailyCheckInPage({
     vascularStressors,
     performanceHardness,
     performanceStamina,
+    mainFocusPillar,
+    energyRoi,
+    codexFollowed,
   };
 
   function applySyncedEntryToForm(syncedEntry: DailyBiometricLog) {
@@ -453,6 +482,9 @@ export function DailyCheckInPage({
         (liveNonWatch.sexCount ?? 0) >= 1 ? liveNonWatch.performanceHardness : undefined,
       performanceStamina:
         (liveNonWatch.sexCount ?? 0) >= 1 ? liveNonWatch.performanceStamina : undefined,
+      mainFocusPillar: liveNonWatch.mainFocusPillar,
+      energyRoi: liveNonWatch.energyRoi,
+      codexFollowed: liveNonWatch.codexFollowed,
     };
     const mergedSnapshot = mergeUnifiedDailyLog(
       syncedEntry,
@@ -520,6 +552,9 @@ export function DailyCheckInPage({
       setVascularStressors(existingEntry.vascularStressors);
       setPerformanceHardness(existingEntry.performanceHardness);
       setPerformanceStamina(existingEntry.performanceStamina);
+      setMainFocusPillar(existingEntry.mainFocusPillar);
+      setEnergyRoi(existingEntry.energyRoi);
+      setCodexFollowed(existingEntry.codexFollowed);
     } else {
       setWeightStr('');
       setSleepHoursStr('');
@@ -546,6 +581,9 @@ export function DailyCheckInPage({
       setVascularStressors(undefined);
       setPerformanceHardness(undefined);
       setPerformanceStamina(undefined);
+      setMainFocusPillar(undefined);
+      setEnergyRoi(undefined);
+      setCodexFollowed(undefined);
     }
     setClearedFields(new Set());
 
@@ -577,6 +615,9 @@ export function DailyCheckInPage({
           vascularStressors: existingEntry.vascularStressors,
           performanceHardness: existingEntry.performanceHardness,
           performanceStamina: existingEntry.performanceStamina,
+          mainFocusPillar: existingEntry.mainFocusPillar,
+          energyRoi: existingEntry.energyRoi,
+          codexFollowed: existingEntry.codexFollowed,
         }
       : {
           date: selectedDate,
@@ -690,6 +731,9 @@ export function DailyCheckInPage({
     vascularStressors,
     performanceHardness,
     performanceStamina,
+    mainFocusPillar,
+    energyRoi,
+    codexFollowed,
     clearedFields,
   ]);
 
@@ -1251,6 +1295,9 @@ export function DailyCheckInPage({
       vascularStressors,
       performanceHardness: (sexCount ?? 0) >= 1 ? performanceHardness : undefined,
       performanceStamina: (sexCount ?? 0) >= 1 ? performanceStamina : undefined,
+      mainFocusPillar,
+      energyRoi,
+      codexFollowed,
     };
 
     const mergedEntry = mergeUnifiedDailyLog(
@@ -1363,6 +1410,16 @@ export function DailyCheckInPage({
       aria-label="Дневен запис"
       className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6"
     >
+      {onToggleEmergencyReset && (
+        <AntiSpiralResetBanner
+          todayKey={todayKey}
+          active={emergencyResetActive}
+          onToggle={onToggleEmergencyReset}
+          showInactiveBar
+          registerModuleId
+        />
+      )}
+
       {/* Заглавие, индикатор за датата (по подразбиране ВЧЕРА) и 3 семпли бутона */}
       <div className="flex flex-col gap-3 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
         <div>
@@ -1610,6 +1667,7 @@ export function DailyCheckInPage({
           {/* =============================================================== */}
           <div
             data-testid="card-body-sleep"
+            data-module-id="checkin-body-sleep"
             className="rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5"
           >
             <div className="flex items-center justify-between border-b border-white/8 pb-2.5">
@@ -1782,6 +1840,7 @@ export function DailyCheckInPage({
           {/* =============================================================== */}
           <div
             data-testid="card-watch-food-movement"
+            data-module-id="checkin-nutrition-steps"
             className="rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5"
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 pb-2.5">
@@ -2119,6 +2178,7 @@ export function DailyCheckInPage({
           {/* =============================================================== */}
           <div
             data-testid="card-habits"
+            data-module-id="checkin-habits"
             className="rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5"
           >
             <div className="flex items-center justify-between border-b border-white/8 pb-2.5">
@@ -2333,6 +2393,199 @@ export function DailyCheckInPage({
                 })}
               </div>
             </div>
+
+            {/* Енергиен фокус (Energy ROI & Drain) + Личен Кодекс (1 клик) */}
+            <div
+              data-testid="checkin-energy-codex-section"
+              className="mt-4 space-y-3 border-t border-white/10 pt-3.5"
+            >
+              {/* Ред 1: Основна сфера на фокус */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Основна сфера на фокус
+                  </span>
+                  {mainFocusPillar && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMainFocusPillar(undefined);
+                        setClearedFields((prev) => {
+                          const next = new Set(prev);
+                          next.add('mainFocusPillar');
+                          return next;
+                        });
+                      }}
+                      className="text-[11px] text-slate-500 hover:text-slate-300"
+                    >
+                      Изчисти
+                    </button>
+                  )}
+                </div>
+                <div
+                  role="group"
+                  aria-label="Основна сфера на фокус"
+                  className="flex flex-wrap gap-1.5"
+                >
+                  {FOCUS_PILLAR_LIST.map((item) => {
+                    const active = mainFocusPillar === item.id;
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={active}
+                        data-testid={`checkin-focus-pillar-${item.id}`}
+                        onClick={() => {
+                          const nextVal = active ? undefined : item.id;
+                          setMainFocusPillar(nextVal);
+                          setClearedFields((prev) => {
+                            const next = new Set(prev);
+                            if (nextVal === undefined) next.add('mainFocusPillar');
+                            else next.delete('mainFocusPillar');
+                            return next;
+                          });
+                        }}
+                        className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-white font-semibold'
+                            : 'border-white/12 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        {item.shortLabel}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Ред 2: Енергиен баланс на деня */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                    Енергиен баланс (Зареди / Изцеди)
+                  </span>
+                  {energyRoi && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEnergyRoi(undefined);
+                        setClearedFields((prev) => {
+                          const next = new Set(prev);
+                          next.add('energyRoi');
+                          return next;
+                        });
+                      }}
+                      className="text-[11px] text-slate-500 hover:text-slate-300"
+                    >
+                      Изчисти
+                    </button>
+                  )}
+                </div>
+                <div
+                  role="group"
+                  aria-label="Енергиен баланс на деня"
+                  className="flex flex-wrap gap-1.5"
+                >
+                  {ENERGY_ROI_LIST.map((item) => {
+                    const active = energyRoi === item.id;
+                    const activeClass =
+                      item.id === 'charged'
+                        ? 'border-emerald-400/65 bg-emerald-950/50 text-emerald-100 font-semibold'
+                        : item.id === 'drained'
+                          ? 'border-rose-400/65 bg-rose-950/50 text-rose-100 font-semibold'
+                          : 'border-amber-400/60 bg-amber-950/40 text-amber-100 font-semibold';
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        aria-pressed={active}
+                        data-testid={`checkin-energy-roi-${item.id}`}
+                        onClick={() => {
+                          const nextVal = active ? undefined : item.id;
+                          setEnergyRoi(nextVal);
+                          setClearedFields((prev) => {
+                            const next = new Set(prev);
+                            if (nextVal === undefined) next.add('energyRoi');
+                            else next.delete('energyRoi');
+                            return next;
+                          });
+                        }}
+                        className={`inline-flex h-8 items-center rounded-lg border px-2.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? activeClass
+                            : 'border-white/12 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        {item.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Ред 3: Отметка за Личния Кодекс */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/[0.08] bg-[#121824] px-3 py-2">
+                <button
+                  type="button"
+                  role="checkbox"
+                  aria-checked={codexFollowed === true}
+                  data-testid="checkin-codex-followed-checkbox"
+                  onClick={() => {
+                    const nextVal = codexFollowed === true ? undefined : true;
+                    setCodexFollowed(nextVal);
+                    setClearedFields((prev) => {
+                      const next = new Set(prev);
+                      if (nextVal === undefined) next.add('codexFollowed');
+                      else next.delete('codexFollowed');
+                      return next;
+                    });
+                  }}
+                  className="inline-flex items-center gap-2 text-left text-xs font-semibold text-white"
+                >
+                  <span
+                    className={`flex h-4 w-4 shrink-0 items-center justify-center rounded border transition-colors ${
+                      codexFollowed === true
+                        ? 'border-emerald-400 bg-emerald-500 text-slate-950'
+                        : 'border-white/25 bg-[#0F141F]'
+                    }`}
+                  >
+                    {codexFollowed === true && (
+                      <Check className="h-3 w-3" aria-hidden="true" />
+                    )}
+                  </span>
+                  <span
+                    className={
+                      codexFollowed === true ? 'text-emerald-200' : 'text-slate-200'
+                    }
+                  >
+                    Спазих Личния Кодекс днес
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  aria-pressed={codexFollowed === false}
+                  data-testid="checkin-codex-broken-btn"
+                  onClick={() => {
+                    const nextVal = codexFollowed === false ? undefined : false;
+                    setCodexFollowed(nextVal);
+                    setClearedFields((prev) => {
+                      const next = new Set(prev);
+                      if (nextVal === undefined) next.add('codexFollowed');
+                      else next.delete('codexFollowed');
+                      return next;
+                    });
+                  }}
+                  className={`inline-flex h-7 items-center rounded-md border px-2 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                    codexFollowed === false
+                      ? 'border-rose-400/60 bg-rose-950/50 text-rose-200 font-semibold'
+                      : 'border-white/10 bg-[#141B27] text-slate-400 hover:border-rose-400/35 hover:text-rose-200'
+                  }`}
+                >
+                  Нарушен
+                </button>
+              </div>
+            </div>
           </div>
 
           {/* =============================================================== */}
@@ -2340,6 +2593,7 @@ export function DailyCheckInPage({
           {/* =============================================================== */}
           <div
             data-testid="card-workout-notes"
+            data-module-id="checkin-workout-notes"
             className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5"
           >
             <div>
@@ -3038,13 +3292,15 @@ export function DailyCheckInPage({
       </div>
 
       {/* SVG Графики: Дневни крачки и Приети vs Изгорени калории (TDEE) */}
-      <DailyActivityEnergyCharts
-        dailyLogs={dailyLogs}
-        dailyStepsGoal={effectiveStepsGoal}
-        latestWeightKg={referenceWeightForProtein?.value ?? null}
-        profileHeightCm={profileHeightCm}
-        todayKey={todayKey}
-      />
+      <div data-module-id="checkin-activity-charts">
+        <DailyActivityEnergyCharts
+          dailyLogs={dailyLogs}
+          dailyStepsGoal={effectiveStepsGoal}
+          latestWeightKg={referenceWeightForProtein?.value ?? null}
+          profileHeightCm={profileHeightCm}
+          todayKey={todayKey}
+        />
+      </div>
 
       {/* История на записаните дневни записи */}
       <div className="mt-8 rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6">

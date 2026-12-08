@@ -1,9 +1,12 @@
 import type {
   DailyBiometricLog,
+  EnergyRoiStatus,
+  MainFocusPillar,
   MaleHealthDatePrepPlan,
   MaleHealthT60Checklist,
   MorningErectionQuality,
   PerformanceStaminaLevel,
+  ProstateVascularHabits,
   RefractoryPeriodBucket,
   WatchActivityRecord,
 } from '../types/fitness';
@@ -258,6 +261,32 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
     typeof obj.preDatePrimingDone === 'boolean' ? obj.preDatePrimingDone : undefined;
   const vascularStressors =
     typeof obj.vascularStressors === 'boolean' ? obj.vascularStressors : undefined;
+  const lastNicotineTime = sanitizeOptionalTimeHm(obj.lastNicotineTime);
+  const lastCaffeineTime = sanitizeOptionalTimeHm(obj.lastCaffeineTime);
+  let prostateVascularHabits: ProstateVascularHabits | undefined;
+  if (
+    obj.prostateVascularHabits &&
+    typeof obj.prostateVascularHabits === 'object' &&
+    !Array.isArray(obj.prostateVascularHabits)
+  ) {
+    const rawHabits = obj.prostateVascularHabits as Partial<ProstateVascularHabits>;
+    const normalized: ProstateVascularHabits = {
+      breakSitting: Boolean(rawHabits.breakSitting),
+      pelvicRelaxation: Boolean(rawHabits.pelvicRelaxation),
+      electrolytesHydration: Boolean(rawHabits.electrolytesHydration),
+      nitricOxideZincFood: Boolean(rawHabits.nitricOxideZincFood),
+      noVasoconstrictors: Boolean(rawHabits.noVasoconstrictors),
+    };
+    if (
+      normalized.breakSitting ||
+      normalized.pelvicRelaxation ||
+      normalized.electrolytesHydration ||
+      normalized.nitricOxideZincFood ||
+      normalized.noVasoconstrictors
+    ) {
+      prostateVascularHabits = normalized;
+    }
+  }
   const performanceHardnessRaw = hasSex
     ? clampOptionalNum(obj.performanceHardness, 1, 5, 0)
     : undefined;
@@ -280,6 +309,25 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
       obj.refractoryPeriod === 'over_45m')
       ? obj.refractoryPeriod
       : undefined;
+  const emergencyResetActive =
+    typeof obj.emergencyResetActive === 'boolean'
+      ? obj.emergencyResetActive
+      : undefined;
+  const mainFocusPillar: MainFocusPillar | undefined =
+    obj.mainFocusPillar === 'training' ||
+    obj.mainFocusPillar === 'study_projects' ||
+    obj.mainFocusPillar === 'social_dating' ||
+    obj.mainFocusPillar === 'errands_work'
+      ? obj.mainFocusPillar
+      : undefined;
+  const energyRoi: EnergyRoiStatus | undefined =
+    obj.energyRoi === 'charged' ||
+    obj.energyRoi === 'neutral' ||
+    obj.energyRoi === 'drained'
+      ? obj.energyRoi
+      : undefined;
+  const codexFollowed =
+    typeof obj.codexFollowed === 'boolean' ? obj.codexFollowed : undefined;
 
   return {
     date: obj.date,
@@ -313,9 +361,16 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
     ...(pelvicFloorDone !== undefined ? { pelvicFloorDone } : {}),
     ...(preDatePrimingDone !== undefined ? { preDatePrimingDone } : {}),
     ...(vascularStressors !== undefined ? { vascularStressors } : {}),
+    ...(lastNicotineTime !== undefined ? { lastNicotineTime } : {}),
+    ...(lastCaffeineTime !== undefined ? { lastCaffeineTime } : {}),
+    ...(prostateVascularHabits !== undefined ? { prostateVascularHabits } : {}),
     ...(performanceHardness !== undefined ? { performanceHardness } : {}),
     ...(performanceStamina !== undefined ? { performanceStamina } : {}),
     ...(refractoryPeriod !== undefined ? { refractoryPeriod } : {}),
+    ...(emergencyResetActive !== undefined ? { emergencyResetActive } : {}),
+    ...(mainFocusPillar !== undefined ? { mainFocusPillar } : {}),
+    ...(energyRoi !== undefined ? { energyRoi } : {}),
+    ...(codexFollowed !== undefined ? { codexFollowed } : {}),
     ...(typeof obj.watchSyncedAt === 'string' && obj.watchSyncedAt.trim()
       ? { watchSyncedAt: obj.watchSyncedAt.trim() }
       : {}),
@@ -996,9 +1051,16 @@ type OptionalDailyLogField =
   | 'pelvicFloorDone'
   | 'preDatePrimingDone'
   | 'vascularStressors'
+  | 'lastNicotineTime'
+  | 'lastCaffeineTime'
+  | 'prostateVascularHabits'
   | 'performanceHardness'
   | 'performanceStamina'
   | 'refractoryPeriod'
+  | 'emergencyResetActive'
+  | 'mainFocusPillar'
+  | 'energyRoi'
+  | 'codexFollowed'
   | 'watchSyncedAt';
 
 export function mergeUnifiedDailyLog(
@@ -1059,9 +1121,16 @@ export function mergeUnifiedDailyLog(
     pelvicFloorDone: pick('pelvicFloorDone'),
     preDatePrimingDone: pick('preDatePrimingDone'),
     vascularStressors: pick('vascularStressors'),
+    lastNicotineTime: pick('lastNicotineTime'),
+    lastCaffeineTime: pick('lastCaffeineTime'),
+    prostateVascularHabits: pick('prostateVascularHabits'),
     performanceHardness: hasSex ? pick('performanceHardness') : undefined,
     performanceStamina: hasSex ? pick('performanceStamina') : undefined,
     refractoryPeriod: hasMultipleSex ? pick('refractoryPeriod') : undefined,
+    emergencyResetActive: pick('emergencyResetActive'),
+    mainFocusPillar: pick('mainFocusPillar'),
+    energyRoi: pick('energyRoi'),
+    codexFollowed: pick('codexFollowed'),
     watchSyncedAt: pick('watchSyncedAt'),
   };
 }

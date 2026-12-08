@@ -151,6 +151,7 @@ export function DateBlueprintPlannerCard() {
   return (
     <section
       data-testid="date-blueprint-planner-card"
+      data-module-id="date-blueprint-planner"
       aria-label="Генератор на сценарии за срещи"
       className="mt-5 rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
     >

@@ -226,6 +226,7 @@ export function WeeklyScorecardPanel({
       {/* Компактна карта: Седмичен „Авто-Одит“ (0 API) с бутон за копиране към Gemini Pro */}
       <div
         data-testid="weekly-auto-audit-card"
+        data-module-id="weekly-auto-audit"
         className="mt-5 rounded-2xl border border-white/12 bg-[#0F141F] p-4 sm:p-5"
       >
         <div className="flex flex-col gap-3 border-b border-white/10 pb-3.5 sm:flex-row sm:items-center sm:justify-between">

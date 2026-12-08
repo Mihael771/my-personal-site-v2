@@ -13,6 +13,7 @@ import {
   Eye,
   EyeOff,
   Globe,
+  HeartPulse,
   KeyRound,
   Link2,
   Loader2,
@@ -55,6 +56,14 @@ import {
 } from '../utils/liveAiCoach';
 import { DateBlueprintPlannerCard } from './DateBlueprintPlannerCard';
 import { DatingProfilesPanel } from './DatingProfilesPanel';
+import type { ModuleFocusRequest } from '../utils/moduleSearchIndex';
+import { DEFAULT_PROSTATE_ERECTION_QUESTION } from '../utils/prostateVascular';
+
+export interface LiveCoachPendingPrompt {
+  mode: LiveAiCoachMode;
+  question: string;
+  seq: number;
+}
 
 interface LiveCoachPageProps {
   dailyLogs: DailyBiometricLog[];
@@ -69,6 +78,9 @@ interface LiveCoachPageProps {
   onDeleteProtocol: (protocolId: string) => Promise<void>;
   onSaveDatingProfile: (profile: DatingProfile) => Promise<void>;
   onDeleteDatingProfile: (profileId: string) => Promise<void>;
+  moduleFocusRequest?: ModuleFocusRequest | null;
+  pendingPrompt?: LiveCoachPendingPrompt | null;
+  onConsumePendingPrompt?: () => void;
 }
 
 interface ChatTurn {
@@ -314,11 +326,37 @@ export function LiveCoachPage({
   onDeleteProtocol,
   onSaveDatingProfile,
   onDeleteDatingProfile,
+  moduleFocusRequest,
+  pendingPrompt,
+  onConsumePendingPrompt,
 }: LiveCoachPageProps) {
-  const [activeMode, setActiveMode] = useState<LiveAiCoachMode>('training');
-  const [activeView, setActiveView] = useState<'chat' | 'dating' | 'saved'>('chat');
+  const [activeMode, setActiveMode] = useState<LiveAiCoachMode>(
+    pendingPrompt?.mode ?? 'training',
+  );
+  const [activeView, setActiveView] = useState<'chat' | 'dating' | 'saved'>(
+    pendingPrompt ? 'chat' : (moduleFocusRequest?.subAction?.liveCoachView ?? 'chat'),
+  );
+  const lastConsumedPromptSeqRef = useRef<number>(0);
 
-  const [apiPanelOpen, setApiPanelOpen] = useState(false);
+  const [apiPanelOpen, setApiPanelOpen] = useState(
+    Boolean(moduleFocusRequest?.subAction?.openApiPanel),
+  );
+  const [flagsRadarExpandSeq, setFlagsRadarExpandSeq] = useState(
+    moduleFocusRequest?.subAction?.openFlagsRadar ? 1 : 0,
+  );
+
+  useEffect(() => {
+    if (!moduleFocusRequest?.seq || !moduleFocusRequest.subAction) return;
+    if (moduleFocusRequest.subAction.liveCoachView) {
+      setActiveView(moduleFocusRequest.subAction.liveCoachView);
+    }
+    if (moduleFocusRequest.subAction.openApiPanel) {
+      setApiPanelOpen(true);
+    }
+    if (moduleFocusRequest.subAction.openFlagsRadar) {
+      setFlagsRadarExpandSeq((prev) => prev + 1);
+    }
+  }, [moduleFocusRequest?.seq, moduleFocusRequest?.subAction]);
   const [apiKeyDraft, setApiKeyDraft] = useState(geminiApiKey);
   const [showKeyValue, setShowKeyValue] = useState(false);
   const [apiKeySaving, setApiKeySaving] = useState(false);
@@ -696,17 +734,26 @@ export function LiveCoachPage({
     setRpmLimitDraft(String(updated.rpmLimit));
   }
 
-  async function sendQuestion(rawQuestion: string) {
+  async function sendQuestion(
+    rawQuestion: string,
+    modeOverride?: LiveAiCoachMode,
+  ) {
     const cleanQuestion = rawQuestion.trim();
+    const targetMode = modeOverride ?? activeMode;
     if (!cleanQuestion || isLoading || isCooldownActive) return;
 
+    if (modeOverride && modeOverride !== activeMode) {
+      setActiveMode(modeOverride);
+    }
+
     if (!hasApiKey) {
+      setActiveView('chat');
       setQuestionInput(cleanQuestion);
       setApiPanelOpen(true);
       setErrorInfo({
         title: 'Липсва Gemini API ключ',
         message:
-          'Въведи своя безплатен Gemini API ключ от бутона „API Ключ / Настройки“ горе, за да изпратиш въпроса.',
+          'Въведи своя безплатен Gemini API ключ от бутона „API Ключ / Настройки“ горе или натисни „Отвори в Gemini Pro (0 API)“, за да изпратиш въпроса с реалните ти данни.',
       });
       return;
     }
@@ -723,7 +770,7 @@ export function LiveCoachPage({
     const userTurn: ChatTurn = {
       id: userTurnId,
       role: 'user',
-      mode: activeMode,
+      mode: targetMode,
       text: cleanQuestion,
       timestampHm: getCurrentTimeHm(),
     };
@@ -742,7 +789,7 @@ export function LiveCoachPage({
     try {
       const result = await askLiveAiCoach({
         apiKey: geminiApiKey.trim(),
-        mode: activeMode,
+        mode: targetMode,
         question: cleanQuestion,
         history: historyForApi,
         dailyLogs: includeBiometrics ? dailyLogs : [],
@@ -754,7 +801,7 @@ export function LiveCoachPage({
       const assistantTurn: ChatTurn = {
         id: `model_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         role: 'model',
-        mode: activeMode,
+        mode: targetMode,
         text: result.answer,
         question: cleanQuestion,
         sources: result.sources,
@@ -801,6 +848,20 @@ export function LiveCoachPage({
       setIsLoading(false);
     }
   }
+
+  const sendQuestionRef = useRef(sendQuestion);
+  sendQuestionRef.current = sendQuestion;
+
+  useEffect(() => {
+    if (!pendingPrompt || pendingPrompt.seq === lastConsumedPromptSeqRef.current) {
+      return;
+    }
+    lastConsumedPromptSeqRef.current = pendingPrompt.seq;
+    setActiveView('chat');
+    setActiveMode(pendingPrompt.mode);
+    onConsumePendingPrompt?.();
+    void sendQuestionRef.current(pendingPrompt.question, pendingPrompt.mode);
+  }, [pendingPrompt, onConsumePendingPrompt]);
 
   function handleStopGeneration() {
     abortControllerRef.current?.abort();
@@ -935,6 +996,7 @@ export function LiveCoachPage({
       {apiPanelOpen && (
         <div
           data-testid="live-coach-api-panel"
+          data-module-id="live-coach-api-settings"
           className="mt-4 rounded-xl border border-white/12 bg-[#0F141F] p-5"
         >
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
@@ -1283,7 +1345,7 @@ export function LiveCoachPage({
 
       {/* Основна работна област: Чат на живо */}
       {activeView === 'chat' && (
-        <div className="mt-5 space-y-5">
+        <div data-module-id="live-ai-coach" className="mt-5 space-y-5">
           {/* Бързи стартови въпроси според активния режим */}
           <div className="space-y-2.5">
             <div className="flex items-center justify-between text-xs text-slate-400">
@@ -1572,6 +1634,22 @@ export function LiveCoachPage({
               onSubmit={handleFormSubmit}
               className="border-t border-white/10 p-3 sm:p-4 space-y-3"
             >
+              {/* Бърз промпт над текстовото поле */}
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="live-coach-quick-erection-prompt-btn"
+                  disabled={isLoading || isCooldownActive}
+                  onClick={() =>
+                    void sendQuestion(DEFAULT_PROSTATE_ERECTION_QUESTION, 'lover')
+                  }
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-rose-400/35 bg-rose-500/10 px-3 py-1 text-[11px] font-semibold text-rose-200 transition-colors hover:border-rose-300/60 hover:bg-rose-500/20 hover:text-white disabled:opacity-45"
+                >
+                  <HeartPulse className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>План за максимална ерекция &amp; кръвоток днес</span>
+                </button>
+              </div>
+
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
                 <textarea
                   ref={textareaRef}
@@ -1716,6 +1794,7 @@ export function LiveCoachPage({
             dailyLogs={dailyLogs}
             onSaveProfile={onSaveDatingProfile}
             onDeleteProfile={onDeleteDatingProfile}
+            expandFlagsRadarSeq={flagsRadarExpandSeq}
           />
           <DateBlueprintPlannerCard />
         </>
@@ -1723,7 +1802,7 @@ export function LiveCoachPage({
 
       {/* Под-таб: Запазени протоколи */}
       {activeView === 'saved' && (
-        <div className="mt-5 space-y-4">
+        <div data-module-id="live-coach-saved-protocols" className="mt-5 space-y-4">
           <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#0F141F] p-4">
             <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
               <div className="relative flex-1 max-w-md">

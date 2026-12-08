@@ -186,6 +186,56 @@ a:focus-visible,
   animation: tooltipPopIn 150ms cubic-bezier(0.16, 1, 0.3, 1) both;
 }
 
+/* 2-second glowing highlight ring when jumping to a module from the left legend */
+@keyframes moduleLegendPulse {
+  0% {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 0 0 6px var(--accent-soft),
+      0 0 24px var(--accent-border);
+  }
+  70% {
+    box-shadow:
+      0 0 0 2px var(--accent),
+      0 0 0 5px var(--accent-soft),
+      0 0 18px var(--accent-border);
+  }
+  100% {
+    box-shadow:
+      0 0 0 0px transparent,
+      0 0 0 0px transparent,
+      0 0 0px transparent;
+  }
+}
+
+.module-legend-highlight {
+  position: relative;
+  border-radius: 1rem;
+  animation: moduleLegendPulse 2000ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.legend-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(148, 163, 184, 0.25) transparent;
+}
+
+.legend-scroll::-webkit-scrollbar {
+  width: 5px;
+}
+
+.legend-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.legend-scroll::-webkit-scrollbar-thumb {
+  background-color: rgba(148, 163, 184, 0.25);
+  border-radius: 9999px;
+}
+
+.legend-scroll::-webkit-scrollbar-thumb:hover {
+  background-color: rgba(148, 163, 184, 0.45);
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,
@@ -193,5 +243,10 @@ a:focus-visible,
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+
+  .module-legend-highlight {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
   }
 }

@@ -6,6 +6,7 @@ import type {
   DiaryState,
   HevyWorkout,
   NutritionGoal,
+  PersonalCodexRule,
   PersonalWinEntry,
   SupplementCycleConfig,
   TrainingGoalPhase,
@@ -22,6 +23,7 @@ import {
   type AppPage,
   type NavLocation,
 } from '../utils/navigation';
+import type { ModuleFocusRequest } from '../utils/moduleSearchIndex';
 import { AcwrLoadTab } from './analysis/AcwrLoadTab';
 import { AdaptiveNutritionCalculatorCard } from './analysis/AdaptiveNutritionCalculatorCard';
 import { BeatTheLogTab } from './analysis/BeatTheLogTab';
@@ -39,6 +41,8 @@ import { SleepCoachingChronotypeCard } from './analysis/SleepCoachingChronotypeC
 import { StrengthStandardsTab } from './analysis/StrengthStandardsTab';
 import { SupplementCyclingTab } from './analysis/SupplementCyclingTab';
 import { TrainingLoadAndDualStressCard } from './analysis/TrainingLoadAndDualStressCard';
+import { EnergyRoiDrainCard } from './analysis/EnergyRoiDrainCard';
+import { PersonalCodexCard } from './analysis/PersonalCodexCard';
 import { WeeklySetsAndPrsPanel } from './analysis/WeeklySetsAndPrsPanel';
 import { SleepArchitectureCard } from './coach/SleepArchitectureCard';
 import { WeeklyScorecardPanel } from './coach/WeeklyScorecardPanel';
@@ -64,6 +68,8 @@ interface AnalysisPreparationPageProps {
   decisionLogs?: DecisionLogEntry[];
   onSaveDecisionLog?: (entry: DecisionLogEntry) => Promise<void>;
   onDeleteDecisionLog?: (decisionId: string) => Promise<void>;
+  personalCodex?: PersonalCodexRule[];
+  onSavePersonalCodex?: (nextRules: PersonalCodexRule[]) => Promise<void>;
   onSaveCycleConfig: (config: SupplementCycleConfig) => Promise<void>;
   onUpdateHabitItems: (nextHabits: string[]) => Promise<void>;
   onSaveManualWeight: (weightKg: number | undefined) => Promise<void>;
@@ -74,6 +80,7 @@ interface AnalysisPreparationPageProps {
   }) => Promise<void>;
   onNavigateLocation: (location: NavLocation) => void;
   onNavigate?: (page: AppPage) => void;
+  moduleFocusRequest?: ModuleFocusRequest | null;
 }
 
 const AUXILIARY_TAB_LABELS: Partial<Record<AnalysisHubSubTab, string>> = {
@@ -104,12 +111,15 @@ export function AnalysisPreparationPage({
   decisionLogs = [],
   onSaveDecisionLog,
   onDeleteDecisionLog,
+  personalCodex = [],
+  onSavePersonalCodex,
   onSaveCycleConfig,
   onUpdateHabitItems,
   onSaveManualWeight,
   onSaveTargetWeight,
   onSaveNutritionSettings,
   onNavigateLocation,
+  moduleFocusRequest,
 }: AnalysisPreparationPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -209,7 +219,11 @@ export function AnalysisPreparationPage({
       <div className="mt-6">
         {/* 3.1 ⚖️ Сила, Бокс и Категория */}
         {activeSubTab === 'strength-boxing' && (
-          <div data-testid="analysis-panel-strength-boxing" className="space-y-6">
+          <div
+            data-testid="analysis-panel-strength-boxing"
+            data-module-id="analysis-strength-boxing"
+            className="space-y-6"
+          >
             <RelativeStrengthBoxingPanel
               hevyWorkouts={hevyWorkouts}
               dailyLogs={dailyLogs}
@@ -231,15 +245,19 @@ export function AnalysisPreparationPage({
         {/* 3.2 ⏰ Биоритъм, Сън и Тяло */}
         {activeSubTab === 'biorhythm-body' && (
           <div data-testid="analysis-panel-biorhythm-body" className="space-y-6">
-            <HrvStatusCard dailyLogs={dailyLogs} todayKey={todayKey} />
+            <div data-module-id="analysis-hrv-timing">
+              <HrvStatusCard dailyLogs={dailyLogs} todayKey={todayKey} />
+            </div>
 
-            <SleepArchitectureCard dailyLogs={dailyLogs} todayKey={todayKey} />
+            <div data-module-id="analysis-sleep-chronotype" className="space-y-6">
+              <SleepArchitectureCard dailyLogs={dailyLogs} todayKey={todayKey} />
 
-            <SleepCoachingChronotypeCard
-              dailyLogs={dailyLogs}
-              hevyWorkouts={hevyWorkouts}
-              todayKey={todayKey}
-            />
+              <SleepCoachingChronotypeCard
+                dailyLogs={dailyLogs}
+                hevyWorkouts={hevyWorkouts}
+                todayKey={todayKey}
+              />
+            </div>
 
             <OptimalTrainingTimePanel
               hevyWorkouts={hevyWorkouts}
@@ -249,18 +267,20 @@ export function AnalysisPreparationPage({
               onNavigateToCheckin={() => onNavigateLocation({ page: 'checkin' })}
             />
 
-            <AdaptiveNutritionCalculatorCard
-              dailyLogs={dailyLogs}
-              hevyWorkouts={hevyWorkouts}
-              profile={profile}
-              todayKey={todayKey}
-              analysisManualWeightKg={analysisManualWeightKg}
-              nutritionGoal={userSettings?.nutritionGoal}
-              targetProteinPerKg={userSettings?.targetProteinPerKg}
-              onSaveNutritionSettings={
-                onSaveNutritionSettings ?? (async () => undefined)
-              }
-            />
+            <div data-module-id="analysis-adaptive-macros">
+              <AdaptiveNutritionCalculatorCard
+                dailyLogs={dailyLogs}
+                hevyWorkouts={hevyWorkouts}
+                profile={profile}
+                todayKey={todayKey}
+                analysisManualWeightKg={analysisManualWeightKg}
+                nutritionGoal={userSettings?.nutritionGoal}
+                targetProteinPerKg={userSettings?.targetProteinPerKg}
+                onSaveNutritionSettings={
+                  onSaveNutritionSettings ?? (async () => undefined)
+                }
+              />
+            </div>
 
             <BodyAndBiometricsChartsPanel
               dailyLogs={dailyLogs}
@@ -313,11 +333,13 @@ export function AnalysisPreparationPage({
 
             <EnduranceHillScoreCard dailyLogs={dailyLogs} todayKey={todayKey} />
 
-            <HypertrophyVolumeMevMrvPanel
-              hevyWorkouts={hevyWorkouts}
-              todayKey={todayKey}
-              customExerciseMappings={customExerciseMappings}
-            />
+            <div data-module-id="analysis-mev-mrv">
+              <HypertrophyVolumeMevMrvPanel
+                hevyWorkouts={hevyWorkouts}
+                todayKey={todayKey}
+                customExerciseMappings={customExerciseMappings}
+              />
+            </div>
 
             <WeeklySetsAndPrsPanel
               hevyWorkouts={hevyWorkouts}
@@ -331,13 +353,29 @@ export function AnalysisPreparationPage({
               decisionLogs={decisionLogs}
               onSaveDecisionLog={onSaveDecisionLog}
               onDeleteDecisionLog={onDeleteDecisionLog}
+              requestedRightTab={moduleFocusRequest?.subAction?.weeklyPanelTab}
+              requestSeq={moduleFocusRequest?.seq}
+            />
+
+            <EnergyRoiDrainCard
+              dailyLogs={dailyLogs}
+              onNavigateToCheckin={() => onNavigateLocation({ page: 'checkin' })}
+            />
+
+            <PersonalCodexCard
+              dailyLogs={dailyLogs}
+              rules={personalCodex}
+              onSaveRules={onSavePersonalCodex ?? (async () => undefined)}
             />
           </div>
         )}
 
         {/* 3.4 🏔️ Планина и Кардио */}
         {activeSubTab === 'mountain-cardio' && (
-          <div data-testid="analysis-panel-mountain-cardio">
+          <div
+            data-testid="analysis-panel-mountain-cardio"
+            data-module-id="analysis-mountain-cardio"
+          >
             <MountainCardioPanel
               dailyLogs={dailyLogs}
               todayKey={todayKey}
@@ -348,14 +386,18 @@ export function AnalysisPreparationPage({
 
         {/* Помощни подраздели (достъпни през „Още ▾“) */}
         {activeSubTab === 'acwr' && (
-          <AcwrLoadTab hevyWorkouts={hevyWorkouts} dailyLogs={dailyLogs} />
+          <div data-module-id="analysis-acwr-standards">
+            <AcwrLoadTab hevyWorkouts={hevyWorkouts} dailyLogs={dailyLogs} />
+          </div>
         )}
 
         {activeSubTab === 'beat-log' && (
-          <BeatTheLogTab
-            hevyWorkouts={hevyWorkouts}
-            onNavigateToHevy={() => onNavigateLocation({ page: 'hevy' })}
-          />
+          <div data-module-id="analysis-beat-log">
+            <BeatTheLogTab
+              hevyWorkouts={hevyWorkouts}
+              onNavigateToHevy={() => onNavigateLocation({ page: 'hevy' })}
+            />
+          </div>
         )}
 
         {activeSubTab === 'standards' && (
@@ -369,14 +411,16 @@ export function AnalysisPreparationPage({
         )}
 
         {activeSubTab === 'supplements' && (
-          <SupplementCyclingTab
-            habitItems={habitItems}
-            supplementCycles={supplementCycles}
-            dailyLogs={dailyLogs}
-            hevyWorkouts={hevyWorkouts}
-            onSaveCycleConfig={onSaveCycleConfig}
-            onUpdateHabitItems={onUpdateHabitItems}
-          />
+          <div data-module-id="analysis-supplements">
+            <SupplementCyclingTab
+              habitItems={habitItems}
+              supplementCycles={supplementCycles}
+              dailyLogs={dailyLogs}
+              hevyWorkouts={hevyWorkouts}
+              onSaveCycleConfig={onSaveCycleConfig}
+              onUpdateHabitItems={onUpdateHabitItems}
+            />
+          </div>
         )}
       </div>
     </section>

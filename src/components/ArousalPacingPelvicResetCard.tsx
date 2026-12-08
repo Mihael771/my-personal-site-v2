@@ -12,6 +12,7 @@ import {
 export interface ArousalPacingPelvicResetCardProps {
   doneToday: boolean;
   onCompleteSession: () => void;
+  expandSeq?: number;
 }
 
 const SESSION_DURATION_SEC = 120;
@@ -65,11 +66,18 @@ function formatClock(totalSeconds: number): string {
 export function ArousalPacingPelvicResetCard({
   doneToday,
   onCompleteSession,
+  expandSeq,
 }: ArousalPacingPelvicResetCardProps) {
-  const [expanded, setExpanded] = useState<boolean>(false);
+  const [expanded, setExpanded] = useState<boolean>(Boolean(expandSeq));
   const [running, setRunning] = useState<boolean>(false);
   const [elapsedMs, setElapsedMs] = useState<number>(0);
   const [completedNow, setCompletedNow] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (expandSeq && expandSeq > 0) {
+      setExpanded(true);
+    }
+  }, [expandSeq]);
 
   const lastTickRef = useRef<number | null>(null);
   const completionFiredRef = useRef<boolean>(false);
@@ -141,6 +149,7 @@ export function ArousalPacingPelvicResetCard({
   return (
     <section
       data-testid="arousal-pacing-pelvic-reset-card"
+      data-module-id="arousal-pacing-pelvic"
       aria-label="Протокол: Контрол на възбудата и отпускане на тазовото дъно"
       className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
     >

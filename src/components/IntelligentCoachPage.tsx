@@ -351,17 +351,19 @@ export function IntelligentCoachPage({
           </div>
 
           {/* ⚡ Body Battery (Жива батерия на енергията 0–100% + 7-дневна крива) */}
-          <BodyBatteryCard
-            dailyLogs={dailyLogs}
-            hevyWorkouts={hevyWorkouts}
-            todayKey={todayKey}
-          />
+          <div data-module-id="coach-body-battery">
+            <BodyBatteryCard
+              dailyLogs={dailyLogs}
+              hevyWorkouts={hevyWorkouts}
+              todayKey={todayKey}
+            />
+          </div>
 
-          {/* 🩺 Apple Vitals (Нощен здравен радар — 30-дневен IQR диапазон) */}
-          <AppleVitalsCard dailyLogs={dailyLogs} todayKey={todayKey} />
-
-          {/* Биометричен радар (24–48 ч. превенция при настинка / претрениране) */}
-          <BiometricRadarCard dailyLogs={dailyLogs} todayKey={todayKey} />
+          {/* 🩺 Apple Vitals & Биометричен радар (24–48 ч. превенция при настинка / претрениране) */}
+          <div data-module-id="coach-biometric-radar" className="space-y-6">
+            <AppleVitalsCard dailyLogs={dailyLogs} todayKey={todayKey} />
+            <BiometricRadarCard dailyLogs={dailyLogs} todayKey={todayKey} />
+          </div>
 
           {/* Автоматични сигнали за MEV/MRV хипертрофиен обем и Анаболен протеинов праг / защита от омазняване */}
           {(showHypertrophyReadinessSignal || showProteinReadinessSignal) && (
@@ -501,17 +503,19 @@ export function IntelligentCoachPage({
           )}
 
           {/* Многофакторен център: Гъвкава цел + Под-приоритети + Сценарии + Готовност 0–100% + Плато + Бокс/Сила */}
-          <SmartCoachReadinessHub
-            hevyWorkouts={hevyWorkouts}
-            dailyLogs={dailyLogs}
-            profile={profile}
-            customExerciseMappings={customExerciseMappings}
-            trainingGoal={trainingGoal}
-            subPriorities={subPriorities}
-            todayKey={todayKey}
-            onChangeTrainingGoal={onChangeTrainingGoal}
-            onChangeSubPriorities={onChangeSubPriorities}
-          />
+          <div data-module-id="coach-readiness-hub">
+            <SmartCoachReadinessHub
+              hevyWorkouts={hevyWorkouts}
+              dailyLogs={dailyLogs}
+              profile={profile}
+              customExerciseMappings={customExerciseMappings}
+              trainingGoal={trainingGoal}
+              subPriorities={subPriorities}
+              todayKey={todayKey}
+              onChangeTrainingGoal={onChangeTrainingGoal}
+              onChangeSubPriorities={onChangeSubPriorities}
+            />
+          </div>
 
           {/* Синергия „Аеробна база ↔ Бокс“ (седмични минути преходи/бягане) */}
           <AerobicBoxingSynergyCard
@@ -527,7 +531,10 @@ export function IntelligentCoachPage({
           />
 
           {/* SVG карта на мускулното възстановяване (72 часа) */}
-          <div className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6">
+          <div
+            data-module-id="coach-muscle-recovery"
+            className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
+          >
             <div className="mb-4 border-b border-white/10 pb-3">
               <h2 className="font-display text-base font-bold text-white">
                 🦴 Карта на мускулното възстановяване за ДНЕС ({formatBgNumericDate(todayKey)})
@@ -561,38 +568,44 @@ export function IntelligentCoachPage({
           />
 
           {/* Препоръчител на конкретни упражнения + Смяна при застой */}
-          <ExerciseRecommenderPanel
-            hevyWorkouts={hevyWorkouts}
-            dailyLogs={dailyLogs}
-            profileWeightKg={profile.weightKg}
-            todayKey={todayKey}
-            customExerciseMappings={customExerciseMappings}
-            trainingGoal={trainingGoal}
-            onOpenTechnique={setTechniqueQuery}
-          />
+          <div data-module-id="coach-exercise-recommender">
+            <ExerciseRecommenderPanel
+              hevyWorkouts={hevyWorkouts}
+              dailyLogs={dailyLogs}
+              profileWeightKg={profile.weightKg}
+              todayKey={todayKey}
+              customExerciseMappings={customExerciseMappings}
+              trainingGoal={trainingGoal}
+              onOpenTechnique={setTechniqueQuery}
+            />
+          </div>
 
           {/* Умен генератор на тренировка за днес */}
-          <CoachWorkoutGenerator
-            hevyWorkouts={hevyWorkouts}
-            dailyLogs={dailyLogs}
-            coachReport={report}
-            todayKey={todayKey}
-            customExerciseMappings={customExerciseMappings}
-            onOpenTechnique={setTechniqueQuery}
-          />
+          <div data-module-id="coach-workout-generator">
+            <CoachWorkoutGenerator
+              hevyWorkouts={hevyWorkouts}
+              dailyLogs={dailyLogs}
+              coachReport={report}
+              todayKey={todayKey}
+              customExerciseMappings={customExerciseMappings}
+              onOpenTechnique={setTechniqueQuery}
+            />
+          </div>
 
           {/* Офлайн „Попитай треньора“ */}
-          <CoachChatPanel
-            hevyWorkouts={hevyWorkouts}
-            dailyLogs={dailyLogs}
-            profile={profile}
-            coachReport={report}
-            readiness={legacyReadiness}
-            todayKey={todayKey}
-            dailyStepsGoal={dailyStepsGoal}
-            customExerciseMappings={customExerciseMappings}
-            trainingGoal={trainingGoal}
-          />
+          <div data-module-id="coach-offline-chat">
+            <CoachChatPanel
+              hevyWorkouts={hevyWorkouts}
+              dailyLogs={dailyLogs}
+              profile={profile}
+              coachReport={report}
+              readiness={legacyReadiness}
+              todayKey={todayKey}
+              dailyStepsGoal={dailyStepsGoal}
+              customExerciseMappings={customExerciseMappings}
+              trainingGoal={trainingGoal}
+            />
+          </div>
 
           {/* Приоритизирани съвети */}
           {!hasAnyData ? (
@@ -745,12 +758,14 @@ export function IntelligentCoachPage({
       {activeSubTab === 'weekly-plan' && (
         <div data-testid="coach-panel-weekly-plan" className="mt-6 space-y-6">
           {/* 7-дневна прогноза за Карлово + Зала / Лостове / Балкан */}
-          <OutdoorWeatherCard
-            hevyWorkouts={hevyWorkouts}
-            dailyLogs={dailyLogs}
-            todayKey={todayKey}
-            customExerciseMappings={customExerciseMappings}
-          />
+          <div data-module-id="coach-weekly-plan">
+            <OutdoorWeatherCard
+              hevyWorkouts={hevyWorkouts}
+              dailyLogs={dailyLogs}
+              todayKey={todayKey}
+              customExerciseMappings={customExerciseMappings}
+            />
+          </div>
 
           {/* Разпределение на тежките силови дни и бокса спрямо ACWR */}
           <div
@@ -827,12 +842,14 @@ export function IntelligentCoachPage({
           </div>
 
           {/* Автоматичен брояч до разтоварваща седмица (Auto-Deload Planner) */}
-          <AutoDeloadPlannerCard
-            hevyWorkouts={hevyWorkouts}
-            dailyLogs={dailyLogs}
-            todayKey={todayKey}
-            onOpenTechnique={setTechniqueQuery}
-          />
+          <div data-module-id="coach-deload-planner">
+            <AutoDeloadPlannerCard
+              hevyWorkouts={hevyWorkouts}
+              dailyLogs={dailyLogs}
+              todayKey={todayKey}
+              onOpenTechnique={setTechniqueQuery}
+            />
+          </div>
         </div>
       )}
 
@@ -845,12 +862,14 @@ export function IntelligentCoachPage({
           className="mt-6 space-y-6"
         >
           {/* 60-дневни автоматични корелации */}
-          <HabitDetectivePanel
-            dailyLogs={dailyLogs}
-            hevyWorkouts={hevyWorkouts}
-            todayKey={todayKey}
-            bodyWeightKg={report.latestBodyWeightKg}
-          />
+          <div data-module-id="coach-habit-detective">
+            <HabitDetectivePanel
+              dailyLogs={dailyLogs}
+              hevyWorkouts={hevyWorkouts}
+              todayKey={todayKey}
+              bodyWeightKg={report.latestBodyWeightKg}
+            />
+          </div>
 
           {/* Бабини зъби (Tribulus), Тестостерон и навици */}
           <TestosteroneAndHabitsPanel
@@ -863,15 +882,17 @@ export function IntelligentCoachPage({
           />
 
           {/* 30-дневни синхронизирани SVG писти на навиците */}
-          <HabitBodyImpactChart
-            dailyLogs={dailyLogs}
-            hevyWorkouts={hevyWorkouts}
-            habitItems={habitItems}
-            todayKey={todayKey}
-          />
+          <div data-module-id="coach-habit-tracks" className="space-y-6">
+            <HabitBodyImpactChart
+              dailyLogs={dailyLogs}
+              hevyWorkouts={hevyWorkouts}
+              habitItems={habitItems}
+              todayKey={todayKey}
+            />
 
-          {/* Открити лични закономерности */}
-          <CoachPatternsPanel patterns={discoveredPatterns} />
+            {/* Открити лични закономерности */}
+            <CoachPatternsPanel patterns={discoveredPatterns} />
+          </div>
         </div>
       )}
 
@@ -879,7 +900,10 @@ export function IntelligentCoachPage({
       {/* ПОДМЕНЮ 2.4: 🧬 Тестостерон и Анаболна среда                          */}
       {/* ===================================================================== */}
       {activeSubTab === 'testosterone-anabolic' && (
-        <div data-testid="coach-panel-testosterone-anabolic">
+        <div
+          data-testid="coach-panel-testosterone-anabolic"
+          data-module-id="coach-anabolic-env"
+        >
           <AnabolicEnvironmentPanel
             dailyLogs={dailyLogs}
             hevyWorkouts={hevyWorkouts}

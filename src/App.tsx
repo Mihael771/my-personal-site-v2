@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnalysisPreparationPage } from './components/AnalysisPreparationPage';
+import { AntiSpiralResetBanner } from './components/AntiSpiralResetBanner';
 import { BodyComparisonStage } from './components/BodyComparisonStage';
 import { DailyCheckInPage } from './components/DailyCheckInPage';
 import { DatabaseHistoryTable } from './components/DatabaseHistoryTable';
@@ -7,7 +8,10 @@ import { GoalsSection } from './components/GoalsSection';
 import { HeaderBar } from './components/HeaderBar';
 import { HevyWorkoutsPage } from './components/HevyWorkoutsPage';
 import { IntelligentCoachPage } from './components/IntelligentCoachPage';
-import { LiveCoachPage } from './components/LiveCoachPage';
+import {
+  LiveCoachPage,
+  type LiveCoachPendingPrompt,
+} from './components/LiveCoachPage';
 import { MaleHealthTabPage } from './components/MaleHealthTabPage';
 import { ManualBackupBar } from './components/ManualBackupBar';
 import { MuscleGroupCards } from './components/MuscleGroupCards';
@@ -17,7 +21,12 @@ import { ProfileSleepToolbar } from './components/ProfileSleepToolbar';
 import { SleepRecoveryAdvicePanel } from './components/SleepRecoveryAdvicePanel';
 import { WeeklyScorecardBanner } from './components/WeeklyScorecardBanner';
 import { CloudSyncModal } from './components/CloudSyncModal';
+import { FeatureLegendSidebar } from './components/FeatureLegendSidebar';
 import { OfflineStatusBanner } from './components/PWAInstallButton';
+import type {
+  LegendModuleItem,
+  ModuleFocusRequest,
+} from './utils/moduleSearchIndex';
 import {
   processHevyAutoSync,
   type HevyAutoSyncResult,
@@ -90,6 +99,7 @@ import type {
   UserProfile,
 } from './types/fitness';
 import { sanitizeDecisionLogs } from './utils/decisionJournal';
+import { sanitizePersonalCodex } from './utils/energyRoiAndCodex';
 import {
   sanitizeDatingProfiles,
   sanitizeExternalGeminiUrl,
@@ -174,9 +184,22 @@ export default function App() {
   });
   const [cloudSyncMessage, setCloudSyncMessage] = useState<string | null>(null);
 
+  const [legendMobileOpen, setLegendMobileOpen] = useState(false);
+  const [moduleFocusRequest, setModuleFocusRequest] =
+    useState<ModuleFocusRequest | null>(null);
+  const [activeLegendModuleId, setActiveLegendModuleId] = useState<string | null>(
+    null,
+  );
+  const [pendingCoachPrompt, setPendingCoachPrompt] =
+    useState<LiveCoachPendingPrompt | null>(null);
+
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const profileSaveTimerRef = useRef<number | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
+  const moduleFocusSeqRef = useRef<number>(0);
+  const coachPromptSeqRef = useRef<number>(0);
+  const moduleHighlightCleanupRef = useRef<(() => void) | null>(null);
+  const moduleScrollRetryTimersRef = useRef<number[]>([]);
   const hevyAutoSyncInFlightRef = useRef(false);
   const hevyAutoSyncToastTimerRef = useRef<number | null>(null);
 
@@ -491,6 +514,7 @@ export default function App() {
     rawLocation: NavLocation,
     scrollTargetId?: string,
     focusIfInput: boolean = false,
+    skipScrollTop: boolean = false,
   ) {
     const next = normalizeLocation(rawLocation);
     const current = activeLocationRef.current;
@@ -521,10 +545,84 @@ export default function App() {
             }
           }
         }, 40);
-      } else {
+      } else if (!skipScrollTop) {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     }
+  }
+
+  function handleSelectLegendModule(mod: LegendModuleItem) {
+    moduleFocusSeqRef.current += 1;
+    const seq = moduleFocusSeqRef.current;
+
+    setActiveLegendModuleId(mod.id);
+    setModuleFocusRequest({
+      moduleId: mod.id,
+      fallbackModuleId: mod.fallbackModuleId,
+      subAction: mod.subAction,
+      seq,
+    });
+
+    navigateToLocation(mod.location, undefined, false, true);
+
+    if (typeof window === 'undefined') return;
+
+    // Clear pending retries and previous highlight
+    for (const t of moduleScrollRetryTimersRef.current) {
+      window.clearTimeout(t);
+    }
+    moduleScrollRetryTimersRef.current = [];
+    moduleHighlightCleanupRef.current?.();
+    moduleHighlightCleanupRef.current = null;
+
+    const focusTargetElement = (el: HTMLElement) => {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.remove('module-legend-highlight');
+      // Force reflow so re-clicking the same module restarts the 2s glow animation
+      void el.offsetWidth;
+      el.classList.add('module-legend-highlight');
+
+      const cleanupTimer = window.setTimeout(() => {
+        el.classList.remove('module-legend-highlight');
+      }, 2050);
+
+      moduleHighlightCleanupRef.current = () => {
+        window.clearTimeout(cleanupTimer);
+        el.classList.remove('module-legend-highlight');
+      };
+    };
+
+    const tryFindAndFocus = (allowFallback: boolean): boolean => {
+      const primary = document.querySelector<HTMLElement>(
+        `[data-module-id="${mod.id}"]`,
+      );
+      if (primary) {
+        focusTargetElement(primary);
+        return true;
+      }
+      if (allowFallback && mod.fallbackModuleId) {
+        const fallbackEl = document.querySelector<HTMLElement>(
+          `[data-module-id="${mod.fallbackModuleId}"]`,
+        );
+        if (fallbackEl) {
+          focusTargetElement(fallbackEl);
+          return true;
+        }
+      }
+      return false;
+    };
+
+    window.requestAnimationFrame(() => {
+      const t1 = window.setTimeout(() => {
+        if (!tryFindAndFocus(false)) {
+          const t2 = window.setTimeout(() => {
+            tryFindAndFocus(true);
+          }, 140);
+          moduleScrollRetryTimersRef.current.push(t2);
+        }
+      }, 100);
+      moduleScrollRetryTimersRef.current.push(t1);
+    });
   }
 
   function navigateToPage(
@@ -1146,6 +1244,30 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleToggleTodayEmergencyReset(explicitNext?: boolean) {
+    const prevState = stateRef.current;
+    const existingToday = (prevState.dailyLogs ?? []).find(
+      (d) => d.date === todayKey,
+    );
+    const nextActive =
+      typeof explicitNext === 'boolean'
+        ? explicitNext
+        : !Boolean(existingToday?.emergencyResetActive);
+
+    const nextEntry: DailyBiometricLog = existingToday
+      ? {
+          ...existingToday,
+          emergencyResetActive: nextActive,
+        }
+      : {
+          date: todayKey,
+          completedHabits: [],
+          emergencyResetActive: nextActive,
+        };
+
+    await handleSaveDailyBiometricLog(nextEntry);
+  }
+
   async function handleDeleteDailyBiometricLog(dateKey: string) {
     const prevState = stateRef.current;
     const nextDailyLogs = deleteDailyBiometricLog(
@@ -1446,6 +1568,19 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSavePersonalCodex(nextRules: DiaryState['personalCodex']) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizePersonalCodex(nextRules ?? []);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { personalCodex: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.personalCodex;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
   async function handleSaveCoachProtocol(protocol: SavedCoachProtocol) {
     const prevState = stateRef.current;
     const merged = [
@@ -1609,6 +1744,11 @@ export default function App() {
     );
   }
 
+  const todayEmergencyResetActive = Boolean(
+    (state.dailyLogs ?? []).find((d) => d.date === todayKey)
+      ?.emergencyResetActive,
+  );
+
   return (
     <div id="top" className="flex min-h-screen flex-col bg-[#080B11] text-slate-100">
       <HeaderBar
@@ -1619,6 +1759,9 @@ export default function App() {
         onThemeChange={handleThemeChange}
         cloudSyncStatus={cloudSyncStatus}
         onOpenCloudSync={() => setCloudSyncModalOpen(true)}
+        onOpenLegend={() => setLegendMobileOpen(true)}
+        emergencyResetActive={todayEmergencyResetActive}
+        onToggleEmergencyReset={() => void handleToggleTodayEmergencyReset()}
       />
 
       <OfflineStatusBanner />
@@ -1672,294 +1815,337 @@ export default function App() {
         />
       )}
 
-      <main className="flex-1 [&>section:first-child]:border-t-0">
-        {activePage === 'overview' && (
-          <>
-            <ProfileSleepToolbar
-              todayKey={todayKey}
+      <div className="mx-auto flex w-full max-w-[1560px] flex-1 items-start gap-4 lg:px-4 lg:py-4">
+        <FeatureLegendSidebar
+          activeLocation={activeLocation}
+          mobileOpen={legendMobileOpen}
+          onCloseMobile={() => setLegendMobileOpen(false)}
+          onSelectModule={handleSelectLegendModule}
+          forcedActiveModuleId={activeLegendModuleId}
+        />
+
+        <main className="min-w-0 flex-1 [&>section:first-child]:border-t-0">
+          {todayEmergencyResetActive && activePage !== 'checkin' && (
+            <div className="mx-auto max-w-[1280px] px-4 pt-4 sm:px-6">
+              <AntiSpiralResetBanner
+                todayKey={todayKey}
+                active
+                onToggle={handleToggleTodayEmergencyReset}
+              />
+            </div>
+          )}
+
+          {activePage === 'overview' && (
+            <div data-module-id="body-overview-3d">
+              <ProfileSleepToolbar
+                todayKey={todayKey}
+                logs={state.logs}
+                profile={state.profile}
+                onProfileChange={handleProfileChange}
+                sleepHours={todayStats.sleepHours}
+                onSleepChange={handleTodaySleepChange}
+                huaweiSleepScore={todayEntry?.huaweiSleepScore}
+                onHuaweiScoreChange={handleTodayHuaweiScoreChange}
+                recoveryMode={todayStats.recovery.mode}
+                manualRecoveryPercent={todayEntry?.manualRecoveryPercent}
+                onRecoveryModeChange={handleTodayRecoveryModeChange}
+                dailyBaseGainGrams={state.dailyMuscleGainGrams}
+                onDailyBaseGainChange={handleDailyBaseGainChange}
+                todayGainMode={todayStats.gainMode}
+                manualTodayGainGrams={todayEntry?.manualGainGrams}
+                onTodayGainModeChange={handleTodayMuscleGainModeChange}
+                onApplyHuaweiImport={handleApplyHuaweiImport}
+                recovery={todayStats.recovery}
+                gainedTodayGrams={todayStats.gainedOnDateTotal}
+                totalCumulativeGrams={todayStats.totalCumulativeGrams}
+                loggedDaysCount={loggedDaysCount}
+                todayTrained={todayTrained}
+                onToggleTodayTrained={handleToggleTodayTrained}
+                autoAccrueDaily={Boolean(state.autoAccrueDaily)}
+                onAutoAccrueDailyChange={handleAutoAccrueDailyChange}
+                accrueOnRestDays={Boolean(state.accrueOnRestDays)}
+                onAccrueOnRestDaysChange={handleAccrueOnRestDaysChange}
+                allocationConfig={allocationConfig}
+                onApplyBackfill={handleApplyBulkBackfill}
+                onJumpToAllocation={() => navigateToPage('muscles', 'muscle-allocation')}
+              />
+
+              <BodyComparisonStage
+                bodyView={bodyView}
+                onViewChange={setBodyView}
+                pastDate={pastDate}
+                onPastDateChange={setPastDate}
+                availablePastDates={availablePastDates}
+                pastStats={pastStats}
+                todayStats={todayStats}
+                todayKey={todayKey}
+                onToggleTodayMuscle={handleToggleTodayMuscle}
+                onLoadSampleWeek={handleLoadSampleWeek}
+              />
+            </div>
+          )}
+
+          {activePage === 'muscles' && (
+            <div data-module-id="muscles-growth">
+              <MuscleGroupCards
+                todayStats={todayStats}
+                todayEntry={todayEntry}
+                dailyBaseGainGrams={state.dailyMuscleGainGrams}
+                accrueOnRestDays={Boolean(state.accrueOnRestDays)}
+                allocationConfig={allocationConfig}
+                onToggleMuscle={handleToggleTodayMuscle}
+                onAllocationChange={handleAllocationChange}
+                onTodayPerMuscleManualChange={handleTodayPerMuscleManualChange}
+                onClearTodayPerMuscleManual={handleClearTodayPerMuscleManual}
+              />
+
+              <MuscleGrowthChart
+                logs={state.logs}
+                todayKey={todayKey}
+                dailyBaseGainGrams={state.dailyMuscleGainGrams}
+                accrueOnRestDays={Boolean(state.accrueOnRestDays)}
+                allocationConfig={allocationConfig}
+              />
+            </div>
+          )}
+
+          {activePage === 'goals' && (
+            <div data-module-id="goals-tracker">
+              <GoalsSection
+                state={state}
+                todayKey={todayKey}
+                onUpdateGoal={handleUpdateGoal}
+              />
+
+              <section className="mx-auto max-w-[1280px] px-4 py-4 sm:px-6">
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0F141F] px-5 py-4">
+                  <p className="text-sm text-slate-300">
+                    Всички ръчни данни за тегло, сън, хранене, крачки и навици се въвеждат централизирано в <strong className="text-white">„Дневен запис“</strong>.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => navigateToPage('checkin')}
+                    className="inline-flex h-9 items-center rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
+                  >
+                    Отвори Дневен запис
+                  </button>
+                </div>
+              </section>
+
+              <SleepRecoveryAdvicePanel
+                logs={state.logs}
+                todayKey={todayKey}
+                dailyBaseGainGrams={state.dailyMuscleGainGrams}
+                accrueOnRestDays={Boolean(state.accrueOnRestDays)}
+                allocationConfig={allocationConfig}
+                onJumpToSleep={() => navigateToPage('checkin')}
+              />
+            </div>
+          )}
+
+          {activePage === 'calendar' && (
+            <PastDayCalendarPanel
               logs={state.logs}
-              profile={state.profile}
-              onProfileChange={handleProfileChange}
-              sleepHours={todayStats.sleepHours}
-              onSleepChange={handleTodaySleepChange}
-              huaweiSleepScore={todayEntry?.huaweiSleepScore}
-              onHuaweiScoreChange={handleTodayHuaweiScoreChange}
-              recoveryMode={todayStats.recovery.mode}
-              manualRecoveryPercent={todayEntry?.manualRecoveryPercent}
-              onRecoveryModeChange={handleTodayRecoveryModeChange}
-              dailyBaseGainGrams={state.dailyMuscleGainGrams}
-              onDailyBaseGainChange={handleDailyBaseGainChange}
-              todayGainMode={todayStats.gainMode}
-              manualTodayGainGrams={todayEntry?.manualGainGrams}
-              onTodayGainModeChange={handleTodayMuscleGainModeChange}
-              onApplyHuaweiImport={handleApplyHuaweiImport}
-              recovery={todayStats.recovery}
-              gainedTodayGrams={todayStats.gainedOnDateTotal}
-              totalCumulativeGrams={todayStats.totalCumulativeGrams}
-              loggedDaysCount={loggedDaysCount}
-              todayTrained={todayTrained}
-              onToggleTodayTrained={handleToggleTodayTrained}
-              autoAccrueDaily={Boolean(state.autoAccrueDaily)}
-              onAutoAccrueDailyChange={handleAutoAccrueDailyChange}
-              accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-              onAccrueOnRestDaysChange={handleAccrueOnRestDaysChange}
-              allocationConfig={allocationConfig}
-              onApplyBackfill={handleApplyBulkBackfill}
-              onJumpToAllocation={() => navigateToPage('muscles', 'muscle-allocation')}
-            />
-
-            <BodyComparisonStage
-              bodyView={bodyView}
-              onViewChange={setBodyView}
-              pastDate={pastDate}
-              onPastDateChange={setPastDate}
-              availablePastDates={availablePastDates}
-              pastStats={pastStats}
-              todayStats={todayStats}
               todayKey={todayKey}
-              onToggleTodayMuscle={handleToggleTodayMuscle}
-              onLoadSampleWeek={handleLoadSampleWeek}
-            />
-          </>
-        )}
-
-        {activePage === 'muscles' && (
-          <>
-            <MuscleGroupCards
-              todayStats={todayStats}
-              todayEntry={todayEntry}
-              dailyBaseGainGrams={state.dailyMuscleGainGrams}
+              defaultDailyBaseGainGrams={state.dailyMuscleGainGrams}
               accrueOnRestDays={Boolean(state.accrueOnRestDays)}
               allocationConfig={allocationConfig}
-              onToggleMuscle={handleToggleTodayMuscle}
-              onAllocationChange={handleAllocationChange}
-              onTodayPerMuscleManualChange={handleTodayPerMuscleManualChange}
-              onClearTodayPerMuscleManual={handleClearTodayPerMuscleManual}
-            />
-
-            <MuscleGrowthChart
-              logs={state.logs}
-              todayKey={todayKey}
-              dailyBaseGainGrams={state.dailyMuscleGainGrams}
-              accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-              allocationConfig={allocationConfig}
-            />
-          </>
-        )}
-
-        {activePage === 'goals' && (
-          <>
-            <GoalsSection
-              state={state}
-              todayKey={todayKey}
-              onUpdateGoal={handleUpdateGoal}
-            />
-
-            <section className="mx-auto max-w-[1280px] px-4 py-4 sm:px-6">
-              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0F141F] px-5 py-4">
-                <p className="text-sm text-slate-300">
-                  Всички ръчни данни за тегло, сън, хранене, крачки и навици се въвеждат централизирано в <strong className="text-white">„Дневен запис“</strong>.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => navigateToPage('checkin')}
-                  className="inline-flex h-9 items-center rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
-                >
-                  Отвори Дневен запис
-                </button>
-              </div>
-            </section>
-
-            <SleepRecoveryAdvicePanel
-              logs={state.logs}
-              todayKey={todayKey}
-              dailyBaseGainGrams={state.dailyMuscleGainGrams}
-              accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-              allocationConfig={allocationConfig}
-              onJumpToSleep={() => navigateToPage('checkin')}
-            />
-          </>
-        )}
-
-        {activePage === 'calendar' && (
-          <PastDayCalendarPanel
-            logs={state.logs}
-            todayKey={todayKey}
-            defaultDailyBaseGainGrams={state.dailyMuscleGainGrams}
-            accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-            allocationConfig={allocationConfig}
-            selectedDateOverride={calendarTargetDate}
-            onSelectedDateOverrideConsumed={() => setCalendarTargetDate(null)}
-            onSaveDayLog={handleSaveDayLog}
-            onDeleteDayLog={handleDeleteDayLog}
-            onInspectInComparison={(dateKey) => {
-              setPastDate(dateKey);
-              navigateToPage('overview', 'comparison');
-            }}
-          />
-        )}
-
-        {activePage === 'history' && (
-          <>
-            <DatabaseHistoryTable
-              logs={state.logs}
-              dailyBaseGainGrams={state.dailyMuscleGainGrams}
-              accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-              allocationConfig={allocationConfig}
-              onToggleTrained={handleToggleDateTrained}
-              onSelectDateForEdit={(dateKey) => {
-                setCalendarTargetDate(dateKey);
-                navigateToPage('calendar', 'calendar');
-              }}
+              selectedDateOverride={calendarTargetDate}
+              onSelectedDateOverrideConsumed={() => setCalendarTargetDate(null)}
+              onSaveDayLog={handleSaveDayLog}
               onDeleteDayLog={handleDeleteDayLog}
-              onSimulateNextDay={handleSimulateNextDay}
+              onInspectInComparison={(dateKey) => {
+                setPastDate(dateKey);
+                navigateToPage('overview', 'comparison');
+              }}
             />
+          )}
 
-            <ManualBackupBar
-              state={state}
-              onAfterRestore={handleReloadAfterRestore}
-              onLoadSampleWeek={handleLoadSampleWeek}
-              onResetAll={handleResetAll}
+          {activePage === 'history' && (
+            <>
+              <div data-module-id="system-database-history">
+                <DatabaseHistoryTable
+                  logs={state.logs}
+                  dailyBaseGainGrams={state.dailyMuscleGainGrams}
+                  accrueOnRestDays={Boolean(state.accrueOnRestDays)}
+                  allocationConfig={allocationConfig}
+                  onToggleTrained={handleToggleDateTrained}
+                  onSelectDateForEdit={(dateKey) => {
+                    setCalendarTargetDate(dateKey);
+                    navigateToPage('calendar', 'calendar');
+                  }}
+                  onDeleteDayLog={handleDeleteDayLog}
+                  onSimulateNextDay={handleSimulateNextDay}
+                />
+              </div>
+
+              <div data-module-id="system-manual-backup">
+                <ManualBackupBar
+                  state={state}
+                  onAfterRestore={handleReloadAfterRestore}
+                  onLoadSampleWeek={handleLoadSampleWeek}
+                  onResetAll={handleResetAll}
+                />
+              </div>
+            </>
+          )}
+
+          {activePage === 'hevy' && (
+            <HevyWorkoutsPage
+              workouts={state.hevyWorkouts ?? []}
+              bodyWeightKg={latestBodyWeightKg}
+              customExerciseMappings={state.customExerciseMappings}
+              onSaveWorkouts={handleSaveHevyWorkouts}
+              onSaveCustomExerciseMapping={handleSaveCustomExerciseMapping}
+              onCheckHevyDownloads={
+                isLocalServerHost()
+                  ? () => triggerHevyDownloadsSync(true)
+                  : undefined
+              }
+              moduleFocusRequest={moduleFocusRequest}
             />
-          </>
-        )}
+          )}
 
-        {activePage === 'hevy' && (
-          <HevyWorkoutsPage
-            workouts={state.hevyWorkouts ?? []}
-            bodyWeightKg={latestBodyWeightKg}
-            customExerciseMappings={state.customExerciseMappings}
-            onSaveWorkouts={handleSaveHevyWorkouts}
-            onSaveCustomExerciseMapping={handleSaveCustomExerciseMapping}
-            onCheckHevyDownloads={
-              isLocalServerHost()
-                ? () => triggerHevyDownloadsSync(true)
-                : undefined
-            }
-          />
-        )}
+          {activePage === 'checkin' && (
+            <DailyCheckInPage
+              dailyLogs={state.dailyLogs ?? []}
+              habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
+              hevyWorkouts={state.hevyWorkouts ?? []}
+              profileWeightKg={state.profile.weightKg}
+              profileHeightCm={state.profile.heightCm}
+              dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
+              trainingGoal={activeTrainingGoal}
+              intervalsApiKey={state.userSettings?.intervalsApiKey ?? ''}
+              onSaveIntervalsApiKey={handleUpdateIntervalsApiKey}
+              onSaveDailyLog={handleSaveDailyBiometricLog}
+              onDeleteDailyLog={handleDeleteDailyBiometricLog}
+              onUpdateHabitItems={handleUpdateHabitItems}
+              onUpdateStepsGoal={handleUpdateDailyStepsGoal}
+              onSaveHevyWorkouts={handleSaveHevyWorkouts}
+              onCheckHevyDownloads={
+                isLocalServerHost()
+                  ? () => triggerHevyDownloadsSync(true)
+                  : undefined
+              }
+              emergencyResetActive={todayEmergencyResetActive}
+              onToggleEmergencyReset={handleToggleTodayEmergencyReset}
+            />
+          )}
 
-        {activePage === 'checkin' && (
-          <DailyCheckInPage
-            dailyLogs={state.dailyLogs ?? []}
-            habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
-            hevyWorkouts={state.hevyWorkouts ?? []}
-            profileWeightKg={state.profile.weightKg}
-            profileHeightCm={state.profile.heightCm}
-            dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
-            trainingGoal={activeTrainingGoal}
-            intervalsApiKey={state.userSettings?.intervalsApiKey ?? ''}
-            onSaveIntervalsApiKey={handleUpdateIntervalsApiKey}
-            onSaveDailyLog={handleSaveDailyBiometricLog}
-            onDeleteDailyLog={handleDeleteDailyBiometricLog}
-            onUpdateHabitItems={handleUpdateHabitItems}
-            onUpdateStepsGoal={handleUpdateDailyStepsGoal}
-            onSaveHevyWorkouts={handleSaveHevyWorkouts}
-            onCheckHevyDownloads={
-              isLocalServerHost()
-                ? () => triggerHevyDownloadsSync(true)
-                : undefined
-            }
-          />
-        )}
+          {activePage === 'coach' && (
+            <IntelligentCoachPage
+              activeSubTab={activeLocation.coachSubTab ?? 'readiness'}
+              onSelectSubTab={(subTab) =>
+                navigateToLocation({ page: 'coach', coachSubTab: subTab })
+              }
+              hevyWorkouts={state.hevyWorkouts ?? []}
+              dailyLogs={state.dailyLogs ?? []}
+              habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
+              legacyLogs={state.logs}
+              profile={state.profile}
+              dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
+              customExerciseMappings={state.customExerciseMappings}
+              trainingGoal={activeTrainingGoal}
+              subPriorities={state.userSettings?.subPriorities ?? []}
+              targetWeight={state.userSettings?.targetWeight}
+              onChangeTrainingGoal={handleUpdateTrainingGoal}
+              onChangeSubPriorities={handleUpdateSubPriorities}
+              onNavigateLocation={(loc) => navigateToLocation(loc)}
+              onNavigate={(page) => navigateToPage(page)}
+            />
+          )}
 
-        {activePage === 'coach' && (
-          <IntelligentCoachPage
-            activeSubTab={activeLocation.coachSubTab ?? 'readiness'}
-            onSelectSubTab={(subTab) =>
-              navigateToLocation({ page: 'coach', coachSubTab: subTab })
-            }
-            hevyWorkouts={state.hevyWorkouts ?? []}
-            dailyLogs={state.dailyLogs ?? []}
-            habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
-            legacyLogs={state.logs}
-            profile={state.profile}
-            dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
-            customExerciseMappings={state.customExerciseMappings}
-            trainingGoal={activeTrainingGoal}
-            subPriorities={state.userSettings?.subPriorities ?? []}
-            targetWeight={state.userSettings?.targetWeight}
-            onChangeTrainingGoal={handleUpdateTrainingGoal}
-            onChangeSubPriorities={handleUpdateSubPriorities}
-            onNavigateLocation={(loc) => navigateToLocation(loc)}
-            onNavigate={(page) => navigateToPage(page)}
-          />
-        )}
+          {activePage === 'analysis' && (
+            <AnalysisPreparationPage
+              activeSubTab={activeLocation.analysisSubTab ?? 'strength-boxing'}
+              onSelectSubTab={(subTab) =>
+                navigateToLocation({ page: 'analysis', analysisSubTab: subTab })
+              }
+              hevyWorkouts={state.hevyWorkouts ?? []}
+              dailyLogs={state.dailyLogs ?? []}
+              habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
+              supplementCycles={state.supplementCycles ?? {}}
+              profile={state.profile}
+              dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
+              trainingGoal={activeTrainingGoal}
+              analysisManualWeightKg={state.analysisManualWeightKg}
+              targetWeight={state.userSettings?.targetWeight}
+              userSettings={state.userSettings}
+              externalGeminiFitnessUrl={
+                state.externalGeminiFitnessUrl ??
+                state.userSettings?.externalGeminiFitnessUrl
+              }
+              customExerciseMappings={state.customExerciseMappings}
+              personalWins={state.personalWins ?? []}
+              onAddPersonalWin={handleSavePersonalWin}
+              onDeletePersonalWin={handleDeletePersonalWin}
+              decisionLogs={state.decisionLogs ?? []}
+              onSaveDecisionLog={handleSaveDecisionLog}
+              onDeleteDecisionLog={handleDeleteDecisionLog}
+              personalCodex={state.personalCodex ?? []}
+              onSavePersonalCodex={handleSavePersonalCodex}
+              onSaveCycleConfig={handleSaveSupplementCycle}
+              onUpdateHabitItems={handleUpdateHabitItems}
+              onSaveManualWeight={handleSaveAnalysisManualWeight}
+              onSaveTargetWeight={handleUpdateTargetWeight}
+              onSaveNutritionSettings={handleUpdateNutritionSettings}
+              onNavigateLocation={(loc) => navigateToLocation(loc)}
+              onNavigate={(page) => navigateToPage(page)}
+              moduleFocusRequest={moduleFocusRequest}
+            />
+          )}
 
-        {activePage === 'analysis' && (
-          <AnalysisPreparationPage
-            activeSubTab={activeLocation.analysisSubTab ?? 'strength-boxing'}
-            onSelectSubTab={(subTab) =>
-              navigateToLocation({ page: 'analysis', analysisSubTab: subTab })
-            }
-            hevyWorkouts={state.hevyWorkouts ?? []}
-            dailyLogs={state.dailyLogs ?? []}
-            habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
-            supplementCycles={state.supplementCycles ?? {}}
-            profile={state.profile}
-            dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
-            trainingGoal={activeTrainingGoal}
-            analysisManualWeightKg={state.analysisManualWeightKg}
-            targetWeight={state.userSettings?.targetWeight}
-            userSettings={state.userSettings}
-            externalGeminiFitnessUrl={
-              state.externalGeminiFitnessUrl ??
-              state.userSettings?.externalGeminiFitnessUrl
-            }
-            customExerciseMappings={state.customExerciseMappings}
-            personalWins={state.personalWins ?? []}
-            onAddPersonalWin={handleSavePersonalWin}
-            onDeletePersonalWin={handleDeletePersonalWin}
-            decisionLogs={state.decisionLogs ?? []}
-            onSaveDecisionLog={handleSaveDecisionLog}
-            onDeleteDecisionLog={handleDeleteDecisionLog}
-            onSaveCycleConfig={handleSaveSupplementCycle}
-            onUpdateHabitItems={handleUpdateHabitItems}
-            onSaveManualWeight={handleSaveAnalysisManualWeight}
-            onSaveTargetWeight={handleUpdateTargetWeight}
-            onSaveNutritionSettings={handleUpdateNutritionSettings}
-            onNavigateLocation={(loc) => navigateToLocation(loc)}
-            onNavigate={(page) => navigateToPage(page)}
-          />
-        )}
+          {activePage === 'male-health' && (
+            <MaleHealthTabPage
+              dailyLogs={state.dailyLogs ?? []}
+              hevyWorkouts={state.hevyWorkouts ?? []}
+              customExerciseMappings={state.customExerciseMappings}
+              bodyWeightKg={latestBodyWeightKg ?? null}
+              dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
+              datePrepPlan={state.datePrepPlan}
+              datingProfiles={state.datingProfiles ?? []}
+              onSaveDailyLog={handleSaveDailyBiometricLog}
+              onSaveDatePrepPlan={handleSaveDatePrepPlan}
+              onAskAiCoach={({ mode, question }) => {
+                coachPromptSeqRef.current += 1;
+                setPendingCoachPrompt({
+                  mode,
+                  question,
+                  seq: coachPromptSeqRef.current,
+                });
+                navigateToLocation({ page: 'live-coach' });
+              }}
+              moduleFocusRequest={moduleFocusRequest}
+            />
+          )}
 
-        {activePage === 'male-health' && (
-          <MaleHealthTabPage
-            dailyLogs={state.dailyLogs ?? []}
-            hevyWorkouts={state.hevyWorkouts ?? []}
-            customExerciseMappings={state.customExerciseMappings}
-            bodyWeightKg={latestBodyWeightKg ?? null}
-            dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
-            datePrepPlan={state.datePrepPlan}
-            datingProfiles={state.datingProfiles ?? []}
-            onSaveDailyLog={handleSaveDailyBiometricLog}
-            onSaveDatePrepPlan={handleSaveDatePrepPlan}
-          />
-        )}
-
-        {activePage === 'live-coach' && (
-          <LiveCoachPage
-            dailyLogs={state.dailyLogs ?? []}
-            hevyWorkouts={state.hevyWorkouts ?? []}
-            geminiApiKey={
-              state.userSettings?.geminiApiKey ?? state.geminiApiKey ?? ''
-            }
-            externalGeminiFitnessUrl={
-              state.externalGeminiFitnessUrl ??
-              state.userSettings?.externalGeminiFitnessUrl ??
-              ''
-            }
-            savedProtocols={state.savedCoachProtocols ?? []}
-            datingProfiles={state.datingProfiles ?? []}
-            onSaveGeminiApiKey={handleSaveGeminiApiKey}
-            onSaveExternalGeminiFitnessUrl={handleSaveExternalGeminiFitnessUrl}
-            onSaveProtocol={handleSaveCoachProtocol}
-            onDeleteProtocol={handleDeleteCoachProtocol}
-            onSaveDatingProfile={handleSaveDatingProfile}
-            onDeleteDatingProfile={handleDeleteDatingProfile}
-          />
-        )}
-      </main>
+          {activePage === 'live-coach' && (
+            <LiveCoachPage
+              dailyLogs={state.dailyLogs ?? []}
+              hevyWorkouts={state.hevyWorkouts ?? []}
+              geminiApiKey={
+                state.userSettings?.geminiApiKey ?? state.geminiApiKey ?? ''
+              }
+              externalGeminiFitnessUrl={
+                state.externalGeminiFitnessUrl ??
+                state.userSettings?.externalGeminiFitnessUrl ??
+                ''
+              }
+              savedProtocols={state.savedCoachProtocols ?? []}
+              datingProfiles={state.datingProfiles ?? []}
+              onSaveGeminiApiKey={handleSaveGeminiApiKey}
+              onSaveExternalGeminiFitnessUrl={handleSaveExternalGeminiFitnessUrl}
+              onSaveProtocol={handleSaveCoachProtocol}
+              onDeleteProtocol={handleDeleteCoachProtocol}
+              onSaveDatingProfile={handleSaveDatingProfile}
+              onDeleteDatingProfile={handleDeleteDatingProfile}
+              moduleFocusRequest={moduleFocusRequest}
+              pendingPrompt={pendingCoachPrompt}
+              onConsumePendingPrompt={() => setPendingCoachPrompt(null)}
+            />
+          )}
+        </main>
+      </div>
 
       <footer className="border-t border-white/10 py-6 text-center text-xs text-slate-500">
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6">

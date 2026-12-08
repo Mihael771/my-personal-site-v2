@@ -2,15 +2,19 @@ import { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Check,
+  ChevronDown,
+  ChevronUp,
   ClipboardPaste,
   ExternalLink,
   Eye,
   EyeOff,
+  Flag,
   Link2,
   Lock,
   Plus,
   Save,
   Scale,
+  ShieldCheck,
   Sparkles,
   Star,
   Trash2,
@@ -35,6 +39,13 @@ import {
   sortInteractionsNewestFirst,
 } from '../utils/datingReciprocity';
 import {
+  PRESET_GREEN_FLAGS,
+  PRESET_RED_FLAGS,
+  addCustomFlagToTracker,
+  computeReliabilityIndex,
+  toggleFlagInTracker,
+} from '../utils/datingFlags';
+import {
   DEFAULT_GEMINI_APP_URL,
   appendGeminiSummaryToProfile,
   buildExternalGeminiPacket,
@@ -48,6 +59,7 @@ export interface DatingProfilesPanelProps {
   dailyLogs: DailyBiometricLog[];
   onSaveProfile: (profile: DatingProfile) => Promise<void>;
   onDeleteProfile: (profileId: string) => Promise<void>;
+  expandFlagsRadarSeq?: number;
 }
 
 const STAGE_OPTIONS = [
@@ -95,6 +107,7 @@ export function DatingProfilesPanel({
   dailyLogs,
   onSaveProfile,
   onDeleteProfile,
+  expandFlagsRadarSeq = 0,
 }: DatingProfilesPanelProps) {
   const [selectedId, setSelectedId] = useState<string | null>(
     () => profiles[0]?.id ?? null,
@@ -155,6 +168,14 @@ export function DatingProfilesPanel({
   const [interactionNote, setInteractionNote] = useState('');
   const [interactionSaving, setInteractionSaving] = useState(false);
 
+  // Green & Red Flags Radar (collapsible block per profile)
+  const [flagsRadarOpen, setFlagsRadarOpen] = useState(
+    () => expandFlagsRadarSeq > 0,
+  );
+  const [customFlagKind, setCustomFlagKind] = useState<'green' | 'red'>('green');
+  const [customFlagDraft, setCustomFlagDraft] = useState('');
+  const [flagSaving, setFlagSaving] = useState(false);
+
   const orderedInteractions = useMemo(
     () => sortInteractionsNewestFirst(activeProfile?.interactions ?? []),
     [activeProfile?.interactions],
@@ -162,6 +183,10 @@ export function DatingProfilesPanel({
   const reciprocity = useMemo(
     () => computeReciprocitySummary(activeProfile?.interactions ?? []),
     [activeProfile?.interactions],
+  );
+  const reliability = useMemo(
+    () => computeReliabilityIndex(activeProfile?.flagsTracker),
+    [activeProfile?.flagsTracker],
   );
 
   useEffect(() => {
@@ -173,8 +198,15 @@ export function DatingProfilesPanel({
   }, [profiles, selectedId]);
 
   useEffect(() => {
+    if (expandFlagsRadarSeq > 0) {
+      setFlagsRadarOpen(true);
+    }
+  }, [expandFlagsRadarSeq]);
+
+  useEffect(() => {
     setIntimacyOpen(false);
     setIntimacyFeedback(null);
+    setCustomFlagDraft('');
   }, [activeProfile?.id]);
 
   useEffect(() => {
@@ -463,6 +495,54 @@ export function DatingProfilesPanel({
     });
   }
 
+  async function handleToggleFlag(kind: 'green' | 'red', flagText: string) {
+    if (!activeProfile || flagSaving) return;
+    setFlagSaving(true);
+    try {
+      const nextTracker = toggleFlagInTracker(
+        activeProfile.flagsTracker,
+        kind,
+        flagText,
+      );
+      const nextProfile: DatingProfile = {
+        ...activeProfile,
+        ...(nextTracker ? { flagsTracker: nextTracker } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      if (!nextTracker) {
+        delete nextProfile.flagsTracker;
+      }
+      await onSaveProfile(nextProfile);
+    } finally {
+      setFlagSaving(false);
+    }
+  }
+
+  async function handleAddCustomFlag(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeProfile || flagSaving || !customFlagDraft.trim()) return;
+    setFlagSaving(true);
+    try {
+      const nextTracker = addCustomFlagToTracker(
+        activeProfile.flagsTracker,
+        customFlagKind,
+        customFlagDraft.trim(),
+      );
+      const nextProfile: DatingProfile = {
+        ...activeProfile,
+        ...(nextTracker ? { flagsTracker: nextTracker } : {}),
+        updatedAt: new Date().toISOString(),
+      };
+      if (!nextTracker) {
+        delete nextProfile.flagsTracker;
+      }
+      await onSaveProfile(nextProfile);
+      setCustomFlagDraft('');
+    } finally {
+      setFlagSaving(false);
+    }
+  }
+
   async function handleDeleteActiveProfile() {
     if (!activeProfile) return;
     const idToDelete = activeProfile.id;
@@ -472,6 +552,7 @@ export function DatingProfilesPanel({
   return (
     <div
       data-testid="dating-profiles-panel"
+      data-module-id="dating-profiles"
       className="mt-5 grid grid-cols-1 gap-5 lg:grid-cols-12"
     >
       {/* Лява колона: Списък с профили */}
@@ -611,6 +692,7 @@ export function DatingProfilesPanel({
                   profile.interactions && profile.interactions.length > 0
                     ? computeReciprocitySummary(profile.interactions)
                     : null;
+                const profileRel = computeReliabilityIndex(profile.flagsTracker);
                 return (
                   <button
                     key={profile.id}
@@ -643,7 +725,22 @@ export function DatingProfilesPanel({
                       </div>
                     </div>
                     <div className="mt-0.5 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-                      <span className="truncate">{profile.stage}</span>
+                      <span className="truncate">
+                        {profile.stage}
+                        {profileRel.score !== null && (
+                          <span
+                            className={`ml-1.5 font-semibold ${
+                              profileRel.tier === 'high'
+                                ? 'text-emerald-300'
+                                : profileRel.tier === 'mixed'
+                                  ? 'text-amber-300'
+                                  : 'text-rose-300'
+                            }`}
+                          >
+                            · {profileRel.score}% {profileRel.shortLabel}
+                          </span>
+                        )}
+                      </span>
                       <span className="font-mono tabular-nums shrink-0">
                         {profileRec
                           ? `${profileRec.mySharePct}/${profileRec.herSharePct} · `
@@ -692,9 +789,44 @@ export function DatingProfilesPanel({
             <div className="rounded-2xl border border-emerald-500/25 bg-[#0F141F] p-5">
               <div className="flex flex-col gap-3 border-b border-white/[0.08] pb-3.5 sm:flex-row sm:items-center sm:justify-between">
                 <div className="min-w-0 flex-1">
-                  <h3 className="text-sm font-semibold text-white">
-                    Мост към Gemini Pro чат · {activeProfile.name}
-                  </h3>
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                    <h3 className="text-sm font-semibold text-white">
+                      Мост към Gemini Pro чат · {activeProfile.name}
+                    </h3>
+                    <span className="text-xs text-slate-400">
+                      ({activeProfile.stage})
+                    </span>
+                    <span
+                      data-testid="dating-stage-reliability-indicator"
+                      className={`inline-flex items-center gap-1.5 text-xs font-semibold ${
+                        reliability.tier === 'high'
+                          ? 'text-emerald-300'
+                          : reliability.tier === 'mixed'
+                            ? 'text-amber-300'
+                            : reliability.tier === 'risk'
+                              ? 'text-rose-300'
+                              : 'text-slate-400'
+                      }`}
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          reliability.tier === 'high'
+                            ? 'bg-emerald-400'
+                            : reliability.tier === 'mixed'
+                              ? 'bg-amber-400'
+                              : reliability.tier === 'risk'
+                                ? 'bg-rose-400'
+                                : 'bg-slate-500'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {reliability.score !== null
+                          ? `${reliability.score}% · ${reliability.label}`
+                          : 'Радар: без сигнали'}
+                      </span>
+                    </span>
+                  </div>
                   <p className="mt-0.5 text-xs text-slate-400">
                     Копира профила + днешното ти физическо/ментално състояние и
                     отваря чата (0 API токена).
@@ -858,6 +990,7 @@ export function DatingProfilesPanel({
             {/* Блок 1.5: Измерител на реципрочността (Reciprocity & Effort Gauge) */}
             <section
               data-testid="dating-reciprocity-gauge"
+              data-module-id="dating-reciprocity-gauge"
               aria-label="Измерител на реципрочността"
               className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 space-y-4"
             >
@@ -1138,6 +1271,340 @@ export function DatingProfilesPanel({
                   ))}
                 </ul>
               )}
+            </section>
+
+            {/* Блок 1.75: Радар за Зелени и Червени флагове (сгъваем блок) */}
+            <section
+              data-testid="dating-flags-radar"
+              data-module-id="dating-flags-radar"
+              aria-label="Радар: Надеждност и Сигнали"
+              className="rounded-2xl border border-white/10 bg-[#0F141F] p-5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Flag
+                      className={`h-4 w-4 shrink-0 ${
+                        reliability.tier === 'high'
+                          ? 'text-emerald-400'
+                          : reliability.tier === 'mixed'
+                            ? 'text-amber-400'
+                            : reliability.tier === 'risk'
+                              ? 'text-rose-400'
+                              : 'text-[var(--accent-text)]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <h3 className="text-sm font-semibold text-white">
+                      Радар: Надеждност и Сигнали · {activeProfile.name}
+                    </h3>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs">
+                    <span
+                      data-testid="dating-reliability-score"
+                      className={`font-mono font-bold tabular-nums ${
+                        reliability.tier === 'high'
+                          ? 'text-emerald-300'
+                          : reliability.tier === 'mixed'
+                            ? 'text-amber-300'
+                            : reliability.tier === 'risk'
+                              ? 'text-rose-300'
+                              : 'text-slate-400'
+                      }`}
+                    >
+                      {reliability.score !== null
+                        ? `Индекс на надеждност: ${reliability.score}%`
+                        : 'Индекс на надеждност: —'}
+                    </span>
+                    <span aria-hidden="true" className="text-slate-600">
+                      ·
+                    </span>
+                    <span
+                      data-testid="dating-reliability-label"
+                      className={`font-semibold ${
+                        reliability.tier === 'high'
+                          ? 'text-emerald-200'
+                          : reliability.tier === 'mixed'
+                            ? 'text-amber-200'
+                            : reliability.tier === 'risk'
+                              ? 'text-rose-200'
+                              : 'text-slate-400'
+                      }`}
+                    >
+                      {reliability.label}
+                    </span>
+                    <span aria-hidden="true" className="text-slate-600">
+                      ·
+                    </span>
+                    <span className="font-mono text-[11px] tabular-nums text-slate-400">
+                      <span className="text-emerald-300">
+                        +{reliability.greenCount} зелени
+                      </span>{' '}
+                      /{' '}
+                      <span className="text-rose-300">
+                        -{reliability.redCount} червени
+                      </span>
+                    </span>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  data-testid="dating-flags-radar-toggle-btn"
+                  aria-expanded={flagsRadarOpen}
+                  onClick={() => setFlagsRadarOpen((prev) => !prev)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#131924] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-[var(--accent)] hover:text-white whitespace-nowrap shrink-0"
+                >
+                  {flagsRadarOpen ? (
+                    <>
+                      <ChevronUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Скрий</span>
+                    </>
+                  ) : (
+                    <>
+                      <ChevronDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Покажи</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Компактна прогрес лента (видима винаги при наличие на сигнали) */}
+              {reliability.score !== null && (
+                <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-white/[0.08]">
+                  <div
+                    className={`h-full transition-all duration-200 ${
+                      reliability.tier === 'high'
+                        ? 'bg-emerald-400'
+                        : reliability.tier === 'mixed'
+                          ? 'bg-amber-400'
+                          : 'bg-rose-400'
+                    }`}
+                    style={{ width: `${reliability.score}%` }}
+                  />
+                </div>
+              )}
+
+              {flagsRadarOpen && (() => {
+                const activeGreens = activeProfile.flagsTracker?.greenFlags ?? [];
+                const activeReds = activeProfile.flagsTracker?.redFlags ?? [];
+                const presetGreenKeys = new Set(
+                  PRESET_GREEN_FLAGS.map((f) => f.toLowerCase()),
+                );
+                const presetRedKeys = new Set(
+                  PRESET_RED_FLAGS.map((f) => f.toLowerCase()),
+                );
+                const customGreens = activeGreens.filter(
+                  (f) => !presetGreenKeys.has(f.toLowerCase()),
+                );
+                const customReds = activeReds.filter(
+                  (f) => !presetRedKeys.has(f.toLowerCase()),
+                );
+
+                return (
+                  <div
+                    data-testid="dating-flags-radar-body"
+                    className="mt-4 space-y-4 border-t border-white/[0.08] pt-4"
+                  >
+                    <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                      {/* Зелени флагове */}
+                      <div className="space-y-2 rounded-xl border border-emerald-500/20 bg-emerald-950/15 p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-200">
+                            <ShieldCheck
+                              className="h-3.5 w-3.5 text-emerald-400 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>Зелени флагове ({activeGreens.length})</span>
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            Клик за добавяне/махане
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {PRESET_GREEN_FLAGS.map((flag) => {
+                            const selected = activeGreens.some(
+                              (item) => item.toLowerCase() === flag.toLowerCase(),
+                            );
+                            return (
+                              <button
+                                key={flag}
+                                type="button"
+                                disabled={flagSaving}
+                                aria-pressed={selected}
+                                data-testid={`green-flag-preset-${flag}`}
+                                onClick={() => void handleToggleFlag('green', flag)}
+                                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                  selected
+                                    ? 'border-emerald-400/70 bg-emerald-500/25 text-emerald-100'
+                                    : 'border-white/12 bg-[#131924] text-slate-300 hover:border-emerald-400/40 hover:text-white'
+                                }`}
+                              >
+                                {selected ? (
+                                  <Check
+                                    className="h-3 w-3 text-emerald-300 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Plus
+                                    className="h-3 w-3 text-slate-400 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span>{flag}</span>
+                              </button>
+                            );
+                          })}
+
+                          {customGreens.map((flag) => (
+                            <button
+                              key={`custom-g-${flag}`}
+                              type="button"
+                              disabled={flagSaving}
+                              onClick={() => void handleToggleFlag('green', flag)}
+                              title="Премахни собствен зелен флаг"
+                              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-emerald-400/70 bg-emerald-500/20 px-2.5 py-1 text-xs font-medium text-emerald-100 transition-colors hover:bg-emerald-500/30"
+                            >
+                              <span>{flag}</span>
+                              <X className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+
+                      {/* Червени флагове */}
+                      <div className="space-y-2 rounded-xl border border-rose-500/20 bg-rose-950/15 p-3.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-200">
+                            <AlertTriangle
+                              className="h-3.5 w-3.5 text-rose-400 shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span>Червени флагове ({activeReds.length})</span>
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            Клик за добавяне/махане
+                          </span>
+                        </div>
+
+                        <div className="flex flex-wrap gap-1.5">
+                          {PRESET_RED_FLAGS.map((flag) => {
+                            const selected = activeReds.some(
+                              (item) => item.toLowerCase() === flag.toLowerCase(),
+                            );
+                            return (
+                              <button
+                                key={flag}
+                                type="button"
+                                disabled={flagSaving}
+                                aria-pressed={selected}
+                                data-testid={`red-flag-preset-${flag}`}
+                                onClick={() => void handleToggleFlag('red', flag)}
+                                className={`inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                                  selected
+                                    ? 'border-rose-400/70 bg-rose-500/25 text-rose-100'
+                                    : 'border-white/12 bg-[#131924] text-slate-300 hover:border-rose-400/40 hover:text-white'
+                                }`}
+                              >
+                                {selected ? (
+                                  <Check
+                                    className="h-3 w-3 text-rose-300 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                ) : (
+                                  <Plus
+                                    className="h-3 w-3 text-slate-400 shrink-0"
+                                    aria-hidden="true"
+                                  />
+                                )}
+                                <span>{flag}</span>
+                              </button>
+                            );
+                          })}
+
+                          {customReds.map((flag) => (
+                            <button
+                              key={`custom-r-${flag}`}
+                              type="button"
+                              disabled={flagSaving}
+                              onClick={() => void handleToggleFlag('red', flag)}
+                              title="Премахни собствен червен флаг"
+                              className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-rose-400/70 bg-rose-500/20 px-2.5 py-1 text-xs font-medium text-rose-100 transition-colors hover:bg-rose-500/30"
+                            >
+                              <span>{flag}</span>
+                              <X className="h-3 w-3 shrink-0" aria-hidden="true" />
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Поле за добавяне на собствен флаг */}
+                    <form
+                      onSubmit={handleAddCustomFlag}
+                      data-testid="dating-custom-flag-form"
+                      className="flex flex-col gap-2 border-t border-white/[0.08] pt-3 sm:flex-row sm:items-center"
+                    >
+                      <div
+                        role="group"
+                        aria-label="Тип на собствения флаг"
+                        className="inline-flex rounded-lg border border-white/12 bg-[#131924] p-0.5 shrink-0"
+                      >
+                        <button
+                          type="button"
+                          data-testid="custom-flag-kind-green"
+                          aria-pressed={customFlagKind === 'green'}
+                          onClick={() => setCustomFlagKind('green')}
+                          className={`min-h-[32px] rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            customFlagKind === 'green'
+                              ? 'bg-emerald-500/25 text-emerald-200'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Зелен флаг
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="custom-flag-kind-red"
+                          aria-pressed={customFlagKind === 'red'}
+                          onClick={() => setCustomFlagKind('red')}
+                          className={`min-h-[32px] rounded-md px-2.5 text-xs font-semibold transition-colors whitespace-nowrap ${
+                            customFlagKind === 'red'
+                              ? 'bg-rose-500/25 text-rose-200'
+                              : 'text-slate-400 hover:text-white'
+                          }`}
+                        >
+                          Червен флаг
+                        </button>
+                      </div>
+
+                      <input
+                        type="text"
+                        data-testid="dating-custom-flag-input"
+                        value={customFlagDraft}
+                        onChange={(e) => setCustomFlagDraft(e.target.value)}
+                        placeholder={
+                          customFlagKind === 'green'
+                            ? 'Добави собствен зелен сигнал…'
+                            : 'Добави собствен червен сигнал…'
+                        }
+                        className="h-9 flex-1 rounded-lg border border-white/15 bg-[#131924] px-3 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
+                      />
+
+                      <button
+                        type="submit"
+                        data-testid="dating-custom-flag-submit-btn"
+                        disabled={flagSaving || !customFlagDraft.trim()}
+                        className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-45 whitespace-nowrap shrink-0"
+                      >
+                        <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>Добави</span>
+                      </button>
+                    </form>
+                  </div>
+                );
+              })()}
             </section>
 
             {/* Блок 2: Настройки на профила, външен Gemini линк и Памет */}

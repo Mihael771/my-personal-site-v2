@@ -12,6 +12,11 @@ import {
   SavedCoachProtocol,
 } from '../types/fitness';
 import { computeReciprocitySummary } from './datingReciprocity';
+import { sanitizeFlagsTracker } from './datingFlags';
+import {
+  PROSTATE_VASCULAR_HABIT_DEFS,
+  computeVascularPotentialToday,
+} from './prostateVascular';
 
 export interface LiveAiCoachHistoryMessage {
   role: 'user' | 'model' | 'assistant';
@@ -79,7 +84,7 @@ const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
 const GEMINI_API_BASE_URL =
   'https://generativelanguage.googleapis.com/v1beta/models';
 
-const MAX_BIOMETRIC_CONTEXT_CHARS = 1200;
+const MAX_BIOMETRIC_CONTEXT_CHARS = 1600;
 const RATE_LIMIT_EXHAUSTED_MESSAGE =
   'Достигнат е безплатният лимит на API ключа. Изчакай 60 секунди или провери квотата си в ai.dev/rate-limit.';
 
@@ -416,8 +421,9 @@ const MODE_SYSTEM_PROMPTS: Record<LiveAiCoachMode, string> = {
     'Анализирай реалните тренировъчни данни и биометрията на потребителя и давай прецизни насоки за обем, интензивност, избор на упражнения, техника, RPE/RIR и периодизация.',
   ].join(' '),
   lover: [
-    'Ти си експерт по мъжка сексуална физиология, съдов кръвоток (ендотелна функция и азотен оксид), тренировка на тазовото дъно (Kegel / Reverse Kegel), сексуална издръжливост и регулация на автономната нервна система (симпатиков vs парасимпатиков баланс).',
-    'Давай директни, научно обосновани, тактически и практични препоръки без табута, срам или клишета, съобразени с актуалния сън, HRV, ниво на стрес, въздържание и съдови фактори на потребителя.',
+    'Ти си експерт по мъжка сексуална физиология, здраве на простатата, съдов кръвоток (ендотелна функция и азотен оксид), тренировка и отпускане на тазовото дъно (Kegel / Reverse Kegel), сексуална издръжливост и регулация на автономната нервна система (симпатиков vs парасимпатиков баланс).',
+    'Когато потребителят пита за качество на ерекцията, кръвоток или простата, ЗАДЪЛЖИТЕЛНО анализирай конкретните му днешни числа (скорошен прием на никотин/кофеин и час на приема, сънен дефицит, HRV спрямо базата, натрупана тренировъчна умора и особено тежки тренировки за долна част/кръст, пропусната хидратация/електролити и навици за простатата) и дай точен, практичен план стъпка по стъпка как да максимизира кръвотока и нервния баланс в следващите часове.',
+    'Давай директни, научно обосновани, тактически и практични препоръки без табута, срам или клишета.',
   ].join(' '),
   recovery: [
     'Ти си специалист по сън, циркаден ритъм, хранене, хормонален баланс (тестостерон, кортизол, щитовидна функция) и възстановяване на централната нервна система (ЦНС).',
@@ -433,7 +439,8 @@ const SHARED_COACH_RULES = [
   'ПРАВИЛА ЗА ОТГОВОРА:',
   '- Отговаряй САМО на ясен, стегнат и естествен български език.',
   '- Бъди директен, конкретен и практичен — БЕЗ уводи, празни приказки, мотивационни клишета или излишни извинения.',
-  '- Когато биометричните данни от последните 7 дни са релевантни към въпроса, стъпи директно върху конкретните числа на потребителя (сън, Deep/REM, HRV, RHR, тренировки, либидо, въздържание, стимуланти).',
+  '- Когато биометричните данни от последните 7 дни са релевантни към въпроса, стъпи директно върху конкретните числа на потребителя (сън, Deep/REM, HRV, RHR, тренировки, либидо, въздържание, стимуланти, час на последен никотин/кофеин, навици за простата и съдов потенциал).',
+  '- При въпроси за качество на ерекцията, кръвоток или простата: диагностицирай точните днешни спирачки (скорошен никотин/кофеин, сънен дефицит, натрупана тренировъчна умора/хипертонус на тазовото дъно, пропусната хидратация/навици) и дай точен план стъпка по стъпка за максимален кръвоток и нервен баланс в следващите часове.',
   '- Структурирай отговора кратко и четимо (напр. кратък извод + конкретни стъпки/числа/протокол).',
   '- Когато проверяваш научни факти, проучвания или добавки, използвай Google Search и базираните на доказателства изводи.',
 ].join('\n');
@@ -796,8 +803,46 @@ export function buildUserBiometricContext(
   if (vascularStressorDays > 0) {
     stressorParts.push(`съдови стресори ${vascularStressorDays}д`);
   }
+  const latestLogForStimulants = recentLogs[recentLogs.length - 1];
+  if (latestLogForStimulants?.lastNicotineTime) {
+    stressorParts.push(`последен никотин ${latestLogForStimulants.lastNicotineTime}`);
+  }
+  if (latestLogForStimulants?.lastCaffeineTime) {
+    stressorParts.push(`последен кофеин ${latestLogForStimulants.lastCaffeineTime}`);
+  }
   if (stressorParts.length > 0) {
     lines.push(`- Стимуланти: ${stressorParts.join(' | ')}`);
+  }
+
+  // 5b. Prostate & Vascular Protocol status for anchor date
+  const vascularToday = computeVascularPotentialToday({
+    dailyLogs,
+    hevyWorkouts,
+    todayKey: anchorDate,
+  });
+  const missedProstateHabits = PROSTATE_VASCULAR_HABIT_DEFS.filter(
+    (d) => !vascularToday.habits[d.key]
+  ).map((d) => d.label);
+  const prostateSummaryParts: string[] = [
+    `Съдов потенциал ${vascularToday.score}% (${vascularToday.tierLabel})`,
+    `навици ${vascularToday.completedHabitsCount}/${vascularToday.totalHabits}`,
+  ];
+  if (vascularToday.heavyWorkout.hasHeavyLowerBodyToday) {
+    prostateSummaryParts.push(
+      `тежки крака/кръст днес (${vascularToday.heavyWorkout.workoutTitle ?? 'Hevy'})`
+    );
+  }
+  if (
+    vascularToday.completedHabitsCount > 0 ||
+    vascularToday.todayNicotineTime ||
+    vascularToday.todayCaffeineTime ||
+    vascularToday.heavyWorkout.hasHeavyLowerBodyToday
+  ) {
+    const missedSuffix =
+      missedProstateHabits.length > 0 && missedProstateHabits.length <= 3
+        ? ` | Пропуснати: ${missedProstateHabits.join(', ')}`
+        : '';
+    lines.push(`- Простата & кръвоток: ${prostateSummaryParts.join(' | ')}${missedSuffix}`);
   }
 
   // 6. Last 3 workouts from Hevy (compact summary)
@@ -1421,6 +1466,8 @@ export function sanitizeDatingProfiles(raw: unknown): DatingProfile[] | undefine
       }
     }
 
+    const flagsTracker = sanitizeFlagsTracker(obj.flagsTracker);
+
     cleaned.push({
       id,
       name,
@@ -1429,6 +1476,7 @@ export function sanitizeDatingProfiles(raw: unknown): DatingProfile[] | undefine
       ...(intimacyNotes ? { intimacyNotes } : {}),
       ...(notes ? { notes } : {}),
       ...(interactions ? { interactions } : {}),
+      ...(flagsTracker ? { flagsTracker } : {}),
       ...(externalGeminiChatUrl ? { externalGeminiChatUrl } : {}),
       ...(updatedAt ? { updatedAt } : {}),
     });
@@ -1635,9 +1683,37 @@ function buildCoachUpdateSummary(
   if (vascularDays > 0) {
     stimulantParts.push(`Съдови стресори (${vascularDays}д/7д)`);
   }
+  const latestUpdateLog = effectiveLogs[effectiveLogs.length - 1];
+  if (latestUpdateLog?.lastNicotineTime) {
+    stimulantParts.push(`Последен никотин ${latestUpdateLog.lastNicotineTime}`);
+  }
+  if (latestUpdateLog?.lastCaffeineTime) {
+    stimulantParts.push(`Последен кофеин ${latestUpdateLog.lastCaffeineTime}`);
+  }
   lines.push(
     `- Активни стимуланти: ${stimulantParts.length > 0 ? stimulantParts.join(' | ') : 'няма отбелязани'}`
   );
+
+  const anchorForSummary = latestUpdateLog?.date ?? getLocalTodayIso();
+  const vascularSummary = computeVascularPotentialToday({
+    dailyLogs,
+    hevyWorkouts,
+    todayKey: anchorForSummary,
+  });
+  if (
+    vascularSummary.completedHabitsCount > 0 ||
+    vascularSummary.todayNicotineTime ||
+    vascularSummary.todayCaffeineTime ||
+    vascularSummary.heavyWorkout.hasHeavyLowerBodyToday
+  ) {
+    lines.push(
+      `- Простата & кръвоток: Съдов потенциал ${vascularSummary.score}% (${vascularSummary.completedHabitsCount}/${vascularSummary.totalHabits} навика)${
+        vascularSummary.heavyWorkout.hasHeavyLowerBodyToday
+          ? ' | Тежка тренировка крака/кръст днес'
+          : ''
+      }`
+    );
+  }
 
   // Last 3 workouts in Hevy
   const recentWorkouts = sortedWorkoutsDesc.slice(0, 3);

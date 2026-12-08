@@ -25,6 +25,7 @@ import type {
   DailyBiometricLog,
   DatingProfile,
   HevyWorkout,
+  LiveAiCoachMode,
   MaleHealthDatePrepPlan,
   MaleHealthT60Checklist,
   MorningErectionQuality,
@@ -51,6 +52,8 @@ import {
 import { PreDatePrimingPanel } from './PreDatePrimingPanel';
 import { MobileNotesChecklistCard } from './MobileNotesChecklistCard';
 import { ArousalPacingPelvicResetCard } from './ArousalPacingPelvicResetCard';
+import { ProstateVascularProtocolCard } from './ProstateVascularProtocolCard';
+import type { ModuleFocusRequest } from '../utils/moduleSearchIndex';
 
 interface MaleHealthTabPageProps {
   dailyLogs: DailyBiometricLog[];
@@ -62,6 +65,8 @@ interface MaleHealthTabPageProps {
   datingProfiles?: DatingProfile[];
   onSaveDailyLog: (entry: DailyBiometricLog) => Promise<void>;
   onSaveDatePrepPlan: (plan: MaleHealthDatePrepPlan) => Promise<void>;
+  onAskAiCoach?: (payload: { mode: LiveAiCoachMode; question: string }) => void;
+  moduleFocusRequest?: ModuleFocusRequest | null;
 }
 
 const ERECTION_OPTIONS: Array<{
@@ -615,6 +620,7 @@ function PelvicFloorTrainer({
   return (
     <section
       data-testid="pelvic-floor-section"
+      data-module-id="male-health-pelvic-trainer"
       aria-label="Тренажор за тазово дъно"
       className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
     >
@@ -1217,17 +1223,38 @@ export function MaleHealthTabPage({
   datingProfiles = [],
   onSaveDailyLog,
   onSaveDatePrepPlan,
+  onAskAiCoach,
+  moduleFocusRequest,
 }: MaleHealthTabPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
 
   const [quickDateKey, setQuickDateKey] = useState<string>(todayKey);
   const [nowTick, setNowTick] = useState<Date>(() => new Date());
-  const [previewT60, setPreviewT60] = useState<boolean>(false);
-  const [showPreDatePriming, setShowPreDatePriming] = useState<boolean>(false);
+  const [previewT60, setPreviewT60] = useState<boolean>(
+    moduleFocusRequest?.subAction?.maleHealthAction === 't60',
+  );
+  const [showPreDatePriming, setShowPreDatePriming] = useState<boolean>(
+    moduleFocusRequest?.subAction?.maleHealthAction === 'priming',
+  );
+  const [arousalExpandSeq, setArousalExpandSeq] = useState<number>(
+    moduleFocusRequest?.subAction?.maleHealthAction === 'arousal' ? 1 : 0,
+  );
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const saveNoticeTimerRef = useRef<number | null>(null);
   const primingContainerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const action = moduleFocusRequest?.subAction?.maleHealthAction;
+    if (!action || !moduleFocusRequest?.seq) return;
+    if (action === 'priming') {
+      setShowPreDatePriming(true);
+    } else if (action === 't60') {
+      setPreviewT60(true);
+    } else if (action === 'arousal') {
+      setArousalExpandSeq((s) => s + 1);
+    }
+  }, [moduleFocusRequest?.seq, moduleFocusRequest?.subAction?.maleHealthAction]);
 
   // Refresh clock every 30s so countdown and active phase update live
   useEffect(() => {
@@ -1710,6 +1737,7 @@ export function MaleHealthTabPage({
         {showT60Checklist && (
           <section
             data-testid="t60-checklist-card"
+            data-module-id="male-health-t60"
             aria-label="Компактен чеклист T-60 минути преди среща"
             className={`rounded-2xl border bg-[#0F141F] p-5 sm:p-6 ${
               report.t60Window.isAutoActive
@@ -2095,6 +2123,7 @@ export function MaleHealthTabPage({
       {/* ================================================================= */}
       <section
         data-testid="male-health-overview-section"
+        data-module-id="male-health-overview"
         aria-label="Горни индикатори и бърз дневен вход"
         className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
       >
@@ -2660,6 +2689,7 @@ export function MaleHealthTabPage({
       {/* ================================================================= */}
       <section
         data-testid="circadian-readiness-section"
+        data-module-id="male-health-circadian"
         aria-label="Дневен прозорец на пикова готовност"
         className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
       >
@@ -2783,6 +2813,7 @@ export function MaleHealthTabPage({
       {/* ================================================================= */}
       <section
         data-testid="date-prep-section"
+        data-module-id="male-health-date-prep"
         aria-label="Режим Подготовка за среща"
         className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
       >
@@ -3088,6 +3119,19 @@ export function MaleHealthTabPage({
       />
 
       {/* ================================================================= */}
+      {/* ПРОТОКОЛ: ПРОСТАТА & МАКСИМАЛЕН КРЪВОТОК                          */}
+      {/* ================================================================= */}
+      <ProstateVascularProtocolCard
+        dailyLogs={dailyLogs}
+        hevyWorkouts={hevyWorkouts}
+        todayKey={todayKey}
+        onPatchTodayLog={(patch, clearedKeys) =>
+          patchDailyLogForDate(todayKey, patch, clearedKeys)
+        }
+        onAskAiCoach={onAskAiCoach}
+      />
+
+      {/* ================================================================= */}
       {/* СЕКЦИЯ 3: 2-МИНУТЕН ТРЕНАЖОР ЗА ТАЗОВО ДЪНО                       */}
       {/* ================================================================= */}
       <PelvicFloorTrainer
@@ -3112,6 +3156,7 @@ export function MaleHealthTabPage({
         onCompleteSession={() => {
           void patchDailyLogForDate(todayKey, { pelvicFloorDone: true });
         }}
+        expandSeq={arousalExpandSeq}
       />
 
       {/* ================================================================= */}
@@ -3119,6 +3164,7 @@ export function MaleHealthTabPage({
       {/* ================================================================= */}
       <section
         data-testid="male-health-analytics-section"
+        data-module-id="male-health-analytics"
         aria-label="30-дневна графика и калибрация"
         className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
       >

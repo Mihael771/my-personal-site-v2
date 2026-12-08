@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   BookOpen,
@@ -43,6 +43,8 @@ import { ExerciseMuscleTags } from './ExerciseMuscleTags';
 import { ExerciseTechniqueModal } from './ExerciseTechniqueModal';
 import { HevyExerciseProgressModule } from './HevyExerciseProgressModule';
 
+import type { ModuleFocusRequest } from '../utils/moduleSearchIndex';
+
 interface HevyWorkoutsPageProps {
   workouts: HevyWorkout[];
   bodyWeightKg?: number | null;
@@ -53,6 +55,7 @@ interface HevyWorkoutsPageProps {
     mapping: CustomExerciseMapping | null,
   ) => Promise<void>;
   onCheckHevyDownloads?: () => Promise<HevyAutoSyncResult | null>;
+  moduleFocusRequest?: ModuleFocusRequest | null;
 }
 
 interface ImportFeedback {
@@ -88,6 +91,7 @@ export function HevyWorkoutsPage({
   onSaveWorkouts,
   onSaveCustomExerciseMapping,
   onCheckHevyDownloads,
+  moduleFocusRequest,
 }: HevyWorkoutsPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<string>('');
@@ -102,10 +106,19 @@ export function HevyWorkoutsPage({
   const [editingExerciseTitle, setEditingExerciseTitle] = useState<string | null>(
     null,
   );
-  const [activeTab, setActiveTab] = useState<'history' | 'library'>('history');
+  const [activeTab, setActiveTab] = useState<'history' | 'library'>(
+    moduleFocusRequest?.subAction?.hevyTab ?? 'history',
+  );
   const [techniqueQuery, setTechniqueQuery] = useState<string | null>(null);
   const [directTechniqueItem, setDirectTechniqueItem] =
     useState<FreeExerciseDbItem | null>(null);
+
+  useEffect(() => {
+    const reqTab = moduleFocusRequest?.subAction?.hevyTab;
+    if (reqTab) {
+      setActiveTab(reqTab);
+    }
+  }, [moduleFocusRequest?.seq, moduleFocusRequest?.subAction?.hevyTab]);
 
   const unrecognizedExercises = useMemo(
     () => findUnrecognizedExercises(workouts, customExerciseMappings),
@@ -273,6 +286,7 @@ export function HevyWorkoutsPage({
     <section
       id="hevy"
       data-testid="hevy-workouts-page"
+      data-module-id={activeTab === 'library' ? 'hevy-library' : 'hevy-workouts'}
       aria-label="Тренировки (Hevy)"
       className="mx-auto max-w-[1280px] px-4 py-8 sm:px-6"
     >

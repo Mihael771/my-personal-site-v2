@@ -99,6 +99,7 @@ export function MobileNotesChecklistCard({
   return (
     <section
       data-testid="mobile-notes-checklist-card"
+      data-module-id="mobile-notes-checklist"
       aria-label="Карта за телефона (Notes) — 1-клик копиране"
       className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6 space-y-4"
     >

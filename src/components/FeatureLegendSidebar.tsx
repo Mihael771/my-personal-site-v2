@@ -1,0 +1,585 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowDownAZ,
+  ArrowUpDown,
+  ChevronDown,
+  ChevronRight,
+  Compass,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Search,
+  X,
+} from 'lucide-react';
+import {
+  LEGEND_GROUPS,
+  LEGEND_MODULES,
+  filterAndSortLegendModules,
+  type LegendGroupId,
+  type LegendModuleItem,
+  type LegendSortMode,
+} from '../utils/moduleSearchIndex';
+import { getLocationKey, type NavLocation } from '../utils/navigation';
+
+const COLLAPSED_STORAGE_KEY = 'fizioprogres_legend_collapsed_v1';
+const SORT_STORAGE_KEY = 'fizioprogres_legend_sort_v1';
+
+interface FeatureLegendSidebarProps {
+  activeLocation: NavLocation;
+  mobileOpen: boolean;
+  onCloseMobile: () => void;
+  onSelectModule: (mod: LegendModuleItem) => void;
+  forcedActiveModuleId?: string | null;
+}
+
+function readStoredBoolean(key: string, fallback: boolean): boolean {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (raw === '1' || raw === 'true') return true;
+    if (raw === '0' || raw === 'false') return false;
+  } catch {
+    // Ignore storage errors
+  }
+  return fallback;
+}
+
+function readStoredSortMode(): LegendSortMode {
+  try {
+    const raw = window.localStorage.getItem(SORT_STORAGE_KEY);
+    if (raw === 'alpha' || raw === 'importance') return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'importance';
+}
+
+export function FeatureLegendSidebar({
+  activeLocation,
+  mobileOpen,
+  onCloseMobile,
+  onSelectModule,
+  forcedActiveModuleId = null,
+}: FeatureLegendSidebarProps) {
+  const [collapsed, setCollapsed] = useState<boolean>(() =>
+    readStoredBoolean(COLLAPSED_STORAGE_KEY, false),
+  );
+  const [sortMode, setSortMode] = useState<LegendSortMode>(() =>
+    readStoredSortMode(),
+  );
+  const [searchQuery, setSearchQuery] = useState<string>('');
+  const [openGroups, setOpenGroups] = useState<Record<LegendGroupId, boolean>>({
+    'daily-start': true,
+    'training-body': true,
+    'love-sexology': true,
+    'analytics-discipline': true,
+    'ai-system': true,
+  });
+  const [spyActiveId, setSpyActiveId] = useState<string | null>(null);
+
+  const clickLockUntilRef = useRef<number>(0);
+  const activeLocationKey = getLocationKey(activeLocation);
+
+  // Sync collapsed state to localStorage
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(COLLAPSED_STORAGE_KEY, collapsed ? '1' : '0');
+    } catch {
+      // Ignore storage errors
+    }
+  }, [collapsed]);
+
+  // Sync sort mode to localStorage
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SORT_STORAGE_KEY, sortMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [sortMode]);
+
+  // Close mobile drawer on Escape
+  useEffect(() => {
+    if (!mobileOpen) return;
+    function handleKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        onCloseMobile();
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown);
+    return () => document.removeEventListener('keydown', handleKeyDown);
+  }, [mobileOpen, onCloseMobile]);
+
+  // Sync forced active module when user clicks a legend item
+  useEffect(() => {
+    if (!forcedActiveModuleId) return;
+    setSpyActiveId(forcedActiveModuleId);
+    clickLockUntilRef.current = Date.now() + 900;
+  }, [forcedActiveModuleId]);
+
+  // Scroll-Spy via IntersectionObserver + MutationObserver for dynamically mounted tabs/panels
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof IntersectionObserver === 'undefined') {
+      return;
+    }
+
+    const visibleRatios = new Map<string, { ratio: number; top: number }>();
+
+    const pickActiveModule = () => {
+      if (Date.now() < clickLockUntilRef.current) return;
+      let bestId: string | null = null;
+      let bestScore = -Infinity;
+
+      for (const [id, metrics] of visibleRatios.entries()) {
+        if (metrics.ratio <= 0) continue;
+        // Prefer elements whose top is near the upper viewport reading zone (~150px)
+        const distanceFromIdeal = Math.abs(metrics.top - 160);
+        const score = metrics.ratio * 100 - distanceFromIdeal * 0.08;
+        if (score > bestScore) {
+          bestScore = score;
+          bestId = id;
+        }
+      }
+
+      if (bestId) {
+        setSpyActiveId(bestId);
+      }
+    };
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          const id = (entry.target as HTMLElement).dataset.moduleId;
+          if (!id) continue;
+          if (entry.isIntersecting && entry.intersectionRatio > 0) {
+            visibleRatios.set(id, {
+              ratio: entry.intersectionRatio,
+              top: entry.boundingClientRect.top,
+            });
+          } else {
+            visibleRatios.delete(id);
+          }
+        }
+        pickActiveModule();
+      },
+      {
+        rootMargin: '-12% 0px -38% 0px',
+        threshold: [0, 0.1, 0.25, 0.5, 0.75],
+      },
+    );
+
+    const observedElements = new Set<Element>();
+
+    const scanAndObserve = () => {
+      const nodes = document.querySelectorAll('[data-module-id]');
+      const currentSet = new Set<Element>(nodes);
+
+      for (const el of observedElements) {
+        if (!currentSet.has(el)) {
+          observer.unobserve(el);
+          observedElements.delete(el);
+          const id = (el as HTMLElement).dataset.moduleId;
+          if (id) visibleRatios.delete(id);
+        }
+      }
+
+      for (const el of nodes) {
+        if (!observedElements.has(el)) {
+          observer.observe(el);
+          observedElements.add(el);
+        }
+      }
+
+      // If nothing has intersected yet, default to the first visible module on the current page
+      if (nodes.length > 0 && visibleRatios.size === 0 && Date.now() >= clickLockUntilRef.current) {
+        const firstId = (nodes[0] as HTMLElement).dataset.moduleId ?? null;
+        if (firstId) setSpyActiveId(firstId);
+      }
+    };
+
+    scanAndObserve();
+
+    const mainEl = document.querySelector('main');
+    const mutationObserver =
+      mainEl && typeof MutationObserver !== 'undefined'
+        ? new MutationObserver(() => {
+            scanAndObserve();
+          })
+        : null;
+
+    if (mutationObserver && mainEl) {
+      mutationObserver.observe(mainEl, {
+        childList: true,
+        subtree: true,
+        attributes: true,
+        attributeFilter: ['data-module-id'],
+      });
+    }
+
+    return () => {
+      mutationObserver?.disconnect();
+      observer.disconnect();
+    };
+  }, [activeLocationKey]);
+
+  const groupedModules = useMemo(
+    () => filterAndSortLegendModules(LEGEND_MODULES, searchQuery, sortMode),
+    [searchQuery, sortMode],
+  );
+
+  const totalMatches = useMemo(() => {
+    let count = 0;
+    for (const list of groupedModules.values()) {
+      count += list.length;
+    }
+    return count;
+  }, [groupedModules]);
+
+  const isSearching = searchQuery.trim().length > 0;
+
+  function toggleGroup(groupId: LegendGroupId) {
+    setOpenGroups((prev) => ({
+      ...prev,
+      [groupId]: !prev[groupId],
+    }));
+  }
+
+  function handleItemClick(
+    e: React.MouseEvent<HTMLAnchorElement>,
+    mod: LegendModuleItem,
+  ) {
+    e.preventDefault();
+    clickLockUntilRef.current = Date.now() + 900;
+    setSpyActiveId(mod.id);
+    onSelectModule(mod);
+    if (mobileOpen) {
+      onCloseMobile();
+    }
+  }
+
+  function renderLegendBody(isMobileDrawer: boolean) {
+    return (
+      <div className="flex h-full flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Compass
+              className="h-4 w-4 text-[var(--accent-text)] shrink-0"
+              aria-hidden="true"
+            />
+            <div className="min-w-0">
+              <h2 className="truncate font-display text-xs font-bold tracking-tight text-white">
+                Легенда на функциите
+              </h2>
+              <p className="font-mono text-[10px] tabular-nums text-slate-400">
+                {isSearching
+                  ? `${totalMatches} от ${LEGEND_MODULES.length} модула`
+                  : `${LEGEND_MODULES.length} активни модула`}
+              </p>
+            </div>
+          </div>
+
+          {isMobileDrawer ? (
+            <button
+              type="button"
+              data-testid="legend-mobile-close-btn"
+              onClick={onCloseMobile}
+              aria-label="Затвори легендата"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/12 bg-[#131924] text-slate-300 transition-colors hover:border-white/25 hover:text-white shrink-0"
+            >
+              <X className="h-4 w-4" aria-hidden="true" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              data-testid="legend-collapse-btn"
+              onClick={() => setCollapsed(true)}
+              title="Свий легендата"
+              aria-label="Свий легендата"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-white/12 bg-[#131924] text-slate-300 transition-colors hover:border-[var(--accent)] hover:text-white shrink-0"
+            >
+              <PanelLeftClose className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
+        </div>
+
+        {/* Filter & Sort Controls */}
+        <div className="space-y-2 border-b border-white/[0.08] px-3 py-2.5">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500"
+              aria-hidden="true"
+            />
+            <input
+              type="search"
+              data-testid={
+                isMobileDrawer ? 'legend-search-input-mobile' : 'legend-search-input'
+              }
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Филтрирай функция…"
+              aria-label="Филтрирай функция по име или ключова дума"
+              className="h-8 w-full rounded-lg border border-white/12 bg-[#131924] pl-8 pr-7 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
+            />
+            {searchQuery && (
+              <button
+                type="button"
+                onClick={() => setSearchQuery('')}
+                aria-label="Изчисти филтъра"
+                className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-white"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            )}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Сортиране в групите"
+            className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#131924] p-0.5"
+          >
+            <button
+              type="button"
+              data-testid={
+                isMobileDrawer ? 'legend-sort-importance-mobile' : 'legend-sort-importance'
+              }
+              aria-pressed={sortMode === 'importance'}
+              onClick={() => setSortMode('importance')}
+              className={`inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                sortMode === 'importance'
+                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <ArrowUpDown className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>По важност</span>
+            </button>
+            <button
+              type="button"
+              data-testid={
+                isMobileDrawer ? 'legend-sort-alpha-mobile' : 'legend-sort-alpha'
+              }
+              aria-pressed={sortMode === 'alpha'}
+              onClick={() => setSortMode('alpha')}
+              className={`inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                sortMode === 'alpha'
+                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <ArrowDownAZ className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>А–Я</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Scrollable 5 Groups List */}
+        <nav
+          aria-label="Навигационна легенда по модули"
+          className="legend-scroll flex-1 overflow-y-auto px-2 py-2.5 space-y-2"
+        >
+          {totalMatches === 0 ? (
+            <div className="px-2.5 py-6 text-center text-xs text-slate-400">
+              Няма намерена функция за „{searchQuery}“.
+            </div>
+          ) : (
+            LEGEND_GROUPS.map((group) => {
+              const items = groupedModules.get(group.id) ?? [];
+              if (isSearching && items.length === 0) return null;
+
+              const isExpanded = isSearching ? true : openGroups[group.id];
+
+              return (
+                <div
+                  key={group.id}
+                  data-testid={`legend-group-${group.id}`}
+                  className="rounded-xl border border-white/[0.06] bg-[#111723]/75"
+                >
+                  <button
+                    type="button"
+                    aria-expanded={isExpanded}
+                    onClick={() => toggleGroup(group.id)}
+                    className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-white/[0.03] rounded-xl"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`h-2 w-2 rounded-full shrink-0 ${group.accentDotClass}`}
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0">
+                        <div className="truncate text-[11px] font-bold text-slate-100">
+                          {group.title}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px]">
+                          <span className={`font-medium ${group.accentTextClass}`}>
+                            {group.priorityLabel}
+                          </span>
+                          <span className="text-slate-600" aria-hidden="true">
+                            ·
+                          </span>
+                          <span className="font-mono tabular-nums text-slate-500">
+                            {items.length}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    {isExpanded ? (
+                      <ChevronDown
+                        className="h-3.5 w-3.5 text-slate-500 shrink-0"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <ChevronRight
+                        className="h-3.5 w-3.5 text-slate-500 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                  </button>
+
+                  {isExpanded && (
+                    <ul className="space-y-0.5 px-1.5 pb-2 pt-0.5">
+                      {items.map((mod) => {
+                        const isActive = spyActiveId === mod.id;
+                        return (
+                          <li key={mod.id}>
+                            <a
+                              href={`#module-${mod.id}`}
+                              data-testid={`legend-link-${mod.id}`}
+                              aria-current={isActive ? 'location' : undefined}
+                              title={mod.subtitle}
+                              onClick={(e) => handleItemClick(e, mod)}
+                              className={`group flex items-start gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                                isActive
+                                  ? 'bg-[var(--accent-soft)] text-white font-semibold'
+                                  : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
+                              }`}
+                            >
+                              <span
+                                className={`mt-0.5 w-4 shrink-0 text-right font-mono text-[10px] tabular-nums ${
+                                  isActive
+                                    ? 'text-[var(--accent-text)] font-bold'
+                                    : mod.isTopPriority
+                                      ? 'text-slate-300 font-semibold'
+                                      : 'text-slate-500'
+                                }`}
+                              >
+                                {mod.importance}
+                              </span>
+
+                              <span className="min-w-0 flex-1 leading-snug">
+                                <span className="flex items-center gap-1.5">
+                                  <span className="truncate">{mod.title}</span>
+                                  {mod.isTopPriority && (
+                                    <span
+                                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${group.accentDotClass}`}
+                                      title="Топ приоритет"
+                                      aria-label="Топ приоритет"
+                                    />
+                                  )}
+                                </span>
+                              </span>
+                            </a>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </nav>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      {/* Desktop Sticky Left Sidebar (lg+) */}
+      <aside
+        aria-label="Лява легенда с функциите"
+        data-testid="feature-legend-sidebar"
+        className={`hidden lg:block shrink-0 sticky top-[104px] self-start transition-[width] duration-200 ${
+          collapsed ? 'w-[52px]' : 'w-[264px]'
+        }`}
+      >
+        {collapsed ? (
+          <div className="flex flex-col items-center gap-2.5 rounded-2xl border border-white/10 bg-[#0F141F] py-3 px-1.5 max-h-[calc(100vh-7.5rem)] overflow-y-auto legend-scroll">
+            <button
+              type="button"
+              data-testid="legend-expand-btn"
+              onClick={() => setCollapsed(false)}
+              title="Разгъни легендата с функциите"
+              aria-label="Разгъни легендата с функциите"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-white/15 bg-[#131924] text-[var(--accent-text)] transition-colors hover:border-[var(--accent)] hover:text-white"
+            >
+              <PanelLeftOpen className="h-4 w-4" aria-hidden="true" />
+            </button>
+
+            <div className="h-px w-6 bg-white/10" aria-hidden="true" />
+
+            {LEGEND_GROUPS.map((group) => {
+              const firstModule = LEGEND_MODULES.find(
+                (m) => m.groupId === group.id && m.importance === 1,
+              );
+              const groupHasActive = LEGEND_MODULES.some(
+                (m) => m.groupId === group.id && m.id === spyActiveId,
+              );
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  title={`${group.title} (${group.priorityLabel}) — кликни за разгъване`}
+                  aria-label={group.title}
+                  onClick={() => {
+                    setCollapsed(false);
+                    setOpenGroups((prev) => ({ ...prev, [group.id]: true }));
+                    if (firstModule) {
+                      clickLockUntilRef.current = Date.now() + 900;
+                      setSpyActiveId(firstModule.id);
+                      onSelectModule(firstModule);
+                    }
+                  }}
+                  className={`flex h-9 w-9 flex-col items-center justify-center rounded-xl border text-[10px] font-mono font-bold tabular-nums transition-colors ${
+                    groupHasActive
+                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-white'
+                      : 'border-white/10 bg-[#131924] text-slate-300 hover:border-white/25 hover:text-white'
+                  }`}
+                >
+                  <span
+                    className={`mb-0.5 h-1.5 w-1.5 rounded-full ${group.accentDotClass}`}
+                    aria-hidden="true"
+                  />
+                  <span>{group.order}</span>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="flex max-h-[calc(100vh-7.5rem)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0F141F]">
+            {renderLegendBody(false)}
+          </div>
+        )}
+      </aside>
+
+      {/* Mobile Slide-Over Drawer (< lg) */}
+      {mobileOpen && (
+        <div
+          className="fixed inset-0 z-50 flex lg:hidden"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Легенда с функциите"
+          data-testid="feature-legend-mobile-drawer"
+        >
+          <div
+            className="fixed inset-0 bg-black/65 backdrop-blur-[2px]"
+            onClick={onCloseMobile}
+            aria-hidden="true"
+          />
+          <aside className="relative z-10 flex h-full w-[min(86vw,300px)] flex-col border-r border-white/15 bg-[#0F141F] shadow-2xl">
+            {renderLegendBody(true)}
+          </aside>
+        </div>
+      )}
+    </>
+  );
+}

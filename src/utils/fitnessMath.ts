@@ -44,6 +44,7 @@ import {
   sanitizeGeminiApiKey,
   sanitizeSavedCoachProtocols,
 } from './liveAiCoach';
+import { sanitizePersonalCodex } from './energyRoiAndCodex';
 import { sanitizePersonalWins } from './personalMomentumEngine';
 
 export const MUSCLE_GROUPS: MuscleDefinition[] = [
@@ -2227,6 +2228,7 @@ export function parseDiaryPayload(rawText: string): {
       sanitizeExternalGeminiUrl(rawUserSettings?.externalGeminiFitnessUrl);
     const datingProfiles = sanitizeDatingProfiles(candidate.datingProfiles);
     const decisionLogs = sanitizeDecisionLogs(candidate.decisionLogs);
+    const personalCodex = sanitizePersonalCodex(candidate.personalCodex);
 
     return {
       ok: true,
@@ -2255,6 +2257,7 @@ export function parseDiaryPayload(rawText: string): {
         ...(personalWins !== undefined ? { personalWins } : {}),
         ...(datingProfiles !== undefined ? { datingProfiles } : {}),
         ...(decisionLogs !== undefined ? { decisionLogs } : {}),
+        ...(personalCodex !== undefined ? { personalCodex } : {}),
       },
     };
   } catch {

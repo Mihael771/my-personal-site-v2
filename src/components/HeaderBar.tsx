@@ -4,8 +4,11 @@ import {
   ChevronRight,
   Cloud,
   CloudOff,
+  Compass,
   History,
   RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
 } from 'lucide-react';
 import type { CloudSyncStatus } from '../services/storageService';
 import type { ThemeAccent } from '../types/fitness';
@@ -30,6 +33,9 @@ interface HeaderBarProps {
   onThemeChange: (accent: ThemeAccent) => void;
   cloudSyncStatus?: CloudSyncStatus;
   onOpenCloudSync?: () => void;
+  onOpenLegend?: () => void;
+  emergencyResetActive?: boolean;
+  onToggleEmergencyReset?: () => void;
 }
 
 const MORE_GROUP_LABELS: Record<'training' | 'tools' | 'data', string> = {
@@ -46,6 +52,9 @@ export function HeaderBar({
   onThemeChange,
   cloudSyncStatus = 'unconfigured',
   onOpenCloudSync,
+  onOpenLegend,
+  emergencyResetActive = false,
+  onToggleEmergencyReset,
 }: HeaderBarProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
@@ -113,7 +122,7 @@ export function HeaderBar({
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-[#0B0F17]/95 backdrop-blur-sm">
       {/* Постоянна горна навигационна лента */}
-      <div className="mx-auto flex max-w-[1320px] flex-wrap items-center justify-between gap-2.5 px-3 py-2 sm:px-6 sm:py-2.5">
+      <div className="mx-auto flex max-w-[1560px] flex-wrap items-center justify-between gap-2.5 px-3 py-2 sm:px-6 sm:py-2.5">
         {/* Ляво: Лого + 3 Главни менюта + Още ▾ */}
         <div className="flex w-full flex-wrap items-center justify-between gap-2 md:w-auto md:justify-start sm:gap-3">
           <div className="flex items-center justify-between gap-2 w-full md:w-auto">
@@ -334,15 +343,32 @@ export function HeaderBar({
         </div>
       </div>
 
-      {/* Кликаема пътека (Breadcrumbs) */}
+      {/* Кликаема пътека (Breadcrumbs) + мобилен бутон „Легенда“ */}
       <div className="border-t border-white/[0.06] bg-[#0D121C]">
         <nav
           aria-label="Пътека на навигацията"
           data-testid="breadcrumbs-bar"
-          className="mx-auto flex max-w-[1320px] items-center justify-between gap-2 overflow-x-auto px-3 py-1.5 text-xs sm:px-6"
+          className="mx-auto flex max-w-[1560px] items-center justify-between gap-2 overflow-x-auto px-3 py-1.5 text-xs sm:px-6"
         >
-          <div className="flex items-center gap-1.5 shrink-0">
-            {breadcrumbs.map((crumb, idx) => (
+          <div className="flex items-center gap-2 shrink-0">
+            {onOpenLegend && (
+              <button
+                type="button"
+                data-testid="mobile-legend-open-btn"
+                onClick={onOpenLegend}
+                aria-label="Отвори легендата с функциите"
+                className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#131924] px-2.5 text-xs font-semibold text-white transition-colors hover:border-[var(--accent)] whitespace-nowrap shrink-0 lg:hidden"
+              >
+                <Compass
+                  className="h-3.5 w-3.5 text-[var(--accent-text)] shrink-0"
+                  aria-hidden="true"
+                />
+                <span>Легенда</span>
+              </button>
+            )}
+
+            <div className="flex items-center gap-1.5 shrink-0">
+              {breadcrumbs.map((crumb, idx) => (
               <div
                 key={`${crumb.label}-${idx}`}
                 className="flex items-center gap-1.5 shrink-0"
@@ -366,19 +392,58 @@ export function HeaderBar({
                   {crumb.label}
                 </button>
               </div>
-            ))}
+              ))}
+            </div>
           </div>
 
-          {canShowPrevious && previousLocation && (
-            <button
-              type="button"
-              onClick={() => onNavigateLocation(previousLocation)}
-              className="inline-flex min-h-[32px] items-center gap-1 text-[11px] font-medium text-[var(--accent-text)] whitespace-nowrap shrink-0 md:hidden"
-            >
-              <History className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>Назад</span>
-            </button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {onToggleEmergencyReset && (
+              <button
+                type="button"
+                data-testid="header-anti-spiral-btn"
+                aria-pressed={emergencyResetActive}
+                onClick={onToggleEmergencyReset}
+                title={
+                  emergencyResetActive
+                    ? 'Протокол „Анти-спирала“ е активен за днес — кликни за изключване'
+                    : 'Активирай 1-клик протокол „Анти-спирала“ за спасяване на днешния ден'
+                }
+                className={`inline-flex min-h-[30px] items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                  emergencyResetActive
+                    ? 'border-amber-400/70 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
+                    : 'border-amber-500/25 bg-[#131924] text-amber-200/90 hover:border-amber-400/55 hover:bg-amber-500/10 hover:text-white'
+                }`}
+              >
+                {emergencyResetActive ? (
+                  <ShieldCheck
+                    className="h-3.5 w-3.5 text-amber-300 shrink-0"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <ShieldAlert
+                    className="h-3.5 w-3.5 text-amber-300/90 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                <span>
+                  {emergencyResetActive
+                    ? 'Анти-спирала · АКТИВЕН'
+                    : 'Анти-спирала'}
+                </span>
+              </button>
+            )}
+
+            {canShowPrevious && previousLocation && (
+              <button
+                type="button"
+                onClick={() => onNavigateLocation(previousLocation)}
+                className="inline-flex min-h-[32px] items-center gap-1 text-[11px] font-medium text-[var(--accent-text)] whitespace-nowrap shrink-0 md:hidden"
+              >
+                <History className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>Назад</span>
+              </button>
+            )}
+          </div>
         </nav>
       </div>
     </header>

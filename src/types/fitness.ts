@@ -198,6 +198,31 @@ export interface MaleHealthDatePrepPlan {
   updatedAt?: string;
 }
 
+export type MainFocusPillar =
+  | 'training'
+  | 'study_projects'
+  | 'social_dating'
+  | 'errands_work';
+
+export type EnergyRoiStatus = 'charged' | 'neutral' | 'drained';
+
+export type PersonalCodexCategory = 'training' | 'dating' | 'sleep_mindset';
+
+export interface PersonalCodexRule {
+  id: string;
+  rule: string;
+  category: PersonalCodexCategory;
+  active: boolean;
+}
+
+export interface ProstateVascularHabits {
+  breakSitting: boolean;
+  pelvicRelaxation: boolean;
+  electrolytesHydration: boolean;
+  nitricOxideZincFood: boolean;
+  noVasoconstrictors: boolean;
+}
+
 export interface DailyBiometricLog {
   date: string; // YYYY-MM-DD (1 entry per date)
   weightKg?: number;
@@ -230,9 +255,16 @@ export interface DailyBiometricLog {
   pelvicFloorDone?: boolean; // тренировка за тазово дъно (Kegel / Reverse Kegel)
   preDatePrimingDone?: boolean; // 3-минутна настройка преди среща (Присъствие, Глас и Социална Увереност)
   vascularStressors?: boolean; // съдови спирачки през деня (алкохол, никотин или силен стрес)
+  lastNicotineTime?: string; // HH:MM последен прием на никотин за деня
+  lastCaffeineTime?: string; // HH:MM последен прием на кофеин за деня
+  prostateVascularHabits?: ProstateVascularHabits; // 5 дневни навика за простата и съдов кръвоток
   performanceHardness?: number; // самооценка твърдост 1–5 (при sexCount >= 1)
   performanceStamina?: PerformanceStaminaLevel; // самооценка контрол и издръжливост ('low' | 'good' | 'peak') при sexCount >= 1
   refractoryPeriod?: RefractoryPeriodBucket; // време за презареждане ('under_15m' | '15_to_45m' | 'over_45m') при sexCount >= 2
+  emergencyResetActive?: boolean; // Протокол „Анти-спирала“ (1-клик кризисен рестарт за деня)
+  mainFocusPillar?: MainFocusPillar; // Основна сфера на фокус за деня
+  energyRoi?: EnergyRoiStatus; // Дали денят е заредил или изцедил енергията
+  codexFollowed?: boolean; // Дали е спазен Личният Кодекс днес
   watchSyncedAt?: string; // ISO timestamp when synced from Huawei Watch / Intervals.icu
   updatedAt?: string;
 }
@@ -532,6 +564,11 @@ export interface DatingProfileInteraction {
   note?: string;
 }
 
+export interface DatingProfileFlagsTracker {
+  greenFlags: string[];
+  redFlags: string[];
+}
+
 export interface DatingProfile {
   id: string;
   name: string;
@@ -540,6 +577,7 @@ export interface DatingProfile {
   intimacyNotes?: string;
   notes?: DatingProfileNote[];
   interactions?: DatingProfileInteraction[];
+  flagsTracker?: DatingProfileFlagsTracker;
   externalGeminiChatUrl?: string;
   updatedAt?: string;
 }
@@ -590,6 +628,7 @@ export interface DiaryState {
   personalWins?: PersonalWinEntry[];
   datingProfiles?: DatingProfile[];
   decisionLogs?: DecisionLogEntry[];
+  personalCodex?: PersonalCodexRule[];
 }
 
 export interface MuscleDefinition {

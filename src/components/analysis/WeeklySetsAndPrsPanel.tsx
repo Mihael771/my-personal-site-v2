@@ -1,4 +1,4 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Plus, Trash2 } from 'lucide-react';
 import type {
   CustomExerciseMappings,
@@ -37,6 +37,8 @@ interface WeeklySetsAndPrsPanelProps {
   decisionLogs?: DecisionLogEntry[];
   onSaveDecisionLog?: (entry: DecisionLogEntry) => Promise<void>;
   onDeleteDecisionLog?: (decisionId: string) => Promise<void>;
+  requestedRightTab?: 'wins' | 'decisions';
+  requestSeq?: number;
 }
 
 export function WeeklySetsAndPrsPanel({
@@ -51,14 +53,24 @@ export function WeeklySetsAndPrsPanel({
   decisionLogs = [],
   onSaveDecisionLog,
   onDeleteDecisionLog,
+  requestedRightTab,
+  requestSeq,
 }: WeeklySetsAndPrsPanelProps) {
-  const [rightPanelTab, setRightPanelTab] = useState<'wins' | 'decisions'>('wins');
+  const [rightPanelTab, setRightPanelTab] = useState<'wins' | 'decisions'>(
+    requestedRightTab ?? 'wins',
+  );
   const [winText, setWinText] = useState('');
   const [winCategory, setWinCategory] = useState<PersonalWinCategory>('discipline');
   const [savingWin, setSavingWin] = useState(false);
   const [deletingWinId, setDeletingWinId] = useState<string | null>(null);
   const [winFeedback, setWinFeedback] = useState<string | null>(null);
   const [showAllWins, setShowAllWins] = useState(false);
+
+  useEffect(() => {
+    if (requestedRightTab && requestSeq) {
+      setRightPanelTab(requestedRightTab);
+    }
+  }, [requestedRightTab, requestSeq]);
 
   const decisionSummary = useMemo(
     () => computeDecisionJournalReport(decisionLogs, todayKey),
@@ -224,6 +236,7 @@ export function WeeklySetsAndPrsPanel({
       {/* Разширена карта: Личен Моментум и Увереност (PR рекорди, чисти серии, сън/HRV, лични победи) */}
       <div
         data-testid="personal-momentum-card"
+        data-module-id={rightPanelTab === 'decisions' ? 'decision-journal' : 'personal-momentum'}
         className="rounded-xl border border-white/10 bg-[#0F141F] p-5 lg:col-span-6"
       >
         <div className="flex flex-wrap items-baseline justify-between gap-2 border-b border-white/10 pb-3">
