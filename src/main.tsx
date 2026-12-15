@@ -10,9 +10,32 @@ createRoot(document.getElementById('root')!).render(
 );
 
 if (typeof window !== 'undefined' && 'serviceWorker' in navigator) {
-  window.addEventListener('load', () => {
-    navigator.serviceWorker.register('./sw.js').catch(() => {
-      // Silent fallback if service worker registration is blocked in restricted preview iframes
+  if (import.meta.env.PROD) {
+    window.addEventListener('load', () => {
+      navigator.serviceWorker.register('./sw.js').catch(() => {
+        // Silent fallback if service worker registration is blocked in restricted preview iframes
+      });
     });
-  });
+  } else {
+    navigator.serviceWorker
+      .getRegistrations()
+      .then((regs) => {
+        regs.forEach((reg) => {
+          void reg.unregister();
+        });
+      })
+      .catch(() => {});
+    if ('caches' in window) {
+      caches
+        .keys()
+        .then((keys) => {
+          keys
+            .filter((k) => k.startsWith('fizioprogres-pwa-'))
+            .forEach((k) => {
+              void caches.delete(k);
+            });
+        })
+        .catch(() => {});
+    }
+  }
 }

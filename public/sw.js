@@ -1,4 +1,4 @@
-const CACHE_NAME = 'fizioprogres-pwa-v1';
+const CACHE_NAME = 'fizioprogres-pwa-v2';
 const APP_SHELL_URLS = [
   './',
   './index.html',
@@ -40,6 +40,15 @@ self.addEventListener('activate', (event) => {
 
 function shouldBypassCache(url) {
   if (url.pathname.startsWith('/api/')) return true;
+  if (
+    url.pathname.startsWith('/src/') ||
+    url.pathname.startsWith('/@') ||
+    url.pathname.startsWith('/node_modules/') ||
+    url.searchParams.has('t') ||
+    url.searchParams.has('v')
+  ) {
+    return true;
+  }
   if (url.hostname === 'api.github.com') return true;
   if (url.hostname === 'gist.githubusercontent.com') return true;
   if (url.hostname === 'intervals.icu') return true;

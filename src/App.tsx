@@ -24,7 +24,7 @@ import { CloudSyncModal } from './components/CloudSyncModal';
 import { FeatureLegendSidebar } from './components/FeatureLegendSidebar';
 import { OfflineStatusBanner } from './components/PWAInstallButton';
 import {
-  LEGEND_MODULE_MAP,
+  LEGEND_MODULES,
   type LegendModuleItem,
   type ModuleFocusRequest,
 } from './utils/moduleSearchIndex';
@@ -2389,7 +2389,7 @@ export default function App() {
               onUpdateUiAdaptation={handleUpdateUiAdaptation}
               onResetUiAdaptation={handleResetUiAdaptation}
               onJumpToModule={(moduleId) => {
-                const mod = LEGEND_MODULE_MAP.get(moduleId);
+                const mod = LEGEND_MODULES.find((m) => m.id === moduleId);
                 if (mod) {
                   handleSelectLegendModule(mod, { viaSearch: false });
                 }

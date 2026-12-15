@@ -20,8 +20,6 @@ import {
 import {
   LEGEND_GROUPS,
   LEGEND_MODULES,
-  LEGEND_MODULE_IDS,
-  LEGEND_MODULE_MAP,
   filterAndSortLegendModules,
   type LegendGroupId,
   type LegendModuleItem,
@@ -285,10 +283,12 @@ export function FeatureLegendSidebar({
   );
 
   const topFiveModules = useMemo(() => {
-    const ranked = getTopAdaptedModules(uiAdaptation.stats, LEGEND_MODULE_IDS, 5);
+    const moduleMap = new Map(LEGEND_MODULES.map((m) => [m.id, m]));
+    const moduleIds = new Set(LEGEND_MODULES.map((m) => m.id));
+    const ranked = getTopAdaptedModules(uiAdaptation.stats, moduleIds, 5);
     return ranked
       .map((entry) => {
-        const mod = LEGEND_MODULE_MAP.get(entry.moduleId);
+        const mod = moduleMap.get(entry.moduleId);
         return mod ? { mod, score: entry.score, stat: entry.stat } : null;
       })
       .filter(

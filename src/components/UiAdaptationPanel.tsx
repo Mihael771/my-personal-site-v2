@@ -15,7 +15,7 @@ import {
   getAverageFindTimeSec,
   getDaysSinceLastUse,
 } from '../utils/adaptiveUiEngine';
-import { LEGEND_MODULES, LEGEND_MODULE_MAP } from '../utils/moduleSearchIndex';
+import { LEGEND_MODULES } from '../utils/moduleSearchIndex';
 
 interface UiAdaptationPanelProps {
   uiAdaptation: UiAdaptationState;
@@ -45,12 +45,13 @@ export function UiAdaptationPanel({
 
   const rows = useMemo<AdaptationTableRow[]>(() => {
     const nowMs = Date.now();
+    const moduleMap = new Map(LEGEND_MODULES.map((m) => [m.id, m]));
     const list: AdaptationTableRow[] = [];
 
     for (const [moduleId, stat] of Object.entries(uiAdaptation.stats)) {
       const score = computePersonalScore(stat, nowMs);
       if (score <= 0 && stat.clicks === 0 && stat.searchHits === 0) continue;
-      const meta = LEGEND_MODULE_MAP.get(moduleId);
+      const meta = moduleMap.get(moduleId);
       list.push({
         moduleId,
         title: meta?.title ?? moduleId,
