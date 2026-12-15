@@ -1,3 +1,5 @@
+import type { UiAdaptationState } from '../types/fitness';
+import { sortItemsByUiAdaptation } from './adaptiveUiEngine';
 import type { NavLocation } from './navigation';
 
 export type LegendGroupId =
@@ -7,7 +9,7 @@ export type LegendGroupId =
   | 'analytics-discipline'
   | 'ai-system';
 
-export type LegendSortMode = 'importance' | 'alpha';
+export type LegendSortMode = 'auto' | 'importance' | 'alpha';
 
 export interface LegendSubAction {
   liveCoachView?: 'chat' | 'dating' | 'saved';
@@ -667,11 +669,55 @@ export const LEGEND_MODULES: LegendModuleItem[] = [
     subAction: { liveCoachView: 'chat' },
   },
   {
+    id: 'local-self-learning-brain',
+    title: 'Локален Мозък (0 API обучение)',
+    subtitle: 'Самообучение от чата, 👍/👎 и корелации в database.json',
+    groupId: 'ai-system',
+    importance: 2,
+    isTopPriority: true,
+    keywords: [
+      'локален мозък',
+      'самообучение',
+      'памет',
+      '0 api',
+      'правила',
+      'уроци',
+      'корелации',
+      'обратна връзка',
+      'brain',
+    ],
+    location: { page: 'live-coach' },
+    subAction: { liveCoachView: 'chat' },
+  },
+  {
+    id: 'ui-adaptation-panel',
+    title: 'Адаптация на интерфейса',
+    subtitle: 'Авто-подредба по навици, Топ 5, заключване и статистика',
+    groupId: 'ai-system',
+    importance: 3,
+    isTopPriority: true,
+    keywords: [
+      'адаптация',
+      'интерфейс',
+      'подредба',
+      'автоматично',
+      'топ 5',
+      'статистика',
+      'заключване',
+      'ui',
+      'adaptive',
+      'навици',
+      'скорост',
+    ],
+    location: { page: 'live-coach' },
+    subAction: { liveCoachView: 'chat' },
+  },
+  {
     id: 'live-coach-api-settings',
     title: 'API ключ, Квота & Gemini Pro мост',
     subtitle: 'Настройка на Gemini ключ, RPM/дневен лимит и линк',
     groupId: 'ai-system',
-    importance: 2,
+    importance: 4,
     keywords: ['api', 'ключ', 'квота', 'настройки', 'rpm', 'gemini pro', 'линк'],
     location: { page: 'live-coach' },
     subAction: { openApiPanel: true },
@@ -681,7 +727,7 @@ export const LEGEND_MODULES: LegendModuleItem[] = [
     title: 'Запазени AI протоколи',
     subtitle: 'Библиотека със запазени отговори и резюмета',
     groupId: 'ai-system',
-    importance: 3,
+    importance: 5,
     keywords: ['запазени', 'протоколи', 'резюме', 'памет', 'ai'],
     location: { page: 'live-coach' },
     subAction: { liveCoachView: 'saved' },
@@ -691,7 +737,7 @@ export const LEGEND_MODULES: LegendModuleItem[] = [
     title: 'Офлайн „Попитай треньора“',
     subtitle: 'Бързи локални отговори без API ключ',
     groupId: 'ai-system',
-    importance: 4,
+    importance: 6,
     keywords: ['офлайн', 'треньор', 'попитай', 'локален', '0 api'],
     location: { page: 'coach', coachSubTab: 'readiness' },
   },
@@ -700,7 +746,7 @@ export const LEGEND_MODULES: LegendModuleItem[] = [
     title: '1-клик Backup на database.json',
     subtitle: 'Изтегляне, възстановяване и защита на данните',
     groupId: 'ai-system',
-    importance: 5,
+    importance: 7,
     isTopPriority: true,
     keywords: ['backup', 'бекъп', 'database.json', 'възстановяване', 'експорт', 'сейф'],
     location: { page: 'history' },
@@ -710,16 +756,25 @@ export const LEGEND_MODULES: LegendModuleItem[] = [
     title: 'История на записите & Календар',
     subtitle: 'Пълна таблица на записите в локалната база',
     groupId: 'ai-system',
-    importance: 6,
+    importance: 8,
     keywords: ['история', 'база данни', 'таблица', 'записи', 'календар'],
     location: { page: 'history' },
   },
 ];
 
+export const LEGEND_MODULE_MAP: ReadonlyMap<string, LegendModuleItem> = new Map(
+  LEGEND_MODULES.map((m) => [m.id, m]),
+);
+
+export const LEGEND_MODULE_IDS: ReadonlySet<string> = new Set(
+  LEGEND_MODULES.map((m) => m.id),
+);
+
 export function filterAndSortLegendModules(
   modules: LegendModuleItem[],
   query: string,
   sortMode: LegendSortMode,
+  uiAdaptation?: UiAdaptationState | null,
 ): Map<LegendGroupId, LegendModuleItem[]> {
   const normalizedQuery = query.trim().toLowerCase();
 
@@ -745,12 +800,19 @@ export function filterAndSortLegendModules(
   }
 
   for (const [groupId, items] of grouped.entries()) {
-    const sorted = [...items].sort((a, b) => {
-      if (sortMode === 'alpha') {
-        return a.title.localeCompare(b.title, 'bg', { sensitivity: 'base' });
-      }
-      return a.importance - b.importance;
-    });
+    const byImportance = [...items].sort((a, b) => a.importance - b.importance);
+    let sorted: LegendModuleItem[];
+
+    if (sortMode === 'alpha') {
+      sorted = [...items].sort((a, b) =>
+        a.title.localeCompare(b.title, 'bg', { sensitivity: 'base' }),
+      );
+    } else if (sortMode === 'auto' && uiAdaptation) {
+      sorted = sortItemsByUiAdaptation(byImportance, (m) => m.id, uiAdaptation);
+    } else {
+      sorted = byImportance;
+    }
+
     grouped.set(groupId, sorted);
   }
 

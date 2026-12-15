@@ -10,6 +10,7 @@ import type {
   PersonalWinEntry,
   SupplementCycleConfig,
   TrainingGoalPhase,
+  UiAdaptationState,
   UserProfile,
 } from '../types/fitness';
 import {
@@ -46,6 +47,7 @@ import { PersonalCodexCard } from './analysis/PersonalCodexCard';
 import { WeeklySetsAndPrsPanel } from './analysis/WeeklySetsAndPrsPanel';
 import { SleepArchitectureCard } from './coach/SleepArchitectureCard';
 import { WeeklyScorecardPanel } from './coach/WeeklyScorecardPanel';
+import { AdaptiveModuleStack } from './AdaptiveModuleStack';
 
 interface AnalysisPreparationPageProps {
   activeSubTab: AnalysisHubSubTab;
@@ -81,6 +83,7 @@ interface AnalysisPreparationPageProps {
   onNavigateLocation: (location: NavLocation) => void;
   onNavigate?: (page: AppPage) => void;
   moduleFocusRequest?: ModuleFocusRequest | null;
+  uiAdaptation?: UiAdaptationState;
 }
 
 const AUXILIARY_TAB_LABELS: Partial<Record<AnalysisHubSubTab, string>> = {
@@ -120,6 +123,7 @@ export function AnalysisPreparationPage({
   onSaveNutritionSettings,
   onNavigateLocation,
   moduleFocusRequest,
+  uiAdaptation,
 }: AnalysisPreparationPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -244,50 +248,70 @@ export function AnalysisPreparationPage({
 
         {/* 3.2 ⏰ Биоритъм, Сън и Тяло */}
         {activeSubTab === 'biorhythm-body' && (
-          <div data-testid="analysis-panel-biorhythm-body" className="space-y-6">
-            <div data-module-id="analysis-hrv-timing">
-              <HrvStatusCard dailyLogs={dailyLogs} todayKey={todayKey} />
-            </div>
+          <div data-testid="analysis-panel-biorhythm-body">
+            <AdaptiveModuleStack
+              adaptation={uiAdaptation}
+              className="space-y-6"
+              items={[
+                {
+                  id: 'analysis-hrv-timing',
+                  node: (
+                    <div data-module-id="analysis-hrv-timing" className="space-y-6">
+                      <HrvStatusCard dailyLogs={dailyLogs} todayKey={todayKey} />
+                      <OptimalTrainingTimePanel
+                        hevyWorkouts={hevyWorkouts}
+                        dailyLogs={dailyLogs}
+                        fallbackWeightKg={fallbackWeightKg}
+                        onNavigateToHevy={() => onNavigateLocation({ page: 'hevy' })}
+                        onNavigateToCheckin={() => onNavigateLocation({ page: 'checkin' })}
+                      />
+                    </div>
+                  ),
+                },
+                {
+                  id: 'analysis-sleep-chronotype',
+                  node: (
+                    <div data-module-id="analysis-sleep-chronotype" className="space-y-6">
+                      <SleepArchitectureCard dailyLogs={dailyLogs} todayKey={todayKey} />
 
-            <div data-module-id="analysis-sleep-chronotype" className="space-y-6">
-              <SleepArchitectureCard dailyLogs={dailyLogs} todayKey={todayKey} />
+                      <SleepCoachingChronotypeCard
+                        dailyLogs={dailyLogs}
+                        hevyWorkouts={hevyWorkouts}
+                        todayKey={todayKey}
+                      />
+                    </div>
+                  ),
+                },
+                {
+                  id: 'analysis-adaptive-macros',
+                  node: (
+                    <div className="space-y-6">
+                      <div data-module-id="analysis-adaptive-macros">
+                        <AdaptiveNutritionCalculatorCard
+                          dailyLogs={dailyLogs}
+                          hevyWorkouts={hevyWorkouts}
+                          profile={profile}
+                          todayKey={todayKey}
+                          analysisManualWeightKg={analysisManualWeightKg}
+                          nutritionGoal={userSettings?.nutritionGoal}
+                          targetProteinPerKg={userSettings?.targetProteinPerKg}
+                          onSaveNutritionSettings={
+                            onSaveNutritionSettings ?? (async () => undefined)
+                          }
+                        />
+                      </div>
 
-              <SleepCoachingChronotypeCard
-                dailyLogs={dailyLogs}
-                hevyWorkouts={hevyWorkouts}
-                todayKey={todayKey}
-              />
-            </div>
-
-            <OptimalTrainingTimePanel
-              hevyWorkouts={hevyWorkouts}
-              dailyLogs={dailyLogs}
-              fallbackWeightKg={fallbackWeightKg}
-              onNavigateToHevy={() => onNavigateLocation({ page: 'hevy' })}
-              onNavigateToCheckin={() => onNavigateLocation({ page: 'checkin' })}
-            />
-
-            <div data-module-id="analysis-adaptive-macros">
-              <AdaptiveNutritionCalculatorCard
-                dailyLogs={dailyLogs}
-                hevyWorkouts={hevyWorkouts}
-                profile={profile}
-                todayKey={todayKey}
-                analysisManualWeightKg={analysisManualWeightKg}
-                nutritionGoal={userSettings?.nutritionGoal}
-                targetProteinPerKg={userSettings?.targetProteinPerKg}
-                onSaveNutritionSettings={
-                  onSaveNutritionSettings ?? (async () => undefined)
-                }
-              />
-            </div>
-
-            <BodyAndBiometricsChartsPanel
-              dailyLogs={dailyLogs}
-              dailyStepsGoal={dailyStepsGoal}
-              profileWeightKg={profile.weightKg}
-              profileHeightCm={profile.heightCm}
-              todayKey={todayKey}
+                      <BodyAndBiometricsChartsPanel
+                        dailyLogs={dailyLogs}
+                        dailyStepsGoal={dailyStepsGoal}
+                        profileWeightKg={profile.weightKg}
+                        profileHeightCm={profile.heightCm}
+                        todayKey={todayKey}
+                      />
+                    </div>
+                  ),
+                },
+              ]}
             />
           </div>
         )}
@@ -306,66 +330,95 @@ export function AnalysisPreparationPage({
               customExerciseMappings={customExerciseMappings}
             />
 
-            <WeeklyScorecardPanel
-              dailyLogs={dailyLogs}
-              hevyWorkouts={hevyWorkouts}
-              habitItems={habitItems}
-              personalWins={personalWins}
-              userSettings={userSettings}
-              externalGeminiFitnessUrl={externalGeminiFitnessUrl}
-              profile={profile}
-              todayKey={todayKey}
-              dailyStepsGoal={dailyStepsGoal}
-              embedded
-            />
+            <AdaptiveModuleStack
+              adaptation={uiAdaptation}
+              className="space-y-6"
+              items={[
+                {
+                  id: 'weekly-auto-audit',
+                  node: (
+                    <div className="space-y-6">
+                      <WeeklyScorecardPanel
+                        dailyLogs={dailyLogs}
+                        hevyWorkouts={hevyWorkouts}
+                        habitItems={habitItems}
+                        personalWins={personalWins}
+                        userSettings={userSettings}
+                        externalGeminiFitnessUrl={externalGeminiFitnessUrl}
+                        profile={profile}
+                        todayKey={todayKey}
+                        dailyStepsGoal={dailyStepsGoal}
+                        embedded
+                      />
 
-            <EffortTrainingLoadCard
-              dailyLogs={dailyLogs}
-              hevyWorkouts={hevyWorkouts}
-              todayKey={todayKey}
-            />
+                      <EffortTrainingLoadCard
+                        dailyLogs={dailyLogs}
+                        hevyWorkouts={hevyWorkouts}
+                        todayKey={todayKey}
+                      />
 
-            <TrainingLoadAndDualStressCard
-              dailyLogs={dailyLogs}
-              hevyWorkouts={hevyWorkouts}
-              todayKey={todayKey}
-            />
+                      <TrainingLoadAndDualStressCard
+                        dailyLogs={dailyLogs}
+                        hevyWorkouts={hevyWorkouts}
+                        todayKey={todayKey}
+                      />
 
-            <EnduranceHillScoreCard dailyLogs={dailyLogs} todayKey={todayKey} />
-
-            <div data-module-id="analysis-mev-mrv">
-              <HypertrophyVolumeMevMrvPanel
-                hevyWorkouts={hevyWorkouts}
-                todayKey={todayKey}
-                customExerciseMappings={customExerciseMappings}
-              />
-            </div>
-
-            <WeeklySetsAndPrsPanel
-              hevyWorkouts={hevyWorkouts}
-              dailyLogs={dailyLogs}
-              profile={profile}
-              todayKey={todayKey}
-              customExerciseMappings={customExerciseMappings}
-              personalWins={personalWins}
-              onAddPersonalWin={onAddPersonalWin}
-              onDeletePersonalWin={onDeletePersonalWin}
-              decisionLogs={decisionLogs}
-              onSaveDecisionLog={onSaveDecisionLog}
-              onDeleteDecisionLog={onDeleteDecisionLog}
-              requestedRightTab={moduleFocusRequest?.subAction?.weeklyPanelTab}
-              requestSeq={moduleFocusRequest?.seq}
-            />
-
-            <EnergyRoiDrainCard
-              dailyLogs={dailyLogs}
-              onNavigateToCheckin={() => onNavigateLocation({ page: 'checkin' })}
-            />
-
-            <PersonalCodexCard
-              dailyLogs={dailyLogs}
-              rules={personalCodex}
-              onSaveRules={onSavePersonalCodex ?? (async () => undefined)}
+                      <EnduranceHillScoreCard dailyLogs={dailyLogs} todayKey={todayKey} />
+                    </div>
+                  ),
+                },
+                {
+                  id: 'analysis-mev-mrv',
+                  node: (
+                    <div data-module-id="analysis-mev-mrv">
+                      <HypertrophyVolumeMevMrvPanel
+                        hevyWorkouts={hevyWorkouts}
+                        todayKey={todayKey}
+                        customExerciseMappings={customExerciseMappings}
+                      />
+                    </div>
+                  ),
+                },
+                {
+                  id: 'decision-journal',
+                  node: (
+                    <WeeklySetsAndPrsPanel
+                      hevyWorkouts={hevyWorkouts}
+                      dailyLogs={dailyLogs}
+                      profile={profile}
+                      todayKey={todayKey}
+                      customExerciseMappings={customExerciseMappings}
+                      personalWins={personalWins}
+                      onAddPersonalWin={onAddPersonalWin}
+                      onDeletePersonalWin={onDeletePersonalWin}
+                      decisionLogs={decisionLogs}
+                      onSaveDecisionLog={onSaveDecisionLog}
+                      onDeleteDecisionLog={onDeleteDecisionLog}
+                      requestedRightTab={moduleFocusRequest?.subAction?.weeklyPanelTab}
+                      requestSeq={moduleFocusRequest?.seq}
+                    />
+                  ),
+                },
+                {
+                  id: 'analysis-energy-roi',
+                  node: (
+                    <EnergyRoiDrainCard
+                      dailyLogs={dailyLogs}
+                      onNavigateToCheckin={() => onNavigateLocation({ page: 'checkin' })}
+                    />
+                  ),
+                },
+                {
+                  id: 'analysis-personal-codex',
+                  node: (
+                    <PersonalCodexCard
+                      dailyLogs={dailyLogs}
+                      rules={personalCodex}
+                      onSaveRules={onSavePersonalCodex ?? (async () => undefined)}
+                    />
+                  ),
+                },
+              ]}
             />
           </div>
         )}

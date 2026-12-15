@@ -602,6 +602,42 @@ export interface DecisionLogEntry {
   wasRight?: boolean;
 }
 
+export type LocalBrainCategory = 'style' | 'biometrics' | 'training' | 'dating';
+
+export type LocalBrainSource =
+  | 'chat_local'
+  | 'stats_auto'
+  | 'feedback'
+  | 'manual';
+
+export interface LocalBrainRule {
+  id: string;
+  text: string;
+  keywords: string[];
+  category: LocalBrainCategory;
+  weight: number;
+  hits: number;
+  updatedAt: string;
+  source: LocalBrainSource;
+}
+
+export interface UiModuleUsageStat {
+  clicks: number;
+  searchHits: number;
+  totalFindTimeMs: number;
+  findSamples: number;
+  dwellSeconds: number;
+  lastUsedAt: string;
+}
+
+export interface UiAdaptationState {
+  enabled: boolean;
+  lockedLayout: boolean;
+  lockedOrder?: string[];
+  resetAt?: string;
+  stats: Record<string, UiModuleUsageStat>;
+}
+
 export interface DiaryState {
   profile: UserProfile;
   themeAccent: ThemeAccent;
@@ -629,6 +665,8 @@ export interface DiaryState {
   datingProfiles?: DatingProfile[];
   decisionLogs?: DecisionLogEntry[];
   personalCodex?: PersonalCodexRule[];
+  localBrainRules?: LocalBrainRule[];
+  uiAdaptation?: UiAdaptationState;
 }
 
 export interface MuscleDefinition {

@@ -14,6 +14,7 @@ import type {
   DayLog,
   HevyWorkout,
   TrainingGoalPhase,
+  UiAdaptationState,
   UserProfile,
 } from '../types/fitness';
 import { computeAcwrReport } from '../utils/analysisPrep';
@@ -57,6 +58,7 @@ import { HabitDetectivePanel } from './coach/HabitDetectivePanel';
 import { OutdoorWeatherCard } from './coach/OutdoorWeatherCard';
 import { SmartCoachReadinessHub } from './coach/SmartCoachReadinessHub';
 import { TestosteroneAndHabitsPanel } from './coach/TestosteroneAndHabitsPanel';
+import { AdaptiveModuleStack } from './AdaptiveModuleStack';
 
 interface IntelligentCoachPageProps {
   activeSubTab: CoachSubTab;
@@ -75,6 +77,7 @@ interface IntelligentCoachPageProps {
   onChangeSubPriorities: (nextSubPriorities: CoachSubPriority[]) => Promise<void>;
   onNavigateLocation: (location: NavLocation) => void;
   onNavigate?: (page: AppPage) => void;
+  uiAdaptation?: UiAdaptationState;
 }
 
 type TierFilter = 'all' | CoachAdviceTier;
@@ -124,6 +127,7 @@ export function IntelligentCoachPage({
   onChangeTrainingGoal,
   onChangeSubPriorities,
   onNavigateLocation,
+  uiAdaptation,
 }: IntelligentCoachPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -350,262 +354,291 @@ export function IntelligentCoachPage({
             </p>
           </div>
 
-          {/* ⚡ Body Battery (Жива батерия на енергията 0–100% + 7-дневна крива) */}
-          <div data-module-id="coach-body-battery">
-            <BodyBatteryCard
-              dailyLogs={dailyLogs}
-              hevyWorkouts={hevyWorkouts}
-              todayKey={todayKey}
-            />
-          </div>
-
-          {/* 🩺 Apple Vitals & Биометричен радар (24–48 ч. превенция при настинка / претрениране) */}
-          <div data-module-id="coach-biometric-radar" className="space-y-6">
-            <AppleVitalsCard dailyLogs={dailyLogs} todayKey={todayKey} />
-            <BiometricRadarCard dailyLogs={dailyLogs} todayKey={todayKey} />
-          </div>
-
-          {/* Автоматични сигнали за MEV/MRV хипертрофиен обем и Анаболен протеинов праг / защита от омазняване */}
-          {(showHypertrophyReadinessSignal || showProteinReadinessSignal) && (
-            <div
-              data-testid="coach-readiness-male-health-signals"
-              className={`grid grid-cols-1 gap-4 ${
-                showHypertrophyReadinessSignal && showProteinReadinessSignal
-                  ? 'lg:grid-cols-2'
-                  : ''
-              }`}
-            >
-              {showHypertrophyReadinessSignal && hypertrophyVolumeReport && (
-                <section
-                  data-testid="coach-readiness-mev-mrv-signal"
-                  className={`flex flex-col justify-between rounded-2xl border p-5 ${
-                    hypertrophyVolumeReport.aboveMrvGroups.length > 0
-                      ? 'border-rose-500/35 bg-rose-950/15'
-                      : 'border-amber-500/30 bg-[#0F141F]'
-                  }`}
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span
-                        className={`font-semibold ${
-                          hypertrophyVolumeReport.aboveMrvGroups.length > 0
-                            ? 'text-rose-400'
-                            : 'text-amber-300'
+          <AdaptiveModuleStack
+            adaptation={uiAdaptation}
+            className="space-y-6"
+            items={[
+              {
+                id: 'coach-body-battery',
+                node: (
+                  <div data-module-id="coach-body-battery">
+                    <BodyBatteryCard
+                      dailyLogs={dailyLogs}
+                      hevyWorkouts={hevyWorkouts}
+                      todayKey={todayKey}
+                    />
+                  </div>
+                ),
+              },
+              {
+                id: 'coach-biometric-radar',
+                node: (
+                  <div data-module-id="coach-biometric-radar" className="space-y-6">
+                    <AppleVitalsCard dailyLogs={dailyLogs} todayKey={todayKey} />
+                    <BiometricRadarCard dailyLogs={dailyLogs} todayKey={todayKey} />
+                  </div>
+                ),
+              },
+              {
+                id: 'coach-readiness-hub',
+                node: (
+                  <div className="space-y-6">
+                    {(showHypertrophyReadinessSignal || showProteinReadinessSignal) && (
+                      <div
+                        data-testid="coach-readiness-male-health-signals"
+                        className={`grid grid-cols-1 gap-4 ${
+                          showHypertrophyReadinessSignal && showProteinReadinessSignal
+                            ? 'lg:grid-cols-2'
+                            : ''
                         }`}
                       >
-                        📈 Хипертрофиен обем (7 завършени дни до{' '}
-                        {formatBgNumericDate(hypertrophyVolumeReport.windowEndDate)})
-                      </span>
-                      <span className="font-mono tabular-nums text-slate-400">
-                        {hypertrophyVolumeReport.aboveMrvGroups.length > 0
-                          ? `Над MRV: ${hypertrophyVolumeReport.aboveMrvGroups.length}`
-                          : ''}
-                        {hypertrophyVolumeReport.aboveMrvGroups.length > 0 &&
-                        hypertrophyVolumeReport.belowMevGroups.length > 0
-                          ? ' · '
-                          : ''}
-                        {hypertrophyVolumeReport.belowMevGroups.length > 0
-                          ? `Под MEV: ${hypertrophyVolumeReport.belowMevGroups.length}`
-                          : ''}
-                      </span>
+                        {showHypertrophyReadinessSignal && hypertrophyVolumeReport && (
+                          <section
+                            data-testid="coach-readiness-mev-mrv-signal"
+                            className={`flex flex-col justify-between rounded-2xl border p-5 ${
+                              hypertrophyVolumeReport.aboveMrvGroups.length > 0
+                                ? 'border-rose-500/35 bg-rose-950/15'
+                                : 'border-amber-500/30 bg-[#0F141F]'
+                            }`}
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span
+                                  className={`font-semibold ${
+                                    hypertrophyVolumeReport.aboveMrvGroups.length > 0
+                                      ? 'text-rose-400'
+                                      : 'text-amber-300'
+                                  }`}
+                                >
+                                  📈 Хипертрофиен обем (7 завършени дни до{' '}
+                                  {formatBgNumericDate(hypertrophyVolumeReport.windowEndDate)})
+                                </span>
+                                <span className="font-mono tabular-nums text-slate-400">
+                                  {hypertrophyVolumeReport.aboveMrvGroups.length > 0
+                                    ? `Над MRV: ${hypertrophyVolumeReport.aboveMrvGroups.length}`
+                                    : ''}
+                                  {hypertrophyVolumeReport.aboveMrvGroups.length > 0 &&
+                                  hypertrophyVolumeReport.belowMevGroups.length > 0
+                                    ? ' · '
+                                    : ''}
+                                  {hypertrophyVolumeReport.belowMevGroups.length > 0
+                                    ? `Под MEV: ${hypertrophyVolumeReport.belowMevGroups.length}`
+                                    : ''}
+                                </span>
+                              </div>
+
+                              <h3 className="mt-2 font-display text-sm font-bold text-white sm:text-base">
+                                {hypertrophyVolumeReport.coachSignal.headline}
+                              </h3>
+                              <p className="mt-1.5 text-xs leading-relaxed text-slate-300 sm:text-sm">
+                                {hypertrophyVolumeReport.coachSignal.detail}
+                              </p>
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+                              <span className="font-mono text-xs tabular-nums text-slate-400">
+                                Ефективни серии (без бокс):{' '}
+                                <strong className="text-slate-200">
+                                  {formatNumberBg(hypertrophyVolumeReport.totalEffectiveSets)}
+                                </strong>
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onNavigateLocation({
+                                    page: 'analysis',
+                                    analysisSubTab: 'weekly-review',
+                                  })
+                                }
+                                className="inline-flex items-center text-xs font-medium text-[var(--accent-text)] transition-opacity hover:opacity-85 whitespace-nowrap"
+                              >
+                                Отвори MEV/MRV тракера в Неделен обзор →
+                              </button>
+                            </div>
+                          </section>
+                        )}
+
+                        {showProteinReadinessSignal && proteinGuardReport && (
+                          <section
+                            data-testid="coach-readiness-protein-guard-signal"
+                            className={`flex flex-col justify-between rounded-2xl border p-5 ${
+                              proteinGuardReport.status === 'fat_gain_risk'
+                                ? 'border-rose-500/35 bg-rose-950/15'
+                                : 'border-emerald-500/35 bg-emerald-950/15'
+                            }`}
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span
+                                  className={`font-semibold ${
+                                    proteinGuardReport.status === 'fat_gain_risk'
+                                      ? 'text-rose-400'
+                                      : 'text-emerald-400'
+                                  }`}
+                                >
+                                  🥩 Протеинов праг и защита от омазняване
+                                </span>
+                                <span className="font-mono tabular-nums text-slate-300">
+                                  {proteinGuardReport.daysMeetingThreshold}/7 дни ≥ 1.8 g/kg
+                                  {proteinGuardReport.weightGainKgPerWeek !== null
+                                    ? ` · ${proteinGuardReport.weightGainKgPerWeek >= 0 ? '+' : ''}${proteinGuardReport.weightGainKgPerWeek.toFixed(2)} kg/седм.`
+                                    : ''}
+                                </span>
+                              </div>
+
+                              <h3 className="mt-2 font-display text-sm font-bold text-white sm:text-base">
+                                {proteinGuardReport.statusHeadline}
+                              </h3>
+                              <p className="mt-1.5 text-xs leading-relaxed text-slate-200 sm:text-sm">
+                                {proteinGuardReport.statusMessage}
+                              </p>
+                            </div>
+
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
+                              <span className="font-mono text-xs tabular-nums text-slate-400">
+                                Среден протеин:{' '}
+                                <strong className="text-slate-200">
+                                  {proteinGuardReport.avgProteinPerKg7d !== null
+                                    ? `${proteinGuardReport.avgProteinPerKg7d.toFixed(2)} g/kg`
+                                    : '—'}
+                                </strong>
+                                {proteinGuardReport.strengthTrendPct !== null
+                                  ? ` · Сила: ${proteinGuardReport.strengthTrendPct >= 0 ? '+' : ''}${proteinGuardReport.strengthTrendPct.toFixed(1)}% e1RM`
+                                  : ''}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => onSelectSubTab('testosterone-anabolic')}
+                                className="inline-flex items-center text-xs font-medium text-[var(--accent-text)] transition-opacity hover:opacity-85 whitespace-nowrap"
+                              >
+                                Пълен анаболен анализ →
+                              </button>
+                            </div>
+                          </section>
+                        )}
+                      </div>
+                    )}
+
+                    <div data-module-id="coach-readiness-hub">
+                      <SmartCoachReadinessHub
+                        hevyWorkouts={hevyWorkouts}
+                        dailyLogs={dailyLogs}
+                        profile={profile}
+                        customExerciseMappings={customExerciseMappings}
+                        trainingGoal={trainingGoal}
+                        subPriorities={subPriorities}
+                        todayKey={todayKey}
+                        onChangeTrainingGoal={onChangeTrainingGoal}
+                        onChangeSubPriorities={onChangeSubPriorities}
+                      />
                     </div>
 
-                    <h3 className="mt-2 font-display text-sm font-bold text-white sm:text-base">
-                      {hypertrophyVolumeReport.coachSignal.headline}
-                    </h3>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-300 sm:text-sm">
-                      {hypertrophyVolumeReport.coachSignal.detail}
-                    </p>
-                  </div>
-
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-                    <span className="font-mono text-xs tabular-nums text-slate-400">
-                      Ефективни серии (без бокс):{' '}
-                      <strong className="text-slate-200">
-                        {formatNumberBg(hypertrophyVolumeReport.totalEffectiveSets)}
-                      </strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
+                    <AerobicBoxingSynergyCard
+                      dailyLogs={dailyLogs}
+                      hevyWorkouts={hevyWorkouts}
+                      todayKey={todayKey}
+                      onOpenMountainCardio={() =>
                         onNavigateLocation({
                           page: 'analysis',
-                          analysisSubTab: 'weekly-review',
+                          analysisSubTab: 'mountain-cardio',
                         })
                       }
-                      className="inline-flex items-center text-xs font-medium text-[var(--accent-text)] transition-opacity hover:opacity-85 whitespace-nowrap"
-                    >
-                      Отвори MEV/MRV тракера в Неделен обзор →
-                    </button>
+                    />
                   </div>
-                </section>
-              )}
-
-              {showProteinReadinessSignal && proteinGuardReport && (
-                <section
-                  data-testid="coach-readiness-protein-guard-signal"
-                  className={`flex flex-col justify-between rounded-2xl border p-5 ${
-                    proteinGuardReport.status === 'fat_gain_risk'
-                      ? 'border-rose-500/35 bg-rose-950/15'
-                      : 'border-emerald-500/35 bg-emerald-950/15'
-                  }`}
-                >
-                  <div>
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span
-                        className={`font-semibold ${
-                          proteinGuardReport.status === 'fat_gain_risk'
-                            ? 'text-rose-400'
-                            : 'text-emerald-400'
-                        }`}
-                      >
-                        🥩 Протеинов праг и защита от омазняване
-                      </span>
-                      <span className="font-mono tabular-nums text-slate-300">
-                        {proteinGuardReport.daysMeetingThreshold}/7 дни ≥ 1.8 g/kg
-                        {proteinGuardReport.weightGainKgPerWeek !== null
-                          ? ` · ${proteinGuardReport.weightGainKgPerWeek >= 0 ? '+' : ''}${proteinGuardReport.weightGainKgPerWeek.toFixed(2)} kg/седм.`
-                          : ''}
-                      </span>
+                ),
+              },
+              {
+                id: 'coach-muscle-recovery',
+                node: (
+                  <div className="space-y-6">
+                    <div
+                      data-module-id="coach-muscle-recovery"
+                      className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
+                    >
+                      <div className="mb-4 border-b border-white/10 pb-3">
+                        <h2 className="font-display text-base font-bold text-white">
+                          🦴 Карта на мускулното възстановяване за ДНЕС ({formatBgNumericDate(todayKey)})
+                        </h2>
+                        <p className="mt-0.5 text-xs text-slate-400">
+                          Изчислена по натоварванията до вчера ({formatBgNumericDate(yesterdayKey)}): кои мускули са свежи за тренировка ДНЕС и кои се възстановяват.
+                        </p>
+                      </div>
+                      <MuscleRecoveryTab
+                        hevyWorkouts={hevyWorkouts}
+                        dailyLogs={dailyLogs}
+                        customExerciseMappings={customExerciseMappings}
+                        onNavigateToHevy={() => onNavigateLocation({ page: 'hevy' })}
+                      />
                     </div>
 
-                    <h3 className="mt-2 font-display text-sm font-bold text-white sm:text-base">
-                      {proteinGuardReport.statusHeadline}
-                    </h3>
-                    <p className="mt-1.5 text-xs leading-relaxed text-slate-200 sm:text-sm">
-                      {proteinGuardReport.statusMessage}
-                    </p>
+                    <CoachRelativeStrengthAndTimingSummary
+                      hevyWorkouts={hevyWorkouts}
+                      dailyLogs={dailyLogs}
+                      profile={profile}
+                      targetWeight={targetWeight}
+                      todayKey={todayKey}
+                      onOpenAnalysisSubTab={(subTab) =>
+                        onNavigateLocation({
+                          page: 'analysis',
+                          analysisSubTab:
+                            subTab === 'biorhythm' ? 'biorhythm-body' : 'strength-boxing',
+                        })
+                      }
+                    />
                   </div>
-
-                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/10 pt-3">
-                    <span className="font-mono text-xs tabular-nums text-slate-400">
-                      Среден протеин:{' '}
-                      <strong className="text-slate-200">
-                        {proteinGuardReport.avgProteinPerKg7d !== null
-                          ? `${proteinGuardReport.avgProteinPerKg7d.toFixed(2)} g/kg`
-                          : '—'}
-                      </strong>
-                      {proteinGuardReport.strengthTrendPct !== null
-                        ? ` · Сила: ${proteinGuardReport.strengthTrendPct >= 0 ? '+' : ''}${proteinGuardReport.strengthTrendPct.toFixed(1)}% e1RM`
-                        : ''}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onSelectSubTab('testosterone-anabolic')}
-                      className="inline-flex items-center text-xs font-medium text-[var(--accent-text)] transition-opacity hover:opacity-85 whitespace-nowrap"
-                    >
-                      Пълен анаболен анализ →
-                    </button>
+                ),
+              },
+              {
+                id: 'coach-exercise-recommender',
+                node: (
+                  <div data-module-id="coach-exercise-recommender">
+                    <ExerciseRecommenderPanel
+                      hevyWorkouts={hevyWorkouts}
+                      dailyLogs={dailyLogs}
+                      profileWeightKg={profile.weightKg}
+                      todayKey={todayKey}
+                      customExerciseMappings={customExerciseMappings}
+                      trainingGoal={trainingGoal}
+                      onOpenTechnique={setTechniqueQuery}
+                    />
                   </div>
-                </section>
-              )}
-            </div>
-          )}
-
-          {/* Многофакторен център: Гъвкава цел + Под-приоритети + Сценарии + Готовност 0–100% + Плато + Бокс/Сила */}
-          <div data-module-id="coach-readiness-hub">
-            <SmartCoachReadinessHub
-              hevyWorkouts={hevyWorkouts}
-              dailyLogs={dailyLogs}
-              profile={profile}
-              customExerciseMappings={customExerciseMappings}
-              trainingGoal={trainingGoal}
-              subPriorities={subPriorities}
-              todayKey={todayKey}
-              onChangeTrainingGoal={onChangeTrainingGoal}
-              onChangeSubPriorities={onChangeSubPriorities}
-            />
-          </div>
-
-          {/* Синергия „Аеробна база ↔ Бокс“ (седмични минути преходи/бягане) */}
-          <AerobicBoxingSynergyCard
-            dailyLogs={dailyLogs}
-            hevyWorkouts={hevyWorkouts}
-            todayKey={todayKey}
-            onOpenMountainCardio={() =>
-              onNavigateLocation({
-                page: 'analysis',
-                analysisSubTab: 'mountain-cardio',
-              })
-            }
+                ),
+              },
+              {
+                id: 'coach-workout-generator',
+                node: (
+                  <div data-module-id="coach-workout-generator">
+                    <CoachWorkoutGenerator
+                      hevyWorkouts={hevyWorkouts}
+                      dailyLogs={dailyLogs}
+                      coachReport={report}
+                      todayKey={todayKey}
+                      customExerciseMappings={customExerciseMappings}
+                      onOpenTechnique={setTechniqueQuery}
+                    />
+                  </div>
+                ),
+              },
+              {
+                id: 'coach-offline-chat',
+                node: (
+                  <div data-module-id="coach-offline-chat">
+                    <CoachChatPanel
+                      hevyWorkouts={hevyWorkouts}
+                      dailyLogs={dailyLogs}
+                      profile={profile}
+                      coachReport={report}
+                      readiness={legacyReadiness}
+                      todayKey={todayKey}
+                      dailyStepsGoal={dailyStepsGoal}
+                      customExerciseMappings={customExerciseMappings}
+                      trainingGoal={trainingGoal}
+                    />
+                  </div>
+                ),
+              },
+            ]}
           />
-
-          {/* SVG карта на мускулното възстановяване (72 часа) */}
-          <div
-            data-module-id="coach-muscle-recovery"
-            className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
-          >
-            <div className="mb-4 border-b border-white/10 pb-3">
-              <h2 className="font-display text-base font-bold text-white">
-                🦴 Карта на мускулното възстановяване за ДНЕС ({formatBgNumericDate(todayKey)})
-              </h2>
-              <p className="mt-0.5 text-xs text-slate-400">
-                Изчислена по натоварванията до вчера ({formatBgNumericDate(yesterdayKey)}): кои мускули са свежи за тренировка ДНЕС и кои се възстановяват.
-              </p>
-            </div>
-            <MuscleRecoveryTab
-              hevyWorkouts={hevyWorkouts}
-              dailyLogs={dailyLogs}
-              customExerciseMappings={customExerciseMappings}
-              onNavigateToHevy={() => onNavigateLocation({ page: 'hevy' })}
-            />
-          </div>
-
-          {/* Кратко обобщение: Относителна сила, боксова категория и оптимален час */}
-          <CoachRelativeStrengthAndTimingSummary
-            hevyWorkouts={hevyWorkouts}
-            dailyLogs={dailyLogs}
-            profile={profile}
-            targetWeight={targetWeight}
-            todayKey={todayKey}
-            onOpenAnalysisSubTab={(subTab) =>
-              onNavigateLocation({
-                page: 'analysis',
-                analysisSubTab:
-                  subTab === 'biorhythm' ? 'biorhythm-body' : 'strength-boxing',
-              })
-            }
-          />
-
-          {/* Препоръчител на конкретни упражнения + Смяна при застой */}
-          <div data-module-id="coach-exercise-recommender">
-            <ExerciseRecommenderPanel
-              hevyWorkouts={hevyWorkouts}
-              dailyLogs={dailyLogs}
-              profileWeightKg={profile.weightKg}
-              todayKey={todayKey}
-              customExerciseMappings={customExerciseMappings}
-              trainingGoal={trainingGoal}
-              onOpenTechnique={setTechniqueQuery}
-            />
-          </div>
-
-          {/* Умен генератор на тренировка за днес */}
-          <div data-module-id="coach-workout-generator">
-            <CoachWorkoutGenerator
-              hevyWorkouts={hevyWorkouts}
-              dailyLogs={dailyLogs}
-              coachReport={report}
-              todayKey={todayKey}
-              customExerciseMappings={customExerciseMappings}
-              onOpenTechnique={setTechniqueQuery}
-            />
-          </div>
-
-          {/* Офлайн „Попитай треньора“ */}
-          <div data-module-id="coach-offline-chat">
-            <CoachChatPanel
-              hevyWorkouts={hevyWorkouts}
-              dailyLogs={dailyLogs}
-              profile={profile}
-              coachReport={report}
-              readiness={legacyReadiness}
-              todayKey={todayKey}
-              dailyStepsGoal={dailyStepsGoal}
-              customExerciseMappings={customExerciseMappings}
-              trainingGoal={trainingGoal}
-            />
-          </div>
 
           {/* Приоритизирани съвети */}
           {!hasAnyData ? (
@@ -756,100 +789,114 @@ export function IntelligentCoachPage({
       {/* ПОДМЕНЮ 2.2: 🌦️ Седмичен план (Зала / Навън)                          */}
       {/* ===================================================================== */}
       {activeSubTab === 'weekly-plan' && (
-        <div data-testid="coach-panel-weekly-plan" className="mt-6 space-y-6">
-          {/* 7-дневна прогноза за Карлово + Зала / Лостове / Балкан */}
-          <div data-module-id="coach-weekly-plan">
-            <OutdoorWeatherCard
-              hevyWorkouts={hevyWorkouts}
-              dailyLogs={dailyLogs}
-              todayKey={todayKey}
-              customExerciseMappings={customExerciseMappings}
-            />
-          </div>
+        <div data-testid="coach-panel-weekly-plan" className="mt-6">
+          <AdaptiveModuleStack
+            adaptation={uiAdaptation}
+            className="space-y-6"
+            items={[
+              {
+                id: 'coach-weekly-plan',
+                node: (
+                  <div className="space-y-6">
+                    <div data-module-id="coach-weekly-plan">
+                      <OutdoorWeatherCard
+                        hevyWorkouts={hevyWorkouts}
+                        dailyLogs={dailyLogs}
+                        todayKey={todayKey}
+                        customExerciseMappings={customExerciseMappings}
+                      />
+                    </div>
 
-          {/* Разпределение на тежките силови дни и бокса спрямо ACWR */}
-          <div
-            data-testid="weekly-plan-acwr-boxing-card"
-            className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
-          >
-            <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-end sm:justify-between">
-              <div>
-                <h2 className="font-display text-base font-bold text-white">
-                  ⚖️ Разпределение на тежки силови дни и Бокс спрямо ACWR
-                </h2>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  Комбинира индекса на натоварване (ACWR) и боксовите сесии за оптимална седмична структура без преумора.
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() =>
-                  onNavigateLocation({
-                    page: 'analysis',
-                    analysisSubTab: 'acwr',
-                  })
-                }
-                className="inline-flex h-8 items-center rounded-lg border border-white/15 bg-[#141B27] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap shrink-0"
-              >
-                Пълна ACWR графика →
-              </button>
-            </div>
+                    <div
+                      data-testid="weekly-plan-acwr-boxing-card"
+                      className="rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6"
+                    >
+                      <div className="flex flex-col gap-3 border-b border-white/10 pb-4 sm:flex-row sm:items-end sm:justify-between">
+                        <div>
+                          <h2 className="font-display text-base font-bold text-white">
+                            ⚖️ Разпределение на тежки силови дни и Бокс спрямо ACWR
+                          </h2>
+                          <p className="mt-0.5 text-xs text-slate-400">
+                            Комбинира индекса на натоварване (ACWR) и боксовите сесии за оптимална седмична структура без преумора.
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onNavigateLocation({
+                              page: 'analysis',
+                              analysisSubTab: 'acwr',
+                            })
+                          }
+                          className="inline-flex h-8 items-center rounded-lg border border-white/15 bg-[#141B27] px-3 text-xs font-medium text-slate-200 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap shrink-0"
+                        >
+                          Пълна ACWR графика →
+                        </button>
+                      </div>
 
-            <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
-              <div className="rounded-xl border border-white/8 bg-[#141B27] p-4">
-                <div className="text-[11px] font-medium text-slate-400">
-                  Текущ ACWR (7 д. / 28 д.)
-                </div>
-                <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-white">
-                  {acwrReport && acwrReport.acwr !== null
-                    ? acwrReport.acwr.toFixed(2)
-                    : '—'}
-                </div>
-                <div className="mt-1 text-xs text-slate-300">
-                  {acwrReport?.zoneLabel ?? 'Натрупване на данни'}
-                </div>
-              </div>
+                      <div className="mt-4 grid grid-cols-1 gap-4 md:grid-cols-3">
+                        <div className="rounded-xl border border-white/8 bg-[#141B27] p-4">
+                          <div className="text-[11px] font-medium text-slate-400">
+                            Текущ ACWR (7 д. / 28 д.)
+                          </div>
+                          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-white">
+                            {acwrReport && acwrReport.acwr !== null
+                              ? acwrReport.acwr.toFixed(2)
+                              : '—'}
+                          </div>
+                          <div className="mt-1 text-xs text-slate-300">
+                            {acwrReport?.zoneLabel ?? 'Натрупване на данни'}
+                          </div>
+                        </div>
 
-              <div className="rounded-xl border border-white/8 bg-[#141B27] p-4">
-                <div className="text-[11px] font-medium text-slate-400">
-                  Бокс и раменен баланс (7 дни)
-                </div>
-                <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-white">
-                  {boxingBalance
-                    ? `${boxingBalance.boxingSessionsCount} сесии`
-                    : '0 сесии'}
-                </div>
-                <div className="mt-1 text-xs text-slate-300">
-                  {boxingBalance
-                    ? `Бутащи (+${boxingBalance.boxingPushEquivalentSets} бокс): ${formatNumberBg(boxingBalance.totalPushSets)} / Дърпащи: ${formatNumberBg(boxingBalance.totalPullSets)}`
-                    : 'Няма записани сесии'}
-                </div>
-              </div>
+                        <div className="rounded-xl border border-white/8 bg-[#141B27] p-4">
+                          <div className="text-[11px] font-medium text-slate-400">
+                            Бокс и раменен баланс (7 дни)
+                          </div>
+                          <div className="mt-1 font-mono text-2xl font-bold tabular-nums text-white">
+                            {boxingBalance
+                              ? `${boxingBalance.boxingSessionsCount} сесии`
+                              : '0 сесии'}
+                          </div>
+                          <div className="mt-1 text-xs text-slate-300">
+                            {boxingBalance
+                              ? `Бутащи (+${boxingBalance.boxingPushEquivalentSets} бокс): ${formatNumberBg(boxingBalance.totalPushSets)} / Дърпащи: ${formatNumberBg(boxingBalance.totalPullSets)}`
+                              : 'Няма записани сесии'}
+                          </div>
+                        </div>
 
-              <div className="rounded-xl border border-white/8 bg-[#141B27] p-4">
-                <div className="text-[11px] font-medium text-slate-400">
-                  Препоръчана структура за седмицата
-                </div>
-                <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
-                  {acwrReport?.acwr !== null && acwrReport && acwrReport.acwr > 1.35
-                    ? 'Висок ACWR: разреди тежките силови дни (макс. 2 сесии на RPE 7–7.5) и остави минимум 24 ч. между спаринг/бокс и тежки крака.'
-                    : acwrReport?.acwr !== null && acwrReport && acwrReport.acwr < 0.85
-                      ? 'Имаш резерв за обем: планирай 3–4 силови дни + 2 боксови сесии, като поставиш тежкия ден за крака поне 48 ч. преди интензивен бокс.'
-                      : 'Оптимална зона (0.85–1.30): редувай тежка сила (2–3 дни), бокс/кондиция (2 дни) и 1 активен ден на открито (лостове или разходка).'}
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {/* Автоматичен брояч до разтоварваща седмица (Auto-Deload Planner) */}
-          <div data-module-id="coach-deload-planner">
-            <AutoDeloadPlannerCard
-              hevyWorkouts={hevyWorkouts}
-              dailyLogs={dailyLogs}
-              todayKey={todayKey}
-              onOpenTechnique={setTechniqueQuery}
-            />
-          </div>
+                        <div className="rounded-xl border border-white/8 bg-[#141B27] p-4">
+                          <div className="text-[11px] font-medium text-slate-400">
+                            Препоръчана структура за седмицата
+                          </div>
+                          <p className="mt-1.5 text-xs leading-relaxed text-slate-200">
+                            {acwrReport?.acwr !== null && acwrReport && acwrReport.acwr > 1.35
+                              ? 'Висок ACWR: разреди тежките силови дни (макс. 2 сесии на RPE 7–7.5) и остави минимум 24 ч. между спаринг/бокс и тежки крака.'
+                              : acwrReport?.acwr !== null && acwrReport && acwrReport.acwr < 0.85
+                                ? 'Имаш резерв за обем: планирай 3–4 силови дни + 2 боксови сесии, като поставиш тежкия ден за крака поне 48 ч. преди интензивен бокс.'
+                                : 'Оптимална зона (0.85–1.30): редувай тежка сила (2–3 дни), бокс/кондиция (2 дни) и 1 активен ден на открито (лостове или разходка).'}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                ),
+              },
+              {
+                id: 'coach-deload-planner',
+                node: (
+                  <div data-module-id="coach-deload-planner">
+                    <AutoDeloadPlannerCard
+                      hevyWorkouts={hevyWorkouts}
+                      dailyLogs={dailyLogs}
+                      todayKey={todayKey}
+                      onOpenTechnique={setTechniqueQuery}
+                    />
+                  </div>
+                ),
+              },
+            ]}
+          />
         </div>
       )}
 
@@ -859,40 +906,53 @@ export function IntelligentCoachPage({
       {activeSubTab === 'habit-detective' && (
         <div
           data-testid="coach-panel-habit-detective"
-          className="mt-6 space-y-6"
+          className="mt-6"
         >
-          {/* 60-дневни автоматични корелации */}
-          <div data-module-id="coach-habit-detective">
-            <HabitDetectivePanel
-              dailyLogs={dailyLogs}
-              hevyWorkouts={hevyWorkouts}
-              todayKey={todayKey}
-              bodyWeightKg={report.latestBodyWeightKg}
-            />
-          </div>
+          <AdaptiveModuleStack
+            adaptation={uiAdaptation}
+            className="space-y-6"
+            items={[
+              {
+                id: 'coach-habit-detective',
+                node: (
+                  <div className="space-y-6">
+                    <div data-module-id="coach-habit-detective">
+                      <HabitDetectivePanel
+                        dailyLogs={dailyLogs}
+                        hevyWorkouts={hevyWorkouts}
+                        todayKey={todayKey}
+                        bodyWeightKg={report.latestBodyWeightKg}
+                      />
+                    </div>
 
-          {/* Бабини зъби (Tribulus), Тестостерон и навици */}
-          <TestosteroneAndHabitsPanel
-            dailyLogs={dailyLogs}
-            hevyWorkouts={hevyWorkouts}
-            todayKey={todayKey}
-            bodyWeightKg={report.latestBodyWeightKg}
-            profileHeightCm={profile.heightCm}
-            dailyStepsGoal={dailyStepsGoal}
+                    <TestosteroneAndHabitsPanel
+                      dailyLogs={dailyLogs}
+                      hevyWorkouts={hevyWorkouts}
+                      todayKey={todayKey}
+                      bodyWeightKg={report.latestBodyWeightKg}
+                      profileHeightCm={profile.heightCm}
+                      dailyStepsGoal={dailyStepsGoal}
+                    />
+                  </div>
+                ),
+              },
+              {
+                id: 'coach-habit-tracks',
+                node: (
+                  <div data-module-id="coach-habit-tracks" className="space-y-6">
+                    <HabitBodyImpactChart
+                      dailyLogs={dailyLogs}
+                      hevyWorkouts={hevyWorkouts}
+                      habitItems={habitItems}
+                      todayKey={todayKey}
+                    />
+
+                    <CoachPatternsPanel patterns={discoveredPatterns} />
+                  </div>
+                ),
+              },
+            ]}
           />
-
-          {/* 30-дневни синхронизирани SVG писти на навиците */}
-          <div data-module-id="coach-habit-tracks" className="space-y-6">
-            <HabitBodyImpactChart
-              dailyLogs={dailyLogs}
-              hevyWorkouts={hevyWorkouts}
-              habitItems={habitItems}
-              todayKey={todayKey}
-            />
-
-            {/* Открити лични закономерности */}
-            <CoachPatternsPanel patterns={discoveredPatterns} />
-          </div>
         </div>
       )}
 

@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Brain,
   Bookmark,
   BookmarkCheck,
   Check,
@@ -23,6 +24,8 @@ import {
   Send,
   Sparkles,
   Square,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
   Users,
 } from 'lucide-react';
@@ -32,7 +35,9 @@ import type {
   HevyWorkout,
   LiveAiCoachMode,
   LiveAiCoachSource,
+  LocalBrainRule,
   SavedCoachProtocol,
+  UiAdaptationState,
 } from '../types/fitness';
 import {
   DEFAULT_GEMINI_APP_URL,
@@ -56,8 +61,15 @@ import {
 } from '../utils/liveAiCoach';
 import { DateBlueprintPlannerCard } from './DateBlueprintPlannerCard';
 import { DatingProfilesPanel } from './DatingProfilesPanel';
+import { LocalBrainCard } from './LocalBrainCard';
+import { UiAdaptationPanel } from './UiAdaptationPanel';
+import { AdaptiveModuleStack } from './AdaptiveModuleStack';
 import type { ModuleFocusRequest } from '../utils/moduleSearchIndex';
 import { DEFAULT_PROSTATE_ERECTION_QUESTION } from '../utils/prostateVascular';
+import {
+  applyLocalFeedback,
+  learnFromChatMessageLocally,
+} from '../utils/localBrain';
 
 export interface LiveCoachPendingPrompt {
   mode: LiveAiCoachMode;
@@ -72,12 +84,18 @@ interface LiveCoachPageProps {
   externalGeminiFitnessUrl: string;
   savedProtocols: SavedCoachProtocol[];
   datingProfiles: DatingProfile[];
+  localBrainRules: LocalBrainRule[];
   onSaveGeminiApiKey: (nextKey: string) => Promise<void>;
   onSaveExternalGeminiFitnessUrl: (nextUrl: string) => Promise<void>;
   onSaveProtocol: (protocol: SavedCoachProtocol) => Promise<void>;
   onDeleteProtocol: (protocolId: string) => Promise<void>;
   onSaveDatingProfile: (profile: DatingProfile) => Promise<void>;
   onDeleteDatingProfile: (profileId: string) => Promise<void>;
+  onSaveLocalBrainRules: (nextRules: LocalBrainRule[]) => Promise<void>;
+  uiAdaptation: UiAdaptationState;
+  onUpdateUiAdaptation: (next: UiAdaptationState) => void;
+  onResetUiAdaptation: () => void;
+  onJumpToModule?: (moduleId: string) => void;
   moduleFocusRequest?: ModuleFocusRequest | null;
   pendingPrompt?: LiveCoachPendingPrompt | null;
   onConsumePendingPrompt?: () => void;
@@ -92,6 +110,8 @@ interface ChatTurn {
   sources?: LiveAiCoachSource[];
   timestampHm: string;
   usedBiometrics?: boolean;
+  usedRuleIds?: string[];
+  feedbackRating?: 'up' | 'down';
 }
 
 interface CoachErrorInfo {
@@ -320,12 +340,18 @@ export function LiveCoachPage({
   externalGeminiFitnessUrl,
   savedProtocols,
   datingProfiles,
+  localBrainRules,
   onSaveGeminiApiKey,
   onSaveExternalGeminiFitnessUrl,
   onSaveProtocol,
   onDeleteProtocol,
   onSaveDatingProfile,
   onDeleteDatingProfile,
+  onSaveLocalBrainRules,
+  uiAdaptation,
+  onUpdateUiAdaptation,
+  onResetUiAdaptation,
+  onJumpToModule,
   moduleFocusRequest,
   pendingPrompt,
   onConsumePendingPrompt,
@@ -398,6 +424,12 @@ export function LiveCoachPage({
 
   const [savingMessageId, setSavingMessageId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [brainToast, setBrainToast] = useState<string | null>(null);
+  const [feedbackDraft, setFeedbackDraft] = useState<{
+    turnId: string;
+    rating: 'up' | 'down';
+    note: string;
+  } | null>(null);
 
   const [protocolSearch, setProtocolSearch] = useState('');
   const [protocolModeFilter, setProtocolModeFilter] = useState<
@@ -589,7 +621,32 @@ export function LiveCoachPage({
     }
   }
 
+  function flashBrainToast(message: string) {
+    setBrainToast(message);
+    window.setTimeout(() => {
+      setBrainToast((prev) => (prev === message ? null : prev));
+    }, 4500);
+  }
+
   async function handleOpenExternalGeminiCoach() {
+    let effectiveRules = localBrainRules;
+    if (questionInput.trim()) {
+      const learned = learnFromChatMessageLocally(
+        questionInput,
+        localBrainRules,
+        activeMode,
+      );
+      if (learned.learnedRule) {
+        effectiveRules = learned.nextRules;
+        void onSaveLocalBrainRules(learned.nextRules);
+        flashBrainToast(
+          learned.reinforced
+            ? 'Локален Мозък подсили твое правило (0 API).'
+            : 'Локален Мозък запомни ново правило от текста (0 API).',
+        );
+      }
+    }
+
     const packet = buildExternalGeminiPacket({
       type: 'coach',
       mode: bridgeMode,
@@ -597,6 +654,8 @@ export function LiveCoachPage({
       hevyWorkouts,
       userDraftText: questionInput,
       requestSyncSummary: bridgeRequestSummary,
+      localBrainRules: effectiveRules,
+      coachMode: activeMode,
     });
 
     const targetUrl = resolveExternalGeminiTargetUrl(
@@ -746,6 +805,23 @@ export function LiveCoachPage({
       setActiveMode(modeOverride);
     }
 
+    // 100% локално самообучение от съобщението на потребителя (0 API заявки)
+    let effectiveBrainRules = localBrainRules;
+    const localLearn = learnFromChatMessageLocally(
+      cleanQuestion,
+      localBrainRules,
+      targetMode,
+    );
+    if (localLearn.learnedRule) {
+      effectiveBrainRules = localLearn.nextRules;
+      void onSaveLocalBrainRules(localLearn.nextRules);
+      flashBrainToast(
+        localLearn.reinforced
+          ? 'Локален Мозък подсили съществуващо правило (0 API).'
+          : `Локален Мозък запомни: „${localLearn.learnedRule.text.slice(0, 72)}“ (0 API).`,
+      );
+    }
+
     if (!hasApiKey) {
       setActiveView('chat');
       setQuestionInput(cleanQuestion);
@@ -794,6 +870,7 @@ export function LiveCoachPage({
         history: historyForApi,
         dailyLogs: includeBiometrics ? dailyLogs : [],
         hevyWorkouts: includeBiometrics ? hevyWorkouts : [],
+        localBrainRules: effectiveBrainRules,
         includeBiometricContext: includeBiometrics,
         signal: controller.signal,
       });
@@ -807,6 +884,7 @@ export function LiveCoachPage({
         sources: result.sources,
         timestampHm: getCurrentTimeHm(),
         usedBiometrics: includeBiometrics,
+        usedRuleIds: result.usedRuleIds,
       };
       setMessages((prev) => [...prev, assistantTurn]);
     } catch (err) {
@@ -925,6 +1003,49 @@ export function LiveCoachPage({
     } catch {
       // Ignore clipboard failures in restricted environments
     }
+  }
+
+  async function handleLocalRateTurn(turn: ChatTurn, rating: 'up' | 'down') {
+    const res = applyLocalFeedback(turn.text, rating, '', localBrainRules, {
+      usedRuleIds: turn.usedRuleIds,
+      activeMode: turn.mode,
+    });
+    if (res.adjustedCount > 0) {
+      await onSaveLocalBrainRules(res.nextRules);
+    }
+    setMessages((prev) =>
+      prev.map((m) =>
+        m.id === turn.id ? { ...m, feedbackRating: rating } : m,
+      ),
+    );
+    setFeedbackDraft({ turnId: turn.id, rating, note: '' });
+    flashBrainToast(
+      rating === 'up'
+        ? `Оценка 👍 записана локално${res.adjustedCount > 0 ? ` (${res.adjustedCount} правила подсилени)` : ''} (0 API).`
+        : `Оценка 👎 записана локално${res.adjustedCount > 0 ? ` (${res.adjustedCount} правила коригирани)` : ''} — добави бележка какво да запомня (0 API).`,
+    );
+  }
+
+  async function handleSubmitFeedbackNote(turn: ChatTurn, e: React.FormEvent) {
+    e.preventDefault();
+    if (!feedbackDraft || feedbackDraft.turnId !== turn.id) return;
+    const cleanNote = feedbackDraft.note.trim();
+    if (cleanNote.length < 4) return;
+    const res = applyLocalFeedback(
+      turn.text,
+      feedbackDraft.rating,
+      cleanNote,
+      localBrainRules,
+      {
+        usedRuleIds: [],
+        activeMode: turn.mode,
+      },
+    );
+    await onSaveLocalBrainRules(res.nextRules);
+    setFeedbackDraft(null);
+    flashBrainToast(
+      'Бележката е добавена като правило с висок приоритет в Локалния Мозък (0 API).',
+    );
   }
 
   async function handleDeleteSavedProtocol(id: string) {
@@ -1527,7 +1648,81 @@ export function LiveCoachPage({
                                 )}
                                 <span>{isCopiedThis ? 'Копирано' : 'Копирай'}</span>
                               </button>
+
+                              {/* 100% локална обратна връзка 👍 / 👎 (0 API) */}
+                              <div className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-[#131924] p-0.5">
+                                <button
+                                  type="button"
+                                  data-testid={`feedback-up-btn-${turn.id}`}
+                                  aria-label="Харесвам отговора (локално обучение)"
+                                  aria-pressed={turn.feedbackRating === 'up'}
+                                  onClick={() => void handleLocalRateTurn(turn, 'up')}
+                                  className={`inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors ${
+                                    turn.feedbackRating === 'up'
+                                      ? 'bg-emerald-500/25 text-emerald-200'
+                                      : 'text-slate-400 hover:bg-white/5 hover:text-emerald-200'
+                                  }`}
+                                >
+                                  <ThumbsUp className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                </button>
+                                <button
+                                  type="button"
+                                  data-testid={`feedback-down-btn-${turn.id}`}
+                                  aria-label="Не ми харесва отговорът (локално обучение)"
+                                  aria-pressed={turn.feedbackRating === 'down'}
+                                  onClick={() => void handleLocalRateTurn(turn, 'down')}
+                                  className={`inline-flex h-8 items-center gap-1 rounded-md px-2.5 text-xs font-semibold transition-colors ${
+                                    turn.feedbackRating === 'down'
+                                      ? 'bg-rose-500/25 text-rose-200'
+                                      : 'text-slate-400 hover:bg-white/5 hover:text-rose-200'
+                                  }`}
+                                >
+                                  <ThumbsDown className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                </button>
+                              </div>
                             </div>
+
+                            {/* Опционална 1-редова бележка към 👍/👎 за Локалния Мозък */}
+                            {feedbackDraft && feedbackDraft.turnId === turn.id && (
+                              <form
+                                onSubmit={(e) => void handleSubmitFeedbackNote(turn, e)}
+                                className="flex flex-col gap-2 rounded-xl border border-white/10 bg-[#131924] p-2.5 sm:flex-row sm:items-center"
+                              >
+                                <input
+                                  type="text"
+                                  data-testid={`feedback-note-input-${turn.id}`}
+                                  value={feedbackDraft.note}
+                                  onChange={(e) =>
+                                    setFeedbackDraft((prev) =>
+                                      prev ? { ...prev, note: e.target.value } : null,
+                                    )
+                                  }
+                                  placeholder={
+                                    feedbackDraft.rating === 'down'
+                                      ? 'Какво да променя занапред? (напр. „Без общи съвети, само числа“)'
+                                      : 'Какво ти хареса да запомня? (опционално)'
+                                  }
+                                  className="h-9 flex-1 rounded-lg border border-white/12 bg-[#0B0F17] px-3 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
+                                />
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <button
+                                    type="submit"
+                                    disabled={feedbackDraft.note.trim().length < 4}
+                                    className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-contrast)] disabled:opacity-45"
+                                  >
+                                    <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                    <span>Запази (0 API)</span>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setFeedbackDraft(null)}
+                                    className="inline-flex h-9 items-center rounded-lg border border-white/10 px-2.5 text-xs text-slate-400 hover:text-white"
+                                  >
+                                    Скрий
+                                  </button>
+                                </div>
+                              </form>
+                            )}
                           </div>
                         )}
                       </article>
@@ -1634,6 +1829,17 @@ export function LiveCoachPage({
               onSubmit={handleFormSubmit}
               className="border-t border-white/10 p-3 sm:p-4 space-y-3"
             >
+              {brainToast && (
+                <div
+                  role="status"
+                  data-testid="live-coach-brain-toast"
+                  className="flex items-center gap-2 rounded-lg border border-violet-400/35 bg-violet-500/12 px-3 py-2 text-xs font-medium text-violet-200"
+                >
+                  <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>{brainToast}</span>
+                </div>
+              )}
+
               {/* Бърз промпт над текстовото поле */}
               <div className="flex flex-wrap items-center gap-2">
                 <button
@@ -2083,6 +2289,36 @@ export function LiveCoachPage({
           )}
         </div>
       )}
+
+      {/* Локален Мозък (0 API) + Адаптация на интерфейса — винаги достъпни в таб AI Коуч & Система */}
+      <AdaptiveModuleStack
+        adaptation={uiAdaptation}
+        className="mt-6 space-y-6"
+        items={[
+          {
+            id: 'local-self-learning-brain',
+            node: (
+              <LocalBrainCard
+                rules={localBrainRules}
+                dailyLogs={dailyLogs}
+                hevyWorkouts={hevyWorkouts}
+                onSaveRules={onSaveLocalBrainRules}
+              />
+            ),
+          },
+          {
+            id: 'ui-adaptation-panel',
+            node: (
+              <UiAdaptationPanel
+                uiAdaptation={uiAdaptation}
+                onUpdateAdaptation={onUpdateUiAdaptation}
+                onResetAdaptation={onResetUiAdaptation}
+                onJumpToModule={onJumpToModule}
+              />
+            ),
+          },
+        ]}
+      />
     </section>
   );
 }

@@ -45,7 +45,9 @@ import {
   sanitizeSavedCoachProtocols,
 } from './liveAiCoach';
 import { sanitizePersonalCodex } from './energyRoiAndCodex';
+import { sanitizeLocalBrainRules } from './localBrain';
 import { sanitizePersonalWins } from './personalMomentumEngine';
+import { sanitizeUiAdaptation } from './adaptiveUiEngine';
 
 export const MUSCLE_GROUPS: MuscleDefinition[] = [
   {
@@ -2229,6 +2231,8 @@ export function parseDiaryPayload(rawText: string): {
     const datingProfiles = sanitizeDatingProfiles(candidate.datingProfiles);
     const decisionLogs = sanitizeDecisionLogs(candidate.decisionLogs);
     const personalCodex = sanitizePersonalCodex(candidate.personalCodex);
+    const localBrainRules = sanitizeLocalBrainRules(candidate.localBrainRules);
+    const uiAdaptation = sanitizeUiAdaptation(candidate.uiAdaptation);
 
     return {
       ok: true,
@@ -2258,6 +2262,8 @@ export function parseDiaryPayload(rawText: string): {
         ...(datingProfiles !== undefined ? { datingProfiles } : {}),
         ...(decisionLogs !== undefined ? { decisionLogs } : {}),
         ...(personalCodex !== undefined ? { personalCodex } : {}),
+        ...(localBrainRules !== undefined ? { localBrainRules } : {}),
+        ...(uiAdaptation !== undefined ? { uiAdaptation } : {}),
       },
     };
   } catch {

@@ -9,6 +9,7 @@ import {
   HevyWorkout,
   LiveAiCoachMode,
   LiveAiCoachSource,
+  LocalBrainRule,
   SavedCoachProtocol,
 } from '../types/fitness';
 import { computeReciprocitySummary } from './datingReciprocity';
@@ -17,6 +18,10 @@ import {
   PROSTATE_VASCULAR_HABIT_DEFS,
   computeVascularPotentialToday,
 } from './prostateVascular';
+import {
+  formatLocalMemoryContextBlock,
+  retrieveRelevantLocalMemory,
+} from './localBrain';
 
 export interface LiveAiCoachHistoryMessage {
   role: 'user' | 'model' | 'assistant';
@@ -31,6 +36,7 @@ export interface AskLiveAiCoachParams {
   history?: LiveAiCoachHistoryMessage[];
   dailyLogs?: DailyBiometricLog[];
   hevyWorkouts?: HevyWorkout[];
+  localBrainRules?: LocalBrainRule[];
   includeBiometricContext?: boolean;
   signal?: AbortSignal;
 }
@@ -40,6 +46,7 @@ export interface AskLiveAiCoachResult {
   sources: LiveAiCoachSource[];
   contextSummary: string;
   searchQueries?: string[];
+  usedRuleIds?: string[];
 }
 
 interface GeminiGroundingChunk {
@@ -1109,6 +1116,7 @@ export async function askLiveAiCoach({
   history = [],
   dailyLogs = [],
   hevyWorkouts = [],
+  localBrainRules = [],
   includeBiometricContext = true,
   signal,
 }: AskLiveAiCoachParams): Promise<AskLiveAiCoachResult> {
@@ -1125,9 +1133,19 @@ export async function askLiveAiCoach({
   const contextSummary = includeBiometricContext
     ? buildUserBiometricContext(dailyLogs, hevyWorkouts)
     : '';
+  const relevantLocalRules = retrieveRelevantLocalMemory(
+    cleanQuestion,
+    localBrainRules,
+    6,
+    mode
+  );
+  const localMemoryBlock = formatLocalMemoryContextBlock(relevantLocalRules);
   const rolePrompt = MODE_SYSTEM_PROMPTS[mode] ?? MODE_SYSTEM_PROMPTS.training;
 
   const systemPromptSections = [rolePrompt, '', SHARED_COACH_RULES];
+  if (localMemoryBlock) {
+    systemPromptSections.push('', localMemoryBlock);
+  }
   if (includeBiometricContext && contextSummary) {
     systemPromptSections.push(
       '',
@@ -1279,6 +1297,7 @@ export async function askLiveAiCoach({
     sources,
     contextSummary,
     searchQueries,
+    usedRuleIds: relevantLocalRules.map((r) => r.id),
   };
 }
 
@@ -1298,6 +1317,8 @@ export interface BuildExternalGeminiPacketParams {
   profile?: DatingProfile;
   userDraftText?: string;
   requestSyncSummary?: boolean;
+  localBrainRules?: LocalBrainRule[];
+  coachMode?: LiveAiCoachMode;
 }
 
 /**
@@ -1765,9 +1786,18 @@ export function buildExternalGeminiPacket({
   profile,
   userDraftText,
   requestSyncSummary = false,
+  localBrainRules = [],
+  coachMode,
 }: BuildExternalGeminiPacketParams): string {
   const sections: string[] = [];
   const cleanDraft = (userDraftText ?? '').trim();
+  const relevantLocalRules = retrieveRelevantLocalMemory(
+    cleanDraft,
+    localBrainRules,
+    6,
+    type === 'dating' ? 'lover' : coachMode
+  );
+  const localMemoryBlock = formatLocalMemoryContextBlock(relevantLocalRules);
 
   if (type === 'coach') {
     const bioBlock =
@@ -1775,6 +1805,10 @@ export function buildExternalGeminiPacket({
         ? buildUserBiometricContext(dailyLogs, hevyWorkouts)
         : buildCoachUpdateSummary(dailyLogs, hevyWorkouts);
     sections.push(bioBlock);
+
+    if (localMemoryBlock) {
+      sections.push(localMemoryBlock);
+    }
 
     if (cleanDraft) {
       sections.push(`ВЪПРОС:\n${cleanDraft}`);
@@ -1809,6 +1843,10 @@ export function buildExternalGeminiPacket({
           `РЕЦИПРОЧНОСТ (${rec.totalCount} записа): ${rec.mySharePct}% Ти / ${rec.herSharePct}% Тя (${rec.statusLabel})${warnSuffix}`,
         );
       }
+    }
+
+    if (localMemoryBlock) {
+      sections.push(localMemoryBlock);
     }
 
     if (cleanDraft) {

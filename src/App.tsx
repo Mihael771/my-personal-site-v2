@@ -23,10 +23,21 @@ import { WeeklyScorecardBanner } from './components/WeeklyScorecardBanner';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { FeatureLegendSidebar } from './components/FeatureLegendSidebar';
 import { OfflineStatusBanner } from './components/PWAInstallButton';
-import type {
-  LegendModuleItem,
-  ModuleFocusRequest,
+import {
+  LEGEND_MODULE_MAP,
+  type LegendModuleItem,
+  type ModuleFocusRequest,
 } from './utils/moduleSearchIndex';
+import {
+  DEFAULT_UI_ADAPTATION,
+  UI_ADAPTATION_SYNC_INTERVAL_MS,
+  clearCachedUiAdaptation,
+  loadCachedUiAdaptation,
+  mergeUiAdaptationStates,
+  recordModuleDwell,
+  recordModuleInteraction,
+  saveCachedUiAdaptation,
+} from './utils/adaptiveUiEngine';
 import {
   processHevyAutoSync,
   type HevyAutoSyncResult,
@@ -96,10 +107,12 @@ import type {
   SupplementCycleConfig,
   ThemeAccent,
   TrainingGoalPhase,
+  UiAdaptationState,
   UserProfile,
 } from './types/fitness';
 import { sanitizeDecisionLogs } from './utils/decisionJournal';
 import { sanitizePersonalCodex } from './utils/energyRoiAndCodex';
+import { sanitizeLocalBrainRules } from './utils/localBrain';
 import {
   sanitizeDatingProfiles,
   sanitizeExternalGeminiUrl,
@@ -193,6 +206,25 @@ export default function App() {
   const [pendingCoachPrompt, setPendingCoachPrompt] =
     useState<LiveCoachPendingPrompt | null>(null);
 
+  const [uiAdaptation, setUiAdaptation] = useState<UiAdaptationState>(() => {
+    const cached = loadCachedUiAdaptation();
+    return cached ?? { ...DEFAULT_UI_ADAPTATION, stats: {} };
+  });
+  const uiAdaptationRef = useRef<UiAdaptationState>(uiAdaptation);
+  uiAdaptationRef.current = uiAdaptation;
+  const uiAdaptationDirtyRef = useRef<boolean>(false);
+  const navStopwatchRef = useRef<{ startedAt: number | null; viaSearch: boolean }>({
+    startedAt: null,
+    viaSearch: false,
+  });
+  const activeDwellModuleRef = useRef<string | null>(null);
+  const lastInteractionAtRef = useRef<number>(Date.now());
+  const lastModuleTrackRef = useRef<{ moduleId: string; ts: number }>({
+    moduleId: '',
+    ts: 0,
+  });
+  const mainContentRef = useRef<HTMLElement | null>(null);
+
   const saveQueueRef = useRef<Promise<void>>(Promise.resolve());
   const profileSaveTimerRef = useRef<number | null>(null);
   const scrollTimerRef = useRef<number | null>(null);
@@ -209,7 +241,11 @@ export default function App() {
   }
 
   function persistHybrid(nextState: DiaryState): Promise<void> {
-    return saveDiaryStateHybrid(nextState, {
+    const payload: DiaryState =
+      nextState.uiAdaptation !== undefined
+        ? nextState
+        : { ...nextState, uiAdaptation: uiAdaptationRef.current };
+    return saveDiaryStateHybrid(payload, {
       onSyncStatusChange: handleSyncStatusUpdate,
     }).then(() => undefined);
   }
@@ -220,6 +256,90 @@ export default function App() {
       .catch((err) => {
         console.error('Failed to persist diary state:', err);
       });
+  }
+
+  function flushUiAdaptationToDatabase(explicitNext?: UiAdaptationState) {
+    const nextAdaptation = explicitNext ?? uiAdaptationRef.current;
+    if (!explicitNext && !uiAdaptationDirtyRef.current) {
+      return;
+    }
+    uiAdaptationDirtyRef.current = false;
+    const nextState: DiaryState = {
+      ...stateRef.current,
+      uiAdaptation: nextAdaptation,
+    };
+    stateRef.current = nextState;
+    setState(nextState);
+    enqueuePersist(nextState);
+  }
+
+  function startNavigationStopwatch(viaSearch: boolean) {
+    navStopwatchRef.current = {
+      startedAt: Date.now(),
+      viaSearch,
+    };
+  }
+
+  function trackModuleUsage(
+    moduleId: string,
+    opts?: { viaSearch?: boolean; force?: boolean },
+  ) {
+    const cleanId = moduleId.trim();
+    if (!cleanId) return;
+
+    const now = Date.now();
+    lastInteractionAtRef.current = now;
+    activeDwellModuleRef.current = cleanId;
+
+    // Avoid duplicate click bursts on the exact same card within 600ms
+    if (
+      !opts?.force &&
+      lastModuleTrackRef.current.moduleId === cleanId &&
+      now - lastModuleTrackRef.current.ts < 600
+    ) {
+      return;
+    }
+    lastModuleTrackRef.current = { moduleId: cleanId, ts: now };
+
+    const stopwatch = navStopwatchRef.current;
+    const findTimeMs =
+      stopwatch.startedAt !== null ? now - stopwatch.startedAt : null;
+    const viaSearch = Boolean(opts?.viaSearch || stopwatch.viaSearch);
+
+    // Stop the hidden stopwatch once the user reaches their target module
+    navStopwatchRef.current = { startedAt: null, viaSearch: false };
+
+    const nextAdaptation = recordModuleInteraction(uiAdaptationRef.current, {
+      moduleId: cleanId,
+      viaSearch,
+      findTimeMs,
+      nowIso: new Date(now).toISOString(),
+    });
+    uiAdaptationRef.current = nextAdaptation;
+    uiAdaptationDirtyRef.current = true;
+    saveCachedUiAdaptation(nextAdaptation);
+    setUiAdaptation(nextAdaptation);
+  }
+
+  function handleUpdateUiAdaptation(nextAdaptation: UiAdaptationState) {
+    uiAdaptationRef.current = nextAdaptation;
+    saveCachedUiAdaptation(nextAdaptation);
+    setUiAdaptation(nextAdaptation);
+    flushUiAdaptationToDatabase(nextAdaptation);
+  }
+
+  function handleResetUiAdaptation() {
+    clearCachedUiAdaptation();
+    const fresh: UiAdaptationState = {
+      enabled: uiAdaptationRef.current.enabled,
+      lockedLayout: false,
+      resetAt: new Date().toISOString(),
+      stats: {},
+    };
+    uiAdaptationRef.current = fresh;
+    saveCachedUiAdaptation(fresh);
+    setUiAdaptation(fresh);
+    flushUiAdaptationToDatabase(fresh);
   }
 
   useEffect(() => {
@@ -253,6 +373,22 @@ export default function App() {
         if (rolledOver.changed) {
           resolvedState = rolledOver.state;
           enqueuePersist(resolvedState);
+        }
+
+        const mergedUiAdaptation = mergeUiAdaptationStates(
+          resolvedState.uiAdaptation,
+          loadCachedUiAdaptation(),
+        );
+        uiAdaptationRef.current = mergedUiAdaptation;
+        saveCachedUiAdaptation(mergedUiAdaptation);
+        setUiAdaptation(mergedUiAdaptation);
+
+        // If local cache had unsynced telemetry newer than disk, schedule for next 45s batch flush
+        if (
+          JSON.stringify(mergedUiAdaptation.stats) !==
+          JSON.stringify(resolvedState.uiAdaptation?.stats ?? {})
+        ) {
+          uiAdaptationDirtyRef.current = true;
         }
 
         stateRef.current = resolvedState;
@@ -478,6 +614,76 @@ export default function App() {
     document.documentElement.setAttribute('data-accent', state.themeAccent);
   }, [state.themeAccent]);
 
+  // Behavioral UI Adaptation: delegated module interaction listener, active dwell tracker, and 45s batch flush
+  useEffect(() => {
+    if (!loaded || typeof window === 'undefined') return;
+
+    function handleMainInteraction(e: Event) {
+      const target = e.target as HTMLElement | null;
+      const moduleEl = target?.closest<HTMLElement>('[data-module-id]');
+      if (!moduleEl) return;
+      const moduleId = moduleEl.dataset.moduleId;
+      if (!moduleId) return;
+
+      const now = Date.now();
+      lastInteractionAtRef.current = now;
+      const prevModule = activeDwellModuleRef.current;
+      activeDwellModuleRef.current = moduleId;
+
+      const hasPendingStopwatch = navStopwatchRef.current.startedAt !== null;
+      const switchedModule = prevModule !== moduleId;
+      const cooldownPassed = now - lastModuleTrackRef.current.ts > 8_000;
+
+      if (hasPendingStopwatch || switchedModule || cooldownPassed) {
+        trackModuleUsage(moduleId);
+      }
+    }
+
+    const mainEl = mainContentRef.current;
+    mainEl?.addEventListener('pointerdown', handleMainInteraction, { passive: true });
+    mainEl?.addEventListener('focusin', handleMainInteraction);
+
+    // Active dwell heartbeat every 5s (only in memory/localStorage — zero database.json writes)
+    const dwellTimerId = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      const activeId = activeDwellModuleRef.current;
+      if (!activeId) return;
+      if (Date.now() - lastInteractionAtRef.current > 30_000) return;
+
+      const nextAdaptation = recordModuleDwell(uiAdaptationRef.current, activeId, 5);
+      uiAdaptationRef.current = nextAdaptation;
+      uiAdaptationDirtyRef.current = true;
+      saveCachedUiAdaptation(nextAdaptation);
+      setUiAdaptation(nextAdaptation);
+    }, 5_000);
+
+    // Batched sync to database.json at most once every 45 seconds
+    const batchFlushTimerId = window.setInterval(() => {
+      if (uiAdaptationDirtyRef.current) {
+        flushUiAdaptationToDatabase();
+      }
+    }, UI_ADAPTATION_SYNC_INTERVAL_MS);
+
+    function handleVisibilityFlush() {
+      if (document.visibilityState === 'hidden' && uiAdaptationDirtyRef.current) {
+        saveCachedUiAdaptation(uiAdaptationRef.current);
+        flushUiAdaptationToDatabase();
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityFlush);
+
+    return () => {
+      mainEl?.removeEventListener('pointerdown', handleMainInteraction);
+      mainEl?.removeEventListener('focusin', handleMainInteraction);
+      window.clearInterval(dwellTimerId);
+      window.clearInterval(batchFlushTimerId);
+      document.removeEventListener('visibilitychange', handleVisibilityFlush);
+    };
+  }, [loaded]);
+
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -515,12 +721,22 @@ export default function App() {
     scrollTargetId?: string,
     focusIfInput: boolean = false,
     skipScrollTop: boolean = false,
+    fromLegendJump: boolean = false,
   ) {
     const next = normalizeLocation(rawLocation);
     const current = activeLocationRef.current;
-    if (getLocationKey(next) !== getLocationKey(current)) {
+    const isTabSwitch = getLocationKey(next) !== getLocationKey(current);
+    if (isTabSwitch) {
       setPreviousLocation(current);
       savePreviousLocation(current);
+      // Batch-sync accumulated UI telemetry on tab switch
+      if (uiAdaptationDirtyRef.current) {
+        flushUiAdaptationToDatabase();
+      }
+      if (!fromLegendJump) {
+        activeDwellModuleRef.current = null;
+        startNavigationStopwatch(false);
+      }
     }
     activeLocationRef.current = next;
     setActiveLocation(next);
@@ -551,7 +767,12 @@ export default function App() {
     }
   }
 
-  function handleSelectLegendModule(mod: LegendModuleItem) {
+  function handleSelectLegendModule(
+    mod: LegendModuleItem,
+    meta?: { viaSearch: boolean },
+  ) {
+    trackModuleUsage(mod.id, { viaSearch: meta?.viaSearch, force: true });
+
     moduleFocusSeqRef.current += 1;
     const seq = moduleFocusSeqRef.current;
 
@@ -563,7 +784,7 @@ export default function App() {
       seq,
     });
 
-    navigateToLocation(mod.location, undefined, false, true);
+    navigateToLocation(mod.location, undefined, false, true, true);
 
     if (typeof window === 'undefined') return;
 
@@ -1581,6 +1802,19 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSaveLocalBrainRules(nextRules: DiaryState['localBrainRules']) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeLocalBrainRules(nextRules ?? []);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { localBrainRules: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.localBrainRules;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
   async function handleSaveCoachProtocol(protocol: SavedCoachProtocol) {
     const prevState = stateRef.current;
     const merged = [
@@ -1820,11 +2054,17 @@ export default function App() {
           activeLocation={activeLocation}
           mobileOpen={legendMobileOpen}
           onCloseMobile={() => setLegendMobileOpen(false)}
+          onOpenMobile={() => setLegendMobileOpen(true)}
           onSelectModule={handleSelectLegendModule}
+          onSearchFilterStart={() => startNavigationStopwatch(true)}
           forcedActiveModuleId={activeLegendModuleId}
+          uiAdaptation={uiAdaptation}
         />
 
-        <main className="min-w-0 flex-1 [&>section:first-child]:border-t-0">
+        <main
+          ref={mainContentRef}
+          className="min-w-0 flex-1 [&>section:first-child]:border-t-0"
+        >
           {todayEmergencyResetActive && activePage !== 'checkin' && (
             <div className="mx-auto max-w-[1280px] px-4 pt-4 sm:px-6">
               <AntiSpiralResetBanner
@@ -2029,6 +2269,7 @@ export default function App() {
               }
               emergencyResetActive={todayEmergencyResetActive}
               onToggleEmergencyReset={handleToggleTodayEmergencyReset}
+              uiAdaptation={uiAdaptation}
             />
           )}
 
@@ -2052,6 +2293,7 @@ export default function App() {
               onChangeSubPriorities={handleUpdateSubPriorities}
               onNavigateLocation={(loc) => navigateToLocation(loc)}
               onNavigate={(page) => navigateToPage(page)}
+              uiAdaptation={uiAdaptation}
             />
           )}
 
@@ -2092,6 +2334,7 @@ export default function App() {
               onNavigateLocation={(loc) => navigateToLocation(loc)}
               onNavigate={(page) => navigateToPage(page)}
               moduleFocusRequest={moduleFocusRequest}
+              uiAdaptation={uiAdaptation}
             />
           )}
 
@@ -2116,6 +2359,7 @@ export default function App() {
                 navigateToLocation({ page: 'live-coach' });
               }}
               moduleFocusRequest={moduleFocusRequest}
+              uiAdaptation={uiAdaptation}
             />
           )}
 
@@ -2133,12 +2377,23 @@ export default function App() {
               }
               savedProtocols={state.savedCoachProtocols ?? []}
               datingProfiles={state.datingProfiles ?? []}
+              localBrainRules={state.localBrainRules ?? []}
               onSaveGeminiApiKey={handleSaveGeminiApiKey}
               onSaveExternalGeminiFitnessUrl={handleSaveExternalGeminiFitnessUrl}
               onSaveProtocol={handleSaveCoachProtocol}
               onDeleteProtocol={handleDeleteCoachProtocol}
               onSaveDatingProfile={handleSaveDatingProfile}
               onDeleteDatingProfile={handleDeleteDatingProfile}
+              onSaveLocalBrainRules={handleSaveLocalBrainRules}
+              uiAdaptation={uiAdaptation}
+              onUpdateUiAdaptation={handleUpdateUiAdaptation}
+              onResetUiAdaptation={handleResetUiAdaptation}
+              onJumpToModule={(moduleId) => {
+                const mod = LEGEND_MODULE_MAP.get(moduleId);
+                if (mod) {
+                  handleSelectLegendModule(mod, { viaSearch: false });
+                }
+              }}
               moduleFocusRequest={moduleFocusRequest}
               pendingPrompt={pendingCoachPrompt}
               onConsumePendingPrompt={() => setPendingCoachPrompt(null)}

@@ -31,6 +31,7 @@ import type {
   MorningErectionQuality,
   PerformanceStaminaLevel,
   RefractoryPeriodBucket,
+  UiAdaptationState,
 } from '../types/fitness';
 import { mergeUnifiedDailyLog } from '../utils/dailyLogs';
 import {
@@ -53,6 +54,7 @@ import { PreDatePrimingPanel } from './PreDatePrimingPanel';
 import { MobileNotesChecklistCard } from './MobileNotesChecklistCard';
 import { ArousalPacingPelvicResetCard } from './ArousalPacingPelvicResetCard';
 import { ProstateVascularProtocolCard } from './ProstateVascularProtocolCard';
+import { AdaptiveModuleStack } from './AdaptiveModuleStack';
 import type { ModuleFocusRequest } from '../utils/moduleSearchIndex';
 
 interface MaleHealthTabPageProps {
@@ -67,6 +69,7 @@ interface MaleHealthTabPageProps {
   onSaveDatePrepPlan: (plan: MaleHealthDatePrepPlan) => Promise<void>;
   onAskAiCoach?: (payload: { mode: LiveAiCoachMode; question: string }) => void;
   moduleFocusRequest?: ModuleFocusRequest | null;
+  uiAdaptation?: UiAdaptationState;
 }
 
 const ERECTION_OPTIONS: Array<{
@@ -1225,6 +1228,7 @@ export function MaleHealthTabPage({
   onSaveDatePrepPlan,
   onAskAiCoach,
   moduleFocusRequest,
+  uiAdaptation,
 }: MaleHealthTabPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -3109,54 +3113,70 @@ export function MaleHealthTabPage({
         </div>
       </section>
 
-      {/* ================================================================= */}
-      {/* КАРТА ЗА ТЕЛЕФОНА (NOTES) — 1-КЛИК КОПИРАНЕ                       */}
-      {/* ================================================================= */}
-      <MobileNotesChecklistCard
-        dailyLogs={dailyLogs}
-        todayKey={todayKey}
-        datingProfiles={datingProfiles}
-      />
-
-      {/* ================================================================= */}
-      {/* ПРОТОКОЛ: ПРОСТАТА & МАКСИМАЛЕН КРЪВОТОК                          */}
-      {/* ================================================================= */}
-      <ProstateVascularProtocolCard
-        dailyLogs={dailyLogs}
-        hevyWorkouts={hevyWorkouts}
-        todayKey={todayKey}
-        onPatchTodayLog={(patch, clearedKeys) =>
-          patchDailyLogForDate(todayKey, patch, clearedKeys)
-        }
-        onAskAiCoach={onAskAiCoach}
-      />
-
-      {/* ================================================================= */}
-      {/* СЕКЦИЯ 3: 2-МИНУТЕН ТРЕНАЖОР ЗА ТАЗОВО ДЪНО                       */}
-      {/* ================================================================= */}
-      <PelvicFloorTrainer
-        sessionsLast7d={report.pelvicFloorSessionsLast7d}
-        goalMin={report.pelvicFloorWeeklyGoalMin}
-        goalMax={report.pelvicFloorWeeklyGoalMax}
-        doneToday={Boolean(dailyLogs.find((d) => d.date === todayKey)?.pelvicFloorDone)}
-        isPlannedDateToday={report.datePrep.isPlannedDateToday}
-        onCompleteSession={() => {
-          void patchDailyLogForDate(todayKey, { pelvicFloorDone: true });
-        }}
-        onToggleDoneToday={(nextDone) => {
-          void patchDailyLogForDate(todayKey, { pelvicFloorDone: nextDone });
-        }}
-      />
-
-      {/* ================================================================= */}
-      {/* ПРОТОКОЛ: КОНТРОЛ НА ВЪЗБУДАТА И ОТПУСКАНЕ НА ТАЗОВОТО ДЪНО       */}
-      {/* ================================================================= */}
-      <ArousalPacingPelvicResetCard
-        doneToday={Boolean(dailyLogs.find((d) => d.date === todayKey)?.pelvicFloorDone)}
-        onCompleteSession={() => {
-          void patchDailyLogForDate(todayKey, { pelvicFloorDone: true });
-        }}
-        expandSeq={arousalExpandSeq}
+      {/* Адаптивно подреждане на протоколите и тренажорите в Любов & Сексология */}
+      <AdaptiveModuleStack
+        adaptation={uiAdaptation}
+        className="space-y-6"
+        items={[
+          {
+            id: 'mobile-notes-checklist',
+            node: (
+              <MobileNotesChecklistCard
+                dailyLogs={dailyLogs}
+                todayKey={todayKey}
+                datingProfiles={datingProfiles}
+              />
+            ),
+          },
+          {
+            id: 'prostate-erection-protocol',
+            node: (
+              <ProstateVascularProtocolCard
+                dailyLogs={dailyLogs}
+                hevyWorkouts={hevyWorkouts}
+                todayKey={todayKey}
+                onPatchTodayLog={(patch, clearedKeys) =>
+                  patchDailyLogForDate(todayKey, patch, clearedKeys)
+                }
+                onAskAiCoach={onAskAiCoach}
+              />
+            ),
+          },
+          {
+            id: 'male-health-pelvic-trainer',
+            node: (
+              <PelvicFloorTrainer
+                sessionsLast7d={report.pelvicFloorSessionsLast7d}
+                goalMin={report.pelvicFloorWeeklyGoalMin}
+                goalMax={report.pelvicFloorWeeklyGoalMax}
+                doneToday={Boolean(
+                  dailyLogs.find((d) => d.date === todayKey)?.pelvicFloorDone,
+                )}
+                isPlannedDateToday={report.datePrep.isPlannedDateToday}
+                onCompleteSession={() => {
+                  void patchDailyLogForDate(todayKey, { pelvicFloorDone: true });
+                }}
+                onToggleDoneToday={(nextDone) => {
+                  void patchDailyLogForDate(todayKey, { pelvicFloorDone: nextDone });
+                }}
+              />
+            ),
+          },
+          {
+            id: 'arousal-pacing-pelvic',
+            node: (
+              <ArousalPacingPelvicResetCard
+                doneToday={Boolean(
+                  dailyLogs.find((d) => d.date === todayKey)?.pelvicFloorDone,
+                )}
+                onCompleteSession={() => {
+                  void patchDailyLogForDate(todayKey, { pelvicFloorDone: true });
+                }}
+                expandSeq={arousalExpandSeq}
+              />
+            ),
+          },
+        ]}
       />
 
       {/* ================================================================= */}

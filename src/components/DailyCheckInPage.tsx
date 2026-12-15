@@ -32,7 +32,9 @@ import type {
   MorningErectionQuality,
   PerformanceStaminaLevel,
   TrainingGoalPhase,
+  UiAdaptationState,
 } from '../types/fitness';
+import { sortItemsByUiAdaptation } from '../utils/adaptiveUiEngine';
 import {
   ENERGY_ROI_LIST,
   FOCUS_PILLAR_LIST,
@@ -99,6 +101,7 @@ interface DailyCheckInPageProps {
   onCheckHevyDownloads?: () => Promise<HevyAutoSyncResult | null>;
   emergencyResetActive?: boolean;
   onToggleEmergencyReset?: (nextActive: boolean) => Promise<void> | void;
+  uiAdaptation?: UiAdaptationState;
 }
 
 const FRESHNESS_LABELS: Record<number, string> = {
@@ -144,9 +147,30 @@ export function DailyCheckInPage({
   onCheckHevyDownloads,
   emergencyResetActive = false,
   onToggleEmergencyReset,
+  uiAdaptation,
 }: DailyCheckInPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
+
+  const cardOrderClassMap = useMemo(() => {
+    const defaultIds = [
+      'checkin-body-sleep',
+      'checkin-nutrition-steps',
+      'checkin-habits',
+      'checkin-workout-notes',
+    ];
+    const orderClasses = ['order-1', 'order-2', 'order-3', 'order-4'];
+    const orderedIds = sortItemsByUiAdaptation(
+      defaultIds,
+      (id) => id,
+      uiAdaptation,
+    );
+    const map: Record<string, string> = {};
+    orderedIds.forEach((id, idx) => {
+      map[id] = orderClasses[idx] ?? 'order-4';
+    });
+    return map;
+  }, [uiAdaptation]);
 
   const formRef = useRef<HTMLFormElement | null>(null);
   const hevyFileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1668,7 +1692,7 @@ export function DailyCheckInPage({
           <div
             data-testid="card-body-sleep"
             data-module-id="checkin-body-sleep"
-            className="rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5"
+            className={`rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5 ${cardOrderClassMap['checkin-body-sleep']}`}
           >
             <div className="flex items-center justify-between border-b border-white/8 pb-2.5">
               <div className="flex items-center gap-2">
@@ -1841,7 +1865,7 @@ export function DailyCheckInPage({
           <div
             data-testid="card-watch-food-movement"
             data-module-id="checkin-nutrition-steps"
-            className="rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5"
+            className={`rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5 ${cardOrderClassMap['checkin-nutrition-steps']}`}
           >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 pb-2.5">
               <div className="flex items-center gap-2">
@@ -2179,7 +2203,7 @@ export function DailyCheckInPage({
           <div
             data-testid="card-habits"
             data-module-id="checkin-habits"
-            className="rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5"
+            className={`rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5 ${cardOrderClassMap['checkin-habits']}`}
           >
             <div className="flex items-center justify-between border-b border-white/8 pb-2.5">
               <div className="flex items-center gap-2">
@@ -2594,7 +2618,7 @@ export function DailyCheckInPage({
           <div
             data-testid="card-workout-notes"
             data-module-id="checkin-workout-notes"
-            className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5"
+            className={`flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5 ${cardOrderClassMap['checkin-workout-notes']}`}
           >
             <div>
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/8 pb-2.5">

@@ -5,14 +5,23 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  Lock,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  Sparkles,
   X,
 } from 'lucide-react';
+import type { UiAdaptationState } from '../types/fitness';
+import {
+  computePersonalScore,
+  getTopAdaptedModules,
+} from '../utils/adaptiveUiEngine';
 import {
   LEGEND_GROUPS,
   LEGEND_MODULES,
+  LEGEND_MODULE_IDS,
+  LEGEND_MODULE_MAP,
   filterAndSortLegendModules,
   type LegendGroupId,
   type LegendModuleItem,
@@ -21,14 +30,17 @@ import {
 import { getLocationKey, type NavLocation } from '../utils/navigation';
 
 const COLLAPSED_STORAGE_KEY = 'fizioprogres_legend_collapsed_v1';
-const SORT_STORAGE_KEY = 'fizioprogres_legend_sort_v1';
+const SORT_STORAGE_KEY = 'fizioprogres_legend_sort_v2';
 
 interface FeatureLegendSidebarProps {
   activeLocation: NavLocation;
   mobileOpen: boolean;
   onCloseMobile: () => void;
-  onSelectModule: (mod: LegendModuleItem) => void;
+  onOpenMobile?: () => void;
+  onSelectModule: (mod: LegendModuleItem, meta?: { viaSearch: boolean }) => void;
+  onSearchFilterStart?: () => void;
   forcedActiveModuleId?: string | null;
+  uiAdaptation: UiAdaptationState;
 }
 
 function readStoredBoolean(key: string, fallback: boolean): boolean {
@@ -42,28 +54,31 @@ function readStoredBoolean(key: string, fallback: boolean): boolean {
   return fallback;
 }
 
-function readStoredSortMode(): LegendSortMode {
+function readStoredSortMode(defaultAuto: boolean): LegendSortMode {
   try {
     const raw = window.localStorage.getItem(SORT_STORAGE_KEY);
-    if (raw === 'alpha' || raw === 'importance') return raw;
+    if (raw === 'auto' || raw === 'alpha' || raw === 'importance') return raw;
   } catch {
     // Ignore storage errors
   }
-  return 'importance';
+  return defaultAuto ? 'auto' : 'importance';
 }
 
 export function FeatureLegendSidebar({
   activeLocation,
   mobileOpen,
   onCloseMobile,
+  onOpenMobile,
   onSelectModule,
+  onSearchFilterStart,
   forcedActiveModuleId = null,
+  uiAdaptation,
 }: FeatureLegendSidebarProps) {
   const [collapsed, setCollapsed] = useState<boolean>(() =>
     readStoredBoolean(COLLAPSED_STORAGE_KEY, false),
   );
   const [sortMode, setSortMode] = useState<LegendSortMode>(() =>
-    readStoredSortMode(),
+    readStoredSortMode(uiAdaptation.enabled),
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [openGroups, setOpenGroups] = useState<Record<LegendGroupId, boolean>>({
@@ -76,6 +91,9 @@ export function FeatureLegendSidebar({
   const [spyActiveId, setSpyActiveId] = useState<string | null>(null);
 
   const clickLockUntilRef = useRef<number>(0);
+  const desktopSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const searchActiveStopwatchRef = useRef<boolean>(false);
   const activeLocationKey = getLocationKey(activeLocation);
 
   // Sync collapsed state to localStorage
@@ -95,6 +113,36 @@ export function FeatureLegendSidebar({
       // Ignore storage errors
     }
   }, [sortMode]);
+
+  // Global Ctrl+K / Cmd+K shortcut -> focus legend search & start hidden stopwatch
+  useEffect(() => {
+    function handleGlobalKeyDown(e: KeyboardEvent) {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        searchActiveStopwatchRef.current = true;
+        onSearchFilterStart?.();
+
+        const isDesktop =
+          typeof window !== 'undefined' && window.innerWidth >= 1024;
+        if (isDesktop) {
+          setCollapsed(false);
+          window.setTimeout(() => {
+            desktopSearchInputRef.current?.focus();
+            desktopSearchInputRef.current?.select();
+          }, 40);
+        } else {
+          onOpenMobile?.();
+          window.setTimeout(() => {
+            mobileSearchInputRef.current?.focus();
+            mobileSearchInputRef.current?.select();
+          }, 60);
+        }
+      }
+    }
+
+    document.addEventListener('keydown', handleGlobalKeyDown);
+    return () => document.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [onOpenMobile, onSearchFilterStart]);
 
   // Close mobile drawer on Escape
   useEffect(() => {
@@ -130,7 +178,6 @@ export function FeatureLegendSidebar({
 
       for (const [id, metrics] of visibleRatios.entries()) {
         if (metrics.ratio <= 0) continue;
-        // Prefer elements whose top is near the upper viewport reading zone (~150px)
         const distanceFromIdeal = Math.abs(metrics.top - 160);
         const score = metrics.ratio * 100 - distanceFromIdeal * 0.08;
         if (score > bestScore) {
@@ -188,8 +235,11 @@ export function FeatureLegendSidebar({
         }
       }
 
-      // If nothing has intersected yet, default to the first visible module on the current page
-      if (nodes.length > 0 && visibleRatios.size === 0 && Date.now() >= clickLockUntilRef.current) {
+      if (
+        nodes.length > 0 &&
+        visibleRatios.size === 0 &&
+        Date.now() >= clickLockUntilRef.current
+      ) {
         const firstId = (nodes[0] as HTMLElement).dataset.moduleId ?? null;
         if (firstId) setSpyActiveId(firstId);
       }
@@ -220,10 +270,37 @@ export function FeatureLegendSidebar({
     };
   }, [activeLocationKey]);
 
+  const effectiveSortMode: LegendSortMode =
+    sortMode === 'auto' && !uiAdaptation.enabled ? 'importance' : sortMode;
+
   const groupedModules = useMemo(
-    () => filterAndSortLegendModules(LEGEND_MODULES, searchQuery, sortMode),
-    [searchQuery, sortMode],
+    () =>
+      filterAndSortLegendModules(
+        LEGEND_MODULES,
+        searchQuery,
+        effectiveSortMode,
+        uiAdaptation,
+      ),
+    [searchQuery, effectiveSortMode, uiAdaptation],
   );
+
+  const topFiveModules = useMemo(() => {
+    const ranked = getTopAdaptedModules(uiAdaptation.stats, LEGEND_MODULE_IDS, 5);
+    return ranked
+      .map((entry) => {
+        const mod = LEGEND_MODULE_MAP.get(entry.moduleId);
+        return mod ? { mod, score: entry.score, stat: entry.stat } : null;
+      })
+      .filter(
+        (
+          item,
+        ): item is {
+          mod: LegendModuleItem;
+          score: number;
+          stat: UiAdaptationState['stats'][string];
+        } => item !== null,
+      );
+  }, [uiAdaptation.stats]);
 
   const totalMatches = useMemo(() => {
     let count = 0;
@@ -242,14 +319,30 @@ export function FeatureLegendSidebar({
     }));
   }
 
+  function handleSearchChange(nextValue: string) {
+    const hadText = searchQuery.trim().length > 0;
+    const hasText = nextValue.trim().length > 0;
+    setSearchQuery(nextValue);
+
+    if (!hadText && hasText && !searchActiveStopwatchRef.current) {
+      searchActiveStopwatchRef.current = true;
+      onSearchFilterStart?.();
+    } else if (!hasText) {
+      searchActiveStopwatchRef.current = false;
+    }
+  }
+
   function handleItemClick(
     e: React.MouseEvent<HTMLAnchorElement>,
     mod: LegendModuleItem,
+    viaSearchOverride?: boolean,
   ) {
     e.preventDefault();
+    const viaSearch = viaSearchOverride ?? (isSearching || searchActiveStopwatchRef.current);
+    searchActiveStopwatchRef.current = false;
     clickLockUntilRef.current = Date.now() + 900;
     setSpyActiveId(mod.id);
-    onSelectModule(mod);
+    onSelectModule(mod, { viaSearch });
     if (mobileOpen) {
       onCloseMobile();
     }
@@ -309,20 +402,21 @@ export function FeatureLegendSidebar({
               aria-hidden="true"
             />
             <input
+              ref={isMobileDrawer ? mobileSearchInputRef : desktopSearchInputRef}
               type="search"
               data-testid={
                 isMobileDrawer ? 'legend-search-input-mobile' : 'legend-search-input'
               }
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Филтрирай функция…"
+              onChange={(e) => handleSearchChange(e.target.value)}
+              placeholder="Филтрирай… (Ctrl+K)"
               aria-label="Филтрирай функция по име или ключова дума"
               className="h-8 w-full rounded-lg border border-white/12 bg-[#131924] pl-8 pr-7 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
             />
             {searchQuery && (
               <button
                 type="button"
-                onClick={() => setSearchQuery('')}
+                onClick={() => handleSearchChange('')}
                 aria-label="Изчисти филтъра"
                 className="absolute right-1.5 top-1/2 -translate-y-1/2 rounded p-0.5 text-slate-400 hover:text-white"
               >
@@ -334,23 +428,41 @@ export function FeatureLegendSidebar({
           <div
             role="group"
             aria-label="Сортиране в групите"
-            className="grid grid-cols-2 gap-1 rounded-lg border border-white/10 bg-[#131924] p-0.5"
+            className="grid grid-cols-[1.35fr_1fr_0.65fr] gap-1 rounded-lg border border-white/10 bg-[#131924] p-0.5"
           >
+            <button
+              type="button"
+              data-testid={
+                isMobileDrawer ? 'legend-sort-auto-mobile' : 'legend-sort-auto'
+              }
+              aria-pressed={sortMode === 'auto'}
+              title="Според мен (Авто) — подредба според твоите навици"
+              onClick={() => setSortMode('auto')}
+              className={`inline-flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-[10.5px] font-semibold transition-colors whitespace-nowrap ${
+                sortMode === 'auto'
+                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Sparkles className="h-3 w-3 shrink-0" aria-hidden="true" />
+              <span>Според мен</span>
+            </button>
             <button
               type="button"
               data-testid={
                 isMobileDrawer ? 'legend-sort-importance-mobile' : 'legend-sort-importance'
               }
               aria-pressed={sortMode === 'importance'}
+              title="Подредба по базова важност"
               onClick={() => setSortMode('importance')}
-              className={`inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+              className={`inline-flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-[10.5px] font-semibold transition-colors whitespace-nowrap ${
                 sortMode === 'importance'
                   ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                   : 'text-slate-400 hover:text-white'
               }`}
             >
               <ArrowUpDown className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>По важност</span>
+              <span>Важност</span>
             </button>
             <button
               type="button"
@@ -358,8 +470,9 @@ export function FeatureLegendSidebar({
                 isMobileDrawer ? 'legend-sort-alpha-mobile' : 'legend-sort-alpha'
               }
               aria-pressed={sortMode === 'alpha'}
+              title="Азбучна подредба А–Я"
               onClick={() => setSortMode('alpha')}
-              className={`inline-flex h-7 items-center justify-center gap-1 rounded-md px-2 text-[11px] font-semibold transition-colors whitespace-nowrap ${
+              className={`inline-flex h-7 items-center justify-center gap-0.5 rounded-md px-1 text-[10.5px] font-semibold transition-colors whitespace-nowrap ${
                 sortMode === 'alpha'
                   ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
                   : 'text-slate-400 hover:text-white'
@@ -371,11 +484,76 @@ export function FeatureLegendSidebar({
           </div>
         </div>
 
-        {/* Scrollable 5 Groups List */}
+        {/* Scrollable Top 5 + 5 Groups List */}
         <nav
           aria-label="Навигационна легенда по модули"
           className="legend-scroll flex-1 overflow-y-auto px-2 py-2.5 space-y-2"
         >
+          {/* Compact Top 5 (Auto) Section */}
+          {!isSearching && (
+            <div
+              data-testid="legend-top5-section"
+              className="rounded-xl border border-[var(--accent)]/25 bg-[#121A2B]/90 px-2 py-2"
+            >
+              <div className="flex items-center justify-between gap-1.5 px-1 pb-1.5">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Sparkles
+                    className="h-3.5 w-3.5 text-[var(--accent-text)] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="truncate text-[11px] font-bold tracking-tight text-white">
+                    Твоите Топ 5 (Авто)
+                  </span>
+                </div>
+                {uiAdaptation.lockedLayout && (
+                  <span
+                    title="Подредбата е заключена"
+                    className="inline-flex items-center gap-0.5 text-[9.5px] font-semibold text-amber-300 shrink-0"
+                  >
+                    <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                    Закл.
+                  </span>
+                )}
+              </div>
+
+              {topFiveModules.length === 0 ? (
+                <p className="px-1 text-[10.5px] leading-snug text-slate-400">
+                  Отваряй или търси функции — най-нужните ти 5 ще излизат автоматично тук.
+                </p>
+              ) : (
+                <ul className="space-y-0.5">
+                  {topFiveModules.map(({ mod, score }, idx) => {
+                    const isActive = spyActiveId === mod.id;
+                    return (
+                      <li key={`top5-${mod.id}`}>
+                        <a
+                          href={`#module-${mod.id}`}
+                          data-testid={`legend-top5-link-${mod.id}`}
+                          aria-current={isActive ? 'location' : undefined}
+                          title={`${mod.title} — личен индекс ${score}`}
+                          onClick={(e) => handleItemClick(e, mod, false)}
+                          className={`group flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[11.5px] transition-colors ${
+                            isActive
+                              ? 'bg-[var(--accent-soft)] text-white font-semibold'
+                              : 'text-slate-200 hover:bg-white/[0.06] hover:text-white'
+                          }`}
+                        >
+                          <span className="w-3.5 shrink-0 text-right font-mono text-[10px] font-bold tabular-nums text-[var(--accent-text)]">
+                            {idx + 1}.
+                          </span>
+                          <span className="min-w-0 flex-1 truncate">{mod.title}</span>
+                          <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-slate-400">
+                            {Math.round(score)}
+                          </span>
+                        </a>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+            </div>
+          )}
+
           {totalMatches === 0 ? (
             <div className="px-2.5 py-6 text-center text-xs text-slate-400">
               Няма намерена функция за „{searchQuery}“.
@@ -437,15 +615,23 @@ export function FeatureLegendSidebar({
 
                   {isExpanded && (
                     <ul className="space-y-0.5 px-1.5 pb-2 pt-0.5">
-                      {items.map((mod) => {
+                      {items.map((mod, idx) => {
                         const isActive = spyActiveId === mod.id;
+                        const personalScore =
+                          effectiveSortMode === 'auto'
+                            ? computePersonalScore(uiAdaptation.stats[mod.id])
+                            : 0;
                         return (
                           <li key={mod.id}>
                             <a
                               href={`#module-${mod.id}`}
                               data-testid={`legend-link-${mod.id}`}
                               aria-current={isActive ? 'location' : undefined}
-                              title={mod.subtitle}
+                              title={
+                                personalScore > 0
+                                  ? `${mod.subtitle} (Личен индекс: ${personalScore})`
+                                  : mod.subtitle
+                              }
                               onClick={(e) => handleItemClick(e, mod)}
                               className={`group flex items-start gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors ${
                                 isActive
@@ -457,12 +643,14 @@ export function FeatureLegendSidebar({
                                 className={`mt-0.5 w-4 shrink-0 text-right font-mono text-[10px] tabular-nums ${
                                   isActive
                                     ? 'text-[var(--accent-text)] font-bold'
-                                    : mod.isTopPriority
-                                      ? 'text-slate-300 font-semibold'
-                                      : 'text-slate-500'
+                                    : personalScore > 0
+                                      ? 'text-[var(--accent-text)] font-semibold'
+                                      : mod.isTopPriority
+                                        ? 'text-slate-300 font-semibold'
+                                        : 'text-slate-500'
                                 }`}
                               >
-                                {mod.importance}
+                                {effectiveSortMode === 'auto' ? idx + 1 : mod.importance}
                               </span>
 
                               <span className="min-w-0 flex-1 leading-snug">
@@ -518,9 +706,10 @@ export function FeatureLegendSidebar({
             <div className="h-px w-6 bg-white/10" aria-hidden="true" />
 
             {LEGEND_GROUPS.map((group) => {
-              const firstModule = LEGEND_MODULES.find(
-                (m) => m.groupId === group.id && m.importance === 1,
-              );
+              const groupItems = groupedModules.get(group.id) ?? [];
+              const firstModule =
+                groupItems[0] ??
+                LEGEND_MODULES.find((m) => m.groupId === group.id && m.importance === 1);
               const groupHasActive = LEGEND_MODULES.some(
                 (m) => m.groupId === group.id && m.id === spyActiveId,
               );
@@ -536,7 +725,7 @@ export function FeatureLegendSidebar({
                     if (firstModule) {
                       clickLockUntilRef.current = Date.now() + 900;
                       setSpyActiveId(firstModule.id);
-                      onSelectModule(firstModule);
+                      onSelectModule(firstModule, { viaSearch: false });
                     }
                   }}
                   className={`flex h-9 w-9 flex-col items-center justify-center rounded-xl border text-[10px] font-mono font-bold tabular-nums transition-colors ${
