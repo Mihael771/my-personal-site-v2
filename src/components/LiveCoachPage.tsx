@@ -1,8 +1,9 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent as ReactDragEvent } from 'react';
 import {
   Brain,
   Bookmark,
   BookmarkCheck,
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -28,16 +29,26 @@ import {
   ThumbsUp,
   Trash2,
   Users,
+  X,
+  Zap,
 } from 'lucide-react';
 import type {
+  BrainRetentionSettings,
+  BrainTelemetry,
   DailyBiometricLog,
   DatingProfile,
+  DiaryState,
+  ExpertDomain,
+  ExpertDomainSelection,
   HevyWorkout,
   LiveAiCoachMode,
   LiveAiCoachSource,
   LocalBrainRule,
+  MediaGalleryItem,
   SavedCoachProtocol,
   UiAdaptationState,
+  WebAutoLearnSettings,
+  WebKnowledgeItem,
 } from '../types/fitness';
 import {
   DEFAULT_GEMINI_APP_URL,
@@ -45,6 +56,7 @@ import {
   buildExternalGeminiPacket,
   buildUserBiometricContext,
   computeNextMessageWaitSeconds,
+  consultGeminiOnUncertainty,
   extractRetryAfterSeconds,
   GeminiApiError,
   getTimeUntilQuotaReset,
@@ -56,25 +68,71 @@ import {
   setCoachQuotaCooldown,
   updateCoachQuotaLimits,
   type ExternalGeminiPacketMode,
+  type GeminiMentorLesson,
   type LiveAiCoachHistoryMessage,
   type LiveCoachQuotaState,
 } from '../utils/liveAiCoach';
 import { DateBlueprintPlannerCard } from './DateBlueprintPlannerCard';
 import { DatingProfilesPanel } from './DatingProfilesPanel';
+import {
+  GeminiChatImportModal,
+  type GeminiImportDefaultTarget,
+} from './GeminiChatImportModal';
+import { ImageLightboxModal } from './ImageLightboxModal';
 import { LocalBrainCard } from './LocalBrainCard';
 import { UiAdaptationPanel } from './UiAdaptationPanel';
 import { AdaptiveModuleStack } from './AdaptiveModuleStack';
+import { VisualMediaVaultCard } from './VisualMediaVaultCard';
 import type { ModuleFocusRequest } from '../utils/moduleSearchIndex';
 import { DEFAULT_PROSTATE_ERECTION_QUESTION } from '../utils/prostateVascular';
 import {
-  applyLocalFeedback,
-  learnFromChatMessageLocally,
+  DEFAULT_BRAIN_TELEMETRY,
+  DEFAULT_WEB_AUTO_LEARN_SETTINGS,
+  applyMessageFeedback,
+  calculateBotIQ,
+  domainToCategory,
+  evaluateKnowledgeConfidence,
+  extractLocalKeywords,
+  learnFromUserMessage,
+  recordDailyIqHistoryPoint,
+  recordLocalBrainRulesUsage,
+  retrieveRelevantRules,
+  upsertLocalBrainRuleUnlimited,
 } from '../utils/localBrain';
+import {
+  EXPERT_DOMAIN_META,
+  resolveEffectiveDomains,
+} from '../utils/expertDomains';
+import {
+  extractLessonsFromPastedGeminiText,
+  researchTopicAndLearn,
+  retrieveWebKnowledge,
+  runBackgroundQuietStudy,
+  runDailyAutonomousStudy,
+} from '../utils/freeWebResearcher';
+import {
+  buildImageDataUrl,
+  compressImageFile,
+  computeWebKnowledgeStats,
+  getAllWebKnowledge,
+  getImageFromVault,
+  recordWebKnowledgeUsage,
+  saveImageToVault,
+  saveWebKnowledgeItems,
+} from '../utils/imageVault';
 
 export interface LiveCoachPendingPrompt {
   mode: LiveAiCoachMode;
   question: string;
   seq: number;
+}
+
+interface AttachedChatImage {
+  imageId: string;
+  base64: string;
+  mimeType: string;
+  dataUrl: string;
+  sizeKb: number;
 }
 
 interface LiveCoachPageProps {
@@ -85,6 +143,12 @@ interface LiveCoachPageProps {
   savedProtocols: SavedCoachProtocol[];
   datingProfiles: DatingProfile[];
   localBrainRules: LocalBrainRule[];
+  brainTelemetry?: BrainTelemetry;
+  mediaGallery?: MediaGalleryItem[];
+  webAutoLearnSettings?: WebAutoLearnSettings;
+  brainRetentionSettings?: BrainRetentionSettings;
+  diaryState?: DiaryState;
+  actualStartupLoadMs?: number | null;
   onSaveGeminiApiKey: (nextKey: string) => Promise<void>;
   onSaveExternalGeminiFitnessUrl: (nextUrl: string) => Promise<void>;
   onSaveProtocol: (protocol: SavedCoachProtocol) => Promise<void>;
@@ -92,6 +156,10 @@ interface LiveCoachPageProps {
   onSaveDatingProfile: (profile: DatingProfile) => Promise<void>;
   onDeleteDatingProfile: (profileId: string) => Promise<void>;
   onSaveLocalBrainRules: (nextRules: LocalBrainRule[]) => Promise<void>;
+  onSaveBrainTelemetry?: (nextTelemetry: BrainTelemetry) => Promise<void>;
+  onSaveMediaGallery?: (nextGallery: MediaGalleryItem[]) => Promise<void>;
+  onSaveWebAutoLearnSettings?: (nextSettings: WebAutoLearnSettings) => Promise<void>;
+  onSaveBrainRetentionSettings?: (nextSettings: BrainRetentionSettings) => Promise<void>;
   uiAdaptation: UiAdaptationState;
   onUpdateUiAdaptation: (next: UiAdaptationState) => void;
   onResetUiAdaptation: () => void;
@@ -112,11 +180,19 @@ interface ChatTurn {
   usedBiometrics?: boolean;
   usedRuleIds?: string[];
   feedbackRating?: 'up' | 'down';
+  imageIds?: string[];
+  detectedDomain?: ExpertDomain;
+  confidenceScore?: number;
+  mentorConsulted?: boolean;
+  learnedLessons?: GeminiMentorLesson[];
+  rememberedTakeaway?: boolean;
 }
 
 interface CoachErrorInfo {
   title: string;
   message: string;
+  isQuotaOrUnavailable?: boolean;
+  failedQuestion?: string;
 }
 
 interface ModeDefinition {
@@ -341,6 +417,12 @@ export function LiveCoachPage({
   savedProtocols,
   datingProfiles,
   localBrainRules,
+  brainTelemetry,
+  mediaGallery = [],
+  webAutoLearnSettings,
+  brainRetentionSettings,
+  diaryState,
+  actualStartupLoadMs,
   onSaveGeminiApiKey,
   onSaveExternalGeminiFitnessUrl,
   onSaveProtocol,
@@ -348,6 +430,10 @@ export function LiveCoachPage({
   onSaveDatingProfile,
   onDeleteDatingProfile,
   onSaveLocalBrainRules,
+  onSaveBrainTelemetry,
+  onSaveMediaGallery,
+  onSaveWebAutoLearnSettings,
+  onSaveBrainRetentionSettings,
   uiAdaptation,
   onUpdateUiAdaptation,
   onResetUiAdaptation,
@@ -359,6 +445,7 @@ export function LiveCoachPage({
   const [activeMode, setActiveMode] = useState<LiveAiCoachMode>(
     pendingPrompt?.mode ?? 'training',
   );
+  const [expertDomain, setExpertDomain] = useState<ExpertDomainSelection>('auto');
   const [activeView, setActiveView] = useState<'chat' | 'dating' | 'saved'>(
     pendingPrompt ? 'chat' : (moduleFocusRequest?.subAction?.liveCoachView ?? 'chat'),
   );
@@ -367,9 +454,138 @@ export function LiveCoachPage({
   const [apiPanelOpen, setApiPanelOpen] = useState(
     Boolean(moduleFocusRequest?.subAction?.openApiPanel),
   );
+  const [iqBreakdownOpen, setIqBreakdownOpen] = useState(false);
   const [flagsRadarExpandSeq, setFlagsRadarExpandSeq] = useState(
     moduleFocusRequest?.subAction?.openFlagsRadar ? 1 : 0,
   );
+
+  // Unlimited IndexedDB scientific library & Bot IQ state
+  const [webKnowledge, setWebKnowledge] = useState<WebKnowledgeItem[]>([]);
+  const [webKnowledgeLoaded, setWebKnowledgeLoaded] = useState(false);
+  const [loadingStageLabel, setLoadingStageLabel] = useState(
+    'Анализирам данните, локалния мозък и научната библиотека…',
+  );
+
+  // Multimodal image attachments, lightbox, drag/drop
+  const [attachedImages, setAttachedImages] = useState<AttachedChatImage[]>([]);
+  const [turnImagesCache, setTurnImagesCache] = useState<Record<string, string>>({});
+  const [isDraggingOverChat, setIsDraggingOverChat] = useState(false);
+  const [lightboxData, setLightboxData] = useState<{ src: string; caption?: string } | null>(null);
+  const [geminiImportModal, setGeminiImportModal] = useState<{
+    open: boolean;
+    target?: GeminiImportDefaultTarget;
+  }>({ open: false });
+  const [expandedMentorTurnIds, setExpandedMentorTurnIds] = useState<Record<string, boolean>>({});
+  const [fallbackGeminiPaste, setFallbackGeminiPaste] = useState('');
+  const chatImageInputRef = useRef<HTMLInputElement | null>(null);
+
+  const effectiveWebSettings = useMemo<WebAutoLearnSettings>(
+    () => ({
+      ...DEFAULT_WEB_AUTO_LEARN_SETTINGS,
+      ...(webAutoLearnSettings ?? {}),
+    }),
+    [webAutoLearnSettings],
+  );
+  const effectiveTelemetry = useMemo<BrainTelemetry>(
+    () => ({
+      ...DEFAULT_BRAIN_TELEMETRY,
+      ...(brainTelemetry ?? {}),
+    }),
+    [brainTelemetry],
+  );
+  const webKnowledgeStats = useMemo(
+    () => computeWebKnowledgeStats(webKnowledge),
+    [webKnowledge],
+  );
+  const botIq = useMemo(
+    () => calculateBotIQ(localBrainRules, webKnowledgeStats, effectiveTelemetry),
+    [localBrainRules, webKnowledgeStats, effectiveTelemetry],
+  );
+
+  const refreshWebKnowledge = useCallback(async () => {
+    const items = await getAllWebKnowledge();
+    setWebKnowledge(items);
+    setWebKnowledgeLoaded(true);
+  }, []);
+
+  useEffect(() => {
+    void refreshWebKnowledge();
+  }, [refreshWebKnowledge]);
+
+  // Persist 1 daily IQ point in database.json when Bot IQ changes for today
+  const lastRecordedIqRef = useRef<string>('');
+  useEffect(() => {
+    if (!webKnowledgeLoaded || !onSaveBrainTelemetry) return;
+    const todayIso = getLocalTodayIso();
+    const key = `${todayIso}:${botIq.totalIq}`;
+    if (lastRecordedIqRef.current === key) return;
+    const existingToday = (effectiveTelemetry.iqHistory ?? []).find((p) => p.date === todayIso);
+    if (existingToday && existingToday.iq === botIq.totalIq) {
+      lastRecordedIqRef.current = key;
+      return;
+    }
+    lastRecordedIqRef.current = key;
+    const updated = recordDailyIqHistoryPoint(effectiveTelemetry, botIq.totalIq, todayIso);
+    void onSaveBrainTelemetry(updated);
+  }, [botIq.totalIq, effectiveTelemetry, onSaveBrainTelemetry, webKnowledgeLoaded]);
+
+  // Quiet background study while tab stays open (every backgroundIntervalHours, default 2h, 0 Gemini API calls)
+  useEffect(() => {
+    if (!effectiveWebSettings.enabled) return;
+    const intervalHours = Math.max(0.5, effectiveWebSettings.backgroundIntervalHours ?? 2);
+    const intervalMs = Math.round(intervalHours * 3_600_000);
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      void runBackgroundQuietStudy(effectiveWebSettings.customTopics).then(async (res) => {
+        if (res.addedCount > 0) {
+          await refreshWebKnowledge();
+        }
+      });
+    }, intervalMs);
+
+    return () => window.clearInterval(timer);
+  }, [
+    effectiveWebSettings.enabled,
+    effectiveWebSettings.backgroundIntervalHours,
+    effectiveWebSettings.customTopics,
+    refreshWebKnowledge,
+  ]);
+
+  // Daily autonomous study check (non-blocking, 0 Gemini API calls)
+  const dailyAutoTriggeredRef = useRef(false);
+  useEffect(() => {
+    if (!webKnowledgeLoaded || !effectiveWebSettings.enabled || dailyAutoTriggeredRef.current) return;
+    const todayIso = getLocalTodayIso();
+    if (effectiveWebSettings.lastAutoSyncDate === todayIso) return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+    dailyAutoTriggeredRef.current = true;
+
+    const timer = window.setTimeout(() => {
+      void runDailyAutonomousStudy(effectiveWebSettings.customTopics).then(async (res) => {
+        await refreshWebKnowledge();
+        if (onSaveWebAutoLearnSettings) {
+          await onSaveWebAutoLearnSettings({
+            ...effectiveWebSettings,
+            lastAutoSyncDate: todayIso,
+          });
+        }
+        if (res.addedCount > 0) {
+          setBrainToast(
+            `Автономно обучение (0 €): добавени +${res.addedCount} нови научни източника (общо ${res.totalLibraryCount}).`,
+          );
+        }
+      });
+    }, 5000);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    webKnowledgeLoaded,
+    effectiveWebSettings,
+    onSaveWebAutoLearnSettings,
+    refreshWebKnowledge,
+  ]);
 
   useEffect(() => {
     if (!moduleFocusRequest?.seq || !moduleFocusRequest.subAction) return;
@@ -410,6 +626,36 @@ export function LiveCoachPage({
   const [questionInput, setQuestionInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [errorInfo, setErrorInfo] = useState<CoachErrorInfo | null>(null);
+
+  // Hydrate turn images from IndexedDB when referenced in chat history
+  useEffect(() => {
+    const missingIds = messages
+      .flatMap((m) => m.imageIds ?? [])
+      .filter((id) => !turnImagesCache[id]);
+    if (missingIds.length === 0) return;
+
+    let active = true;
+    void Promise.all(
+      missingIds.map(async (id) => {
+        const stored = await getImageFromVault(id);
+        return { id, stored };
+      }),
+    ).then((results) => {
+      if (!active) return;
+      const patch: Record<string, string> = {};
+      for (const { id, stored } of results) {
+        if (stored) {
+          patch[id] = buildImageDataUrl(stored.base64, stored.mimeType);
+        }
+      }
+      if (Object.keys(patch).length > 0) {
+        setTurnImagesCache((prev) => ({ ...prev, ...patch }));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [messages, turnImagesCache]);
 
   const [quotaState, setQuotaState] = useState<LiveCoachQuotaState>(() =>
     loadCoachQuotaState(),
@@ -625,17 +871,121 @@ export function LiveCoachPage({
     setBrainToast(message);
     window.setTimeout(() => {
       setBrainToast((prev) => (prev === message ? null : prev));
-    }, 4500);
+    }, 5200);
   }
 
-  async function handleOpenExternalGeminiCoach() {
-    let effectiveRules = localBrainRules;
-    if (questionInput.trim()) {
-      const learned = learnFromChatMessageLocally(
-        questionInput,
-        localBrainRules,
-        activeMode,
+  async function attachImageFilesToChat(files: FileList | File[]) {
+    const validFiles = Array.from(files).filter((f) => f.type.startsWith('image/'));
+    if (validFiles.length === 0) return;
+
+    const slotsLeft = Math.max(0, 4 - attachedImages.length);
+    if (slotsLeft === 0) {
+      flashBrainToast('Можеш да прикачиш до 4 снимки на едно съобщение.');
+      return;
+    }
+
+    try {
+      const added: AttachedChatImage[] = [];
+      const cachePatch: Record<string, string> = {};
+      for (const file of validFiles.slice(0, slotsLeft)) {
+        const compressed = await compressImageFile(file, 1280, 0.78);
+        const saved = await saveImageToVault({
+          ...compressed,
+          label: file.name || 'Chat screenshot',
+        });
+        const dataUrl = buildImageDataUrl(saved.base64, saved.mimeType);
+        cachePatch[saved.id] = dataUrl;
+        added.push({
+          imageId: saved.id,
+          base64: saved.base64,
+          mimeType: saved.mimeType,
+          dataUrl,
+          sizeKb: saved.sizeKb,
+        });
+      }
+      if (added.length > 0) {
+        setTurnImagesCache((prev) => ({ ...prev, ...cachePatch }));
+        setAttachedImages((prev) => [...prev, ...added].slice(0, 4));
+        flashBrainToast(
+          `Прикачен${added.length === 1 ? 'а е 1 снимка' : `и са ${added.length} снимки`} (компресирани в IndexedDB).`,
+        );
+      }
+    } catch {
+      flashBrainToast('Неуспешно прикачване на снимката.');
+    }
+  }
+
+  function handleChatPaste(e: ReactClipboardEvent<HTMLElement>) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const imgFiles: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      if (items[i].type.startsWith('image/')) {
+        const f = items[i].getAsFile();
+        if (f) imgFiles.push(f);
+      }
+    }
+    if (imgFiles.length > 0) {
+      e.preventDefault();
+      void attachImageFilesToChat(imgFiles);
+    }
+  }
+
+  function handleChatDrop(e: ReactDragEvent<HTMLDivElement>) {
+    e.preventDefault();
+    setIsDraggingOverChat(false);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      void attachImageFilesToChat(e.dataTransfer.files);
+    }
+  }
+
+  async function handleTransferGalleryImageToCoach(
+    item: MediaGalleryItem,
+    dataUrl: string,
+  ) {
+    const stored = await getImageFromVault(item.imageId);
+    if (!stored) return;
+    const attached: AttachedChatImage = {
+      imageId: stored.id,
+      base64: stored.base64,
+      mimeType: stored.mimeType,
+      dataUrl,
+      sizeKb: stored.sizeKb,
+    };
+    setTurnImagesCache((prev) => ({ ...prev, [stored.id]: dataUrl }));
+    setAttachedImages((prev) => {
+      const deduped = prev.filter((x) => x.imageId !== stored.id);
+      return [...deduped, attached].slice(0, 4);
+    });
+    if (item.tag === 'Форма / Спорт' || item.tag === 'Храна') {
+      setExpertDomain('sport');
+      setActiveMode('training');
+    } else if (item.tag === 'Биометрия / Изследвания') {
+      setExpertDomain('health');
+      setActiveMode('recovery');
+    } else if (item.tag === 'Лично / Отношения') {
+      setExpertDomain('sexology_love');
+      setActiveMode('lover');
+    }
+    if (!questionInput.trim()) {
+      setQuestionInput(
+        item.note
+          ? `Анализирай прикачената снимка (${item.tag} · ${item.date}): ${item.note}`
+          : `Анализирай прикачената снимка (${item.tag} · ${item.date}) и дай конкретни насоки.`,
       );
+    }
+    setActiveView('chat');
+    window.setTimeout(() => {
+      textareaRef.current?.focus();
+      textareaRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 100);
+  }
+
+  async function handleOpenExternalGeminiCoach(questionOverride?: string) {
+    const draft = (questionOverride ?? questionInput).trim();
+    let effectiveRules = localBrainRules;
+    if (draft) {
+      const learned = learnFromUserMessage(draft, localBrainRules, expertDomain);
       if (learned.learnedRule) {
         effectiveRules = learned.nextRules;
         void onSaveLocalBrainRules(learned.nextRules);
@@ -652,7 +1002,7 @@ export function LiveCoachPage({
       mode: bridgeMode,
       dailyLogs,
       hevyWorkouts,
-      userDraftText: questionInput,
+      userDraftText: draft,
       requestSyncSummary: bridgeRequestSummary,
       localBrainRules: effectiveRules,
       coachMode: activeMode,
@@ -690,7 +1040,9 @@ export function LiveCoachPage({
     await copyTask;
 
     const toastMessage =
-      'Контекстът е копиран! Натисни Ctrl + V в отворения Gemini чат.';
+      attachedImages.length > 0
+        ? 'Промптът е копиран — натисни Ctrl+V в Gemini Pro, за да добавиш и снимката.'
+        : 'Контекстът е копиран! Натисни Ctrl + V в отворения Gemini чат.';
     setBridgeToast(toastMessage);
     window.setTimeout(() => {
       setBridgeToast((prev) => (prev === toastMessage ? null : prev));
@@ -796,10 +1148,15 @@ export function LiveCoachPage({
   async function sendQuestion(
     rawQuestion: string,
     modeOverride?: LiveAiCoachMode,
+    options?: { forceMentor?: boolean },
   ) {
     const cleanQuestion = rawQuestion.trim();
+    const imagesToSend = [...attachedImages];
     const targetMode = modeOverride ?? activeMode;
-    if (!cleanQuestion || isLoading || isCooldownActive) return;
+    if ((!cleanQuestion && imagesToSend.length === 0) || isLoading || isCooldownActive) return;
+
+    const effectiveQuestion =
+      cleanQuestion || 'Анализирай прикачените снимки и дай конкретни практични насоки.';
 
     if (modeOverride && modeOverride !== activeMode) {
       setActiveMode(modeOverride);
@@ -807,19 +1164,21 @@ export function LiveCoachPage({
 
     // 100% локално самообучение от съобщението на потребителя (0 API заявки)
     let effectiveBrainRules = localBrainRules;
-    const localLearn = learnFromChatMessageLocally(
-      cleanQuestion,
-      localBrainRules,
-      targetMode,
-    );
-    if (localLearn.learnedRule) {
-      effectiveBrainRules = localLearn.nextRules;
-      void onSaveLocalBrainRules(localLearn.nextRules);
-      flashBrainToast(
-        localLearn.reinforced
-          ? 'Локален Мозък подсили съществуващо правило (0 API).'
-          : `Локален Мозък запомни: „${localLearn.learnedRule.text.slice(0, 72)}“ (0 API).`,
+    if (cleanQuestion) {
+      const localLearn = learnFromUserMessage(
+        cleanQuestion,
+        localBrainRules,
+        expertDomain,
       );
+      if (localLearn.learnedRule) {
+        effectiveBrainRules = localLearn.nextRules;
+        void onSaveLocalBrainRules(localLearn.nextRules);
+        flashBrainToast(
+          localLearn.reinforced
+            ? 'Локален Мозък подсили съществуващо правило (0 API).'
+            : `Локален Мозък запомни: „${localLearn.learnedRule.text.slice(0, 72)}“ (0 API).`,
+        );
+      }
     }
 
     if (!hasApiKey) {
@@ -829,7 +1188,9 @@ export function LiveCoachPage({
       setErrorInfo({
         title: 'Липсва Gemini API ключ',
         message:
-          'Въведи своя безплатен Gemini API ключ от бутона „API Ключ / Настройки“ горе или натисни „Отвори в Gemini Pro (0 API)“, за да изпратиш въпроса с реалните ти данни.',
+          'Въведи своя безплатен Gemini API ключ от бутона „API Ключ / Настройки“ горе или използвай „Отвори въпроса в Gemini Pro (0 API)“ и постави отговора му тук.',
+        isQuotaOrUnavailable: true,
+        failedQuestion: effectiveQuestion,
       });
       return;
     }
@@ -837,6 +1198,7 @@ export function LiveCoachPage({
     setErrorInfo(null);
     setActiveView('chat');
     setQuestionInput('');
+    setAttachedImages([]);
 
     const sendNow = Date.now();
     setNowMs(sendNow);
@@ -847,8 +1209,11 @@ export function LiveCoachPage({
       id: userTurnId,
       role: 'user',
       mode: targetMode,
-      text: cleanQuestion,
+      text: effectiveQuestion,
       timestampHm: getCurrentTimeHm(),
+      ...(imagesToSend.length > 0
+        ? { imageIds: imagesToSend.map((img) => img.imageId) }
+        : {}),
     };
 
     const historyForApi: LiveAiCoachHistoryMessage[] = messages.map((m) => ({
@@ -858,33 +1223,221 @@ export function LiveCoachPage({
 
     setMessages((prev) => [...prev, userTurn]);
     setIsLoading(true);
+    setLoadingStageLabel('Проверявам локалния мозък и научната библиотека…');
 
     const controller = new AbortController();
     abortControllerRef.current = controller;
 
     try {
-      const result = await askLiveAiCoach({
+      const domainResolved = resolveEffectiveDomains(
+        expertDomain,
+        effectiveQuestion,
+        imagesToSend.length > 0,
+      );
+      const activeDomainForQuery: ExpertDomainSelection =
+        expertDomain === 'auto' ? domainResolved.primary : expertDomain;
+
+      const matchedLocalRules = retrieveRelevantRules(
+        effectiveQuestion,
+        activeDomainForQuery,
+        effectiveBrainRules,
+        12,
+      );
+
+      let matchedWebStudies = await retrieveWebKnowledge(
+        effectiveQuestion,
+        activeDomainForQuery,
+        10,
+        webKnowledge,
+      );
+
+      // Part 4: Free internet research (0 €) if toggle is ON and offline library lacks coverage
+      if (
+        effectiveWebSettings.autoResearchInChat &&
+        matchedWebStudies.length < 2 &&
+        typeof navigator !== 'undefined' &&
+        navigator.onLine !== false
+      ) {
+        setLoadingStageLabel(
+          'Търся безплатни научни източници (OpenAlex · EuropePMC · Wikipedia · 0 €)…',
+        );
+        const researched = await researchTopicAndLearn(
+          effectiveQuestion,
+          domainResolved.primary,
+        );
+        if (researched.addedCount > 0) {
+          const refreshedAll = await getAllWebKnowledge();
+          setWebKnowledge(refreshedAll);
+          matchedWebStudies = await retrieveWebKnowledge(
+            effectiveQuestion,
+            activeDomainForQuery,
+            10,
+            refreshedAll,
+          );
+        }
+      }
+
+      // Part 5: Confidence evaluation -> automatic single-call Gemini Mentor distillation if < 60%
+      const confidence = evaluateKnowledgeConfidence(
+        effectiveQuestion,
+        matchedLocalRules,
+        matchedWebStudies,
+        { hasImage: imagesToSend.length > 0 },
+      );
+      const shouldConsultMentor = Boolean(
+        options?.forceMentor ||
+          (effectiveWebSettings.autoAskGeminiWhenUnsure && confidence.isUnsure),
+      );
+
+      setLoadingStageLabel(
+        shouldConsultMentor
+          ? `Увереност ${confidence.score}% → активирам Gemini Ментор & дистилация…`
+          : imagesToSend.length > 0
+            ? 'Анализирам прикачените снимки и биометричните данни…'
+            : 'Подготвям експертен отговор…',
+      );
+
+      const apiParams = {
         apiKey: geminiApiKey.trim(),
         mode: targetMode,
-        question: cleanQuestion,
+        question: effectiveQuestion,
         history: historyForApi,
         dailyLogs: includeBiometrics ? dailyLogs : [],
         hevyWorkouts: includeBiometrics ? hevyWorkouts : [],
         localBrainRules: effectiveBrainRules,
+        webKnowledge: matchedWebStudies,
+        expertDomain,
+        images: imagesToSend.map((img) => ({
+          base64: img.base64,
+          mimeType: img.mimeType,
+        })),
+        confidenceScore: confidence.score,
         includeBiometricContext: includeBiometrics,
         signal: controller.signal,
-      });
+      };
+
+      const result = shouldConsultMentor
+        ? await consultGeminiOnUncertainty(apiParams)
+        : await askLiveAiCoach({ ...apiParams, mentorMode: false });
+
+      // Track usage on selected webKnowledge items & localBrainRules (`usedCount += 1`, `lastUsedAt`)
+      const usageNowIso = new Date().toISOString();
+      let webKnowledgeNeedsRefresh = false;
+      const usedWebIds =
+        result.usedWebKnowledgeIds && result.usedWebKnowledgeIds.length > 0
+          ? result.usedWebKnowledgeIds
+          : matchedWebStudies.map((w) => w.id);
+      if (usedWebIds.length > 0) {
+        const updatedUsedStudies = await recordWebKnowledgeUsage(usedWebIds, usageNowIso);
+        if (updatedUsedStudies.length > 0) {
+          webKnowledgeNeedsRefresh = true;
+        }
+      }
+
+      // Persist distilled Gemini Mentor lessons & telemetry (visualAnalysesCount + geminiConsultationsCount)
+      let nextTelemetry: BrainTelemetry = { ...effectiveTelemetry };
+      let telemetryDirty = false;
+
+      if (imagesToSend.length > 0) {
+        nextTelemetry = {
+          ...nextTelemetry,
+          visualAnalysesCount: nextTelemetry.visualAnalysesCount + imagesToSend.length,
+        };
+        telemetryDirty = true;
+      }
+
+      const learnedLessons = result.learnedLessons ?? [];
+      if (shouldConsultMentor) {
+        nextTelemetry = {
+          ...nextTelemetry,
+          geminiConsultationsCount: nextTelemetry.geminiConsultationsCount + 1,
+        };
+        telemetryDirty = true;
+      }
+
+      let updatedRules = [...effectiveBrainRules];
+      let rulesChanged = false;
+
+      const usedRuleIds = result.usedRuleIds ?? [];
+      if (usedRuleIds.length > 0) {
+        const usageRes = recordLocalBrainRulesUsage(updatedRules, usedRuleIds, usageNowIso);
+        if (usageRes.changed) {
+          updatedRules = usageRes.nextRules;
+          rulesChanged = true;
+        }
+      }
+
+      if (learnedLessons.length > 0) {
+        const webItemsToSave: WebKnowledgeItem[] = [];
+
+        for (const lesson of learnedLessons) {
+          if (lesson.isPersonalRule) {
+            const upserted = upsertLocalBrainRuleUnlimited(updatedRules, {
+              text: `${lesson.title}: ${lesson.summary}`.slice(0, 460),
+              keywords: lesson.keywords,
+              domain: lesson.domain,
+              category: domainToCategory(lesson.domain),
+              weight: 7,
+              hits: 1,
+              verified: false,
+              source: 'gemini_mentor',
+              updatedAt: usageNowIso,
+            });
+            updatedRules = upserted.nextRules;
+            rulesChanged = true;
+          } else {
+            webItemsToSave.push({
+              id: `gm_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+              domain: lesson.domain,
+              topic: lesson.topic,
+              title: lesson.title,
+              summary: lesson.summary,
+              ...(lesson.detailedNotes ? { detailedNotes: lesson.detailedNotes } : {}),
+              ...(lesson.keyTakeaways && lesson.keyTakeaways.length > 0
+                ? { keyTakeaways: lesson.keyTakeaways }
+                : {}),
+              usedCount: 0,
+              pinned: false,
+              sourceName: 'GeminiMentor',
+              url: '',
+              keywords: lesson.keywords,
+              confidence: 92,
+              learnedAt: usageNowIso,
+            });
+          }
+        }
+
+        if (webItemsToSave.length > 0) {
+          await saveWebKnowledgeItems(webItemsToSave);
+          webKnowledgeNeedsRefresh = true;
+        }
+      }
+
+      if (webKnowledgeNeedsRefresh) {
+        await refreshWebKnowledge();
+      }
+      if (rulesChanged) {
+        await onSaveLocalBrainRules(updatedRules);
+      }
+
+      if (telemetryDirty && onSaveBrainTelemetry) {
+        await onSaveBrainTelemetry(nextTelemetry);
+      }
 
       const assistantTurn: ChatTurn = {
         id: `model_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         role: 'model',
         mode: targetMode,
         text: result.answer,
-        question: cleanQuestion,
+        question: effectiveQuestion,
         sources: result.sources,
         timestampHm: getCurrentTimeHm(),
         usedBiometrics: includeBiometrics,
         usedRuleIds: result.usedRuleIds,
+        detectedDomain: result.detectedDomain,
+        confidenceScore: confidence.score,
+        mentorConsulted: shouldConsultMentor,
+        learnedLessons,
       };
       setMessages((prev) => [...prev, assistantTurn]);
     } catch (err) {
@@ -909,22 +1462,59 @@ export function LiveCoachPage({
               ? `Gemini API грешка · HTTP ${err.httpStatus}${err.apiStatus ? ` (${err.apiStatus})` : ''}`
               : 'Мрежова грешка при заявка към Gemini API',
           message: err.serverMessage,
+          isQuotaOrUnavailable:
+            err.httpStatus === 429 ||
+            err.httpStatus === 503 ||
+            err.httpStatus === 502 ||
+            err.httpStatus === 500 ||
+            err.apiStatus === 'RESOURCE_EXHAUSTED',
+          failedQuestion: effectiveQuestion,
         });
       } else if (err instanceof Error) {
         setErrorInfo({
           title: 'Грешка при заявка към Gemini API',
           message: err.message || err.name,
+          failedQuestion: effectiveQuestion,
         });
       } else {
         setErrorInfo({
           title: 'Грешка при заявка към Gemini API',
           message: String(err),
+          failedQuestion: effectiveQuestion,
         });
       }
     } finally {
       abortControllerRef.current = null;
       setIsLoading(false);
     }
+  }
+
+  async function handleIngestFallbackGeminiResponse() {
+    const clean = fallbackGeminiPaste.trim();
+    if (clean.length < 20) return;
+    const targetDomain: ExpertDomain =
+      expertDomain === 'auto'
+        ? resolveEffectiveDomains('auto', errorInfo?.failedQuestion ?? clean).primary
+        : expertDomain;
+    const lessons = extractLessonsFromPastedGeminiText(
+      clean,
+      targetDomain,
+      errorInfo?.failedQuestion,
+    );
+    if (lessons.length === 0) return;
+    const saved = await saveWebKnowledgeItems(lessons);
+    await refreshWebKnowledge();
+    if (onSaveBrainTelemetry) {
+      await onSaveBrainTelemetry({
+        ...effectiveTelemetry,
+        geminiConsultationsCount: effectiveTelemetry.geminiConsultationsCount + 1,
+      });
+    }
+    setFallbackGeminiPaste('');
+    setErrorInfo(null);
+    flashBrainToast(
+      `Ботът усвои +${saved.added.length} урока от Gemini Pro (общо ${saved.totalCount} знания). Bot IQ нарасна!`,
+    );
   }
 
   const sendQuestionRef = useRef(sendQuestion);
@@ -1006,12 +1596,20 @@ export function LiveCoachPage({
   }
 
   async function handleLocalRateTurn(turn: ChatTurn, rating: 'up' | 'down') {
-    const res = applyLocalFeedback(turn.text, rating, '', localBrainRules, {
-      usedRuleIds: turn.usedRuleIds,
-      activeMode: turn.mode,
-    });
+    const res = applyMessageFeedback(
+      turn.text,
+      turn.usedRuleIds ?? [],
+      rating,
+      '',
+      localBrainRules,
+      effectiveTelemetry,
+      { activeMode: turn.detectedDomain ?? turn.mode },
+    );
     if (res.adjustedCount > 0) {
       await onSaveLocalBrainRules(res.nextRules);
+    }
+    if (onSaveBrainTelemetry) {
+      await onSaveBrainTelemetry(res.nextTelemetry);
     }
     setMessages((prev) =>
       prev.map((m) =>
@@ -1022,7 +1620,7 @@ export function LiveCoachPage({
     flashBrainToast(
       rating === 'up'
         ? `Оценка 👍 записана локално${res.adjustedCount > 0 ? ` (${res.adjustedCount} правила подсилени)` : ''} (0 API).`
-        : `Оценка 👎 записана локално${res.adjustedCount > 0 ? ` (${res.adjustedCount} правила коригирани)` : ''} — добави бележка какво да запомня (0 API).`,
+        : `Оценка 👎 записана локално — напиши кратка причина, за да я запомня като потвърдено правило (0 API).`,
     );
   }
 
@@ -1031,21 +1629,48 @@ export function LiveCoachPage({
     if (!feedbackDraft || feedbackDraft.turnId !== turn.id) return;
     const cleanNote = feedbackDraft.note.trim();
     if (cleanNote.length < 4) return;
-    const res = applyLocalFeedback(
+    const res = applyMessageFeedback(
       turn.text,
+      [],
       feedbackDraft.rating,
       cleanNote,
       localBrainRules,
-      {
-        usedRuleIds: [],
-        activeMode: turn.mode,
-      },
+      effectiveTelemetry,
+      { activeMode: turn.detectedDomain ?? turn.mode },
     );
     await onSaveLocalBrainRules(res.nextRules);
     setFeedbackDraft(null);
     flashBrainToast(
-      'Бележката е добавена като правило с висок приоритет в Локалния Мозък (0 API).',
+      feedbackDraft.rating === 'down'
+        ? 'Корекцията е записана като потвърдено правило (✓) в Локалния Мозък (0 API).'
+        : 'Бележката е добавена с висок приоритет в Локалния Мозък (0 API).',
     );
+  }
+
+  async function handleRememberTakeaway(turn: ChatTurn) {
+    if (turn.rememberedTakeaway) return;
+    const firstUsefulLine =
+      turn.text
+        .split('\n')
+        .map((l) => l.replace(/^[-*•#\d.)\s]+/, '').replace(/\*\*/g, '').trim())
+        .find((l) => l.length >= 20) || turn.text.slice(0, 220);
+    const cleanTakeaway = firstUsefulLine.slice(0, 260);
+    const domain = turn.detectedDomain ?? 'health';
+    const upserted = upsertLocalBrainRuleUnlimited(localBrainRules, {
+      text: cleanTakeaway,
+      keywords: extractLocalKeywords(`${turn.question ?? ''} ${cleanTakeaway}`),
+      domain,
+      category: domainToCategory(domain),
+      weight: 7.5,
+      hits: 1,
+      verified: true,
+      source: 'feedback',
+    });
+    await onSaveLocalBrainRules(upserted.nextRules);
+    setMessages((prev) =>
+      prev.map((m) => (m.id === turn.id ? { ...m, rememberedTakeaway: true } : m)),
+    );
+    flashBrainToast('Изводът е запазен като потвърдено правило в Локалния Мозък (+IQ, 0 API).');
   }
 
   async function handleDeleteSavedProtocol(id: string) {
@@ -1059,58 +1684,207 @@ export function LiveCoachPage({
 
   return (
     <section className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8">
-      {/* Заглавие, статус на интернет търсене и API ключ */}
-      <div className="flex flex-col gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1.5">
-          <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
-            AI Коуч (Live)
-          </h1>
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
-            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
-              <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Интернет търсене: АКТИВНО (Google Search)</span>
-            </span>
-            <span aria-hidden="true" className="text-slate-600">
-              ·
-            </span>
-            <span>{currentModeDef.shortDesc}</span>
+      {/* Заглавие, Bot IQ, статус на интернет науката и API ключ */}
+      <div className="flex flex-col gap-4 border-b border-white/10 pb-5">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="space-y-1.5">
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
+                AI Коуч (Live)
+              </h1>
+              <button
+                type="button"
+                data-testid="live-coach-bot-iq-badge"
+                aria-expanded={iqBreakdownOpen}
+                onClick={() => setIqBreakdownOpen((prev) => !prev)}
+                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                  botIq.totalIq >= 160
+                    ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                    : botIq.totalIq >= 145
+                      ? 'border-fuchsia-400/50 bg-fuchsia-500/15 text-fuchsia-200 hover:bg-fuchsia-500/25'
+                      : botIq.totalIq >= 130
+                        ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                        : botIq.totalIq >= 115
+                          ? 'border-sky-400/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+                          : 'border-slate-500/45 bg-slate-800/80 text-slate-200 hover:bg-slate-700/80'
+                }`}
+              >
+                <span>🧠 Bot IQ: {botIq.totalIq} ({botIq.tier})</span>
+                {iqBreakdownOpen ? (
+                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                ) : (
+                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
+              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
+                <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>
+                  Интернет наука (0 €): OpenAlex · EuropePMC · Wikipedia ({webKnowledgeStats.total} знания)
+                </span>
+              </span>
+              <span aria-hidden="true" className="text-slate-600">
+                ·
+              </span>
+              <span>{currentModeDef.shortDesc}</span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              data-testid="live-coach-api-key-toggle"
+              onClick={() => {
+                setApiPanelOpen((prev) => !prev);
+                setApiKeyFeedback(null);
+              }}
+              aria-expanded={apiPanelOpen}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                hasApiKey
+                  ? 'border-white/15 bg-[#131924] text-slate-100 hover:border-white/30'
+                  : 'border-amber-500/45 bg-amber-950/35 text-amber-200 hover:border-amber-400'
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{hasApiKey ? 'API Ключ / Настройки' : 'API Ключ · Липсва'}</span>
+            </button>
+
+            {messages.length > 0 && activeView === 'chat' && (
+              <button
+                type="button"
+                onClick={() => {
+                  abortControllerRef.current?.abort();
+                  setMessages([]);
+                  setErrorInfo(null);
+                }}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/12 bg-[#131924] px-3.5 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              >
+                <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Нов разговор</span>
+              </button>
+            )}
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            data-testid="live-coach-api-key-toggle"
-            onClick={() => {
-              setApiPanelOpen((prev) => !prev);
-              setApiKeyFeedback(null);
-            }}
-            aria-expanded={apiPanelOpen}
-            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-              hasApiKey
-                ? 'border-white/15 bg-[#131924] text-slate-100 hover:border-white/30'
-                : 'border-amber-500/45 bg-amber-950/35 text-amber-200 hover:border-amber-400'
-            }`}
-          >
-            <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>{hasApiKey ? 'API Ключ / Настройки' : 'API Ключ · Липсва'}</span>
-          </button>
+        {/* Горна контролна лента: Експертна сфера + Интернет наука (0 €) + Авто-питане към Gemini */}
+        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#0F141F] px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Експертна сфера">
+            <span className="mr-1 text-[11px] font-semibold text-slate-400">Експерт:</span>
+            {([
+              { id: 'auto', label: 'Авто' },
+              { id: 'sport', label: 'Спорт' },
+              { id: 'health', label: 'Здраве' },
+              { id: 'sexology_love', label: 'Сексология & Любов' },
+            ] as Array<{ id: ExpertDomainSelection; label: string }>).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                data-testid={`expert-domain-${opt.id}`}
+                aria-pressed={expertDomain === opt.id}
+                onClick={() => setExpertDomain(opt.id)}
+                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                  expertDomain === opt.id
+                    ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-white'
+                    : 'border-white/10 bg-[#131924] text-slate-400 hover:text-white'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
 
-          {messages.length > 0 && activeView === 'chat' && (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => {
-                abortControllerRef.current?.abort();
-                setMessages([]);
-                setErrorInfo(null);
-              }}
-              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/12 bg-[#131924] px-3.5 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-white/25 hover:text-white whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
+              data-testid="toggle-internet-science"
+              aria-pressed={effectiveWebSettings.autoResearchInChat}
+              onClick={() =>
+                void onSaveWebAutoLearnSettings?.({
+                  ...effectiveWebSettings,
+                  autoResearchInChat: !effectiveWebSettings.autoResearchInChat,
+                })
+              }
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                effectiveWebSettings.autoResearchInChat
+                  ? 'border-sky-400/45 bg-sky-500/15 text-sky-200'
+                  : 'border-white/10 bg-[#131924] text-slate-400 hover:text-slate-200'
+              }`}
             >
-              <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>Нов разговор</span>
+              <span>🌐 Интернет наука (0 €): {effectiveWebSettings.autoResearchInChat ? 'ВКЛ' : 'ИЗКЛ'}</span>
             </button>
-          )}
+
+            <button
+              type="button"
+              data-testid="toggle-auto-ask-gemini"
+              aria-pressed={effectiveWebSettings.autoAskGeminiWhenUnsure}
+              onClick={() =>
+                void onSaveWebAutoLearnSettings?.({
+                  ...effectiveWebSettings,
+                  autoAskGeminiWhenUnsure: !effectiveWebSettings.autoAskGeminiWhenUnsure,
+                })
+              }
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                effectiveWebSettings.autoAskGeminiWhenUnsure
+                  ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+                  : 'border-white/10 bg-[#131924] text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <span>⚡ Авто-питане към Gemini: {effectiveWebSettings.autoAskGeminiWhenUnsure ? 'ВКЛ' : 'ИЗКЛ'}</span>
+            </button>
+          </div>
         </div>
+
+        {/* Разгъваем Bot IQ панел */}
+        {iqBreakdownOpen && (
+          <div
+            data-testid="live-coach-bot-iq-breakdown"
+            className="rounded-xl border border-emerald-400/25 bg-[#0F141F] p-4 space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="text-xs font-semibold text-white">
+                Детайлна разбивка на Bot IQ ({botIq.totalIq} · {botIq.tier})
+              </div>
+              <button
+                type="button"
+                onClick={() => setIqBreakdownOpen(false)}
+                className="text-xs text-slate-400 hover:text-white"
+              >
+                Затвори
+              </button>
+            </div>
+            <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-3 lg:grid-cols-6">
+              <div className="rounded-lg border border-white/10 bg-[#131924] p-2.5">
+                <div className="text-[10px] text-slate-400">База</div>
+                <div className="font-bold text-white">{botIq.breakdown.base}</div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#131924] p-2.5">
+                <div className="text-[10px] text-slate-400">Лична калибрация</div>
+                <div className="font-bold text-emerald-300">+{botIq.breakdown.personalCalibration} / 22</div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#131924] p-2.5">
+                <div className="text-[10px] text-slate-400">Научна дълбочина</div>
+                <div className="font-bold text-sky-300">+{botIq.breakdown.scientificDepth} / 32</div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#131924] p-2.5">
+                <div className="text-[10px] text-slate-400">Gemini Ментор</div>
+                <div className="font-bold text-amber-300">+{botIq.breakdown.geminiMentorBoost} / 12</div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#131924] p-2.5">
+                <div className="text-[10px] text-slate-400">Точност (👍/👎)</div>
+                <div className="font-bold text-emerald-200">
+                  {botIq.breakdown.feedbackAccuracy >= 0 ? '+' : ''}
+                  {botIq.breakdown.feedbackAccuracy} / 14
+                </div>
+              </div>
+              <div className="rounded-lg border border-white/10 bg-[#131924] p-2.5">
+                <div className="text-[10px] text-slate-400">Визуален опит</div>
+                <div className="font-bold text-violet-300">+{botIq.breakdown.visualExperience} / 10</div>
+              </div>
+            </div>
+            <p className="text-xs text-amber-200/90">💡 Следваща стъпка: {botIq.nextMilestoneTip}</p>
+          </div>
+        )}
       </div>
 
       {/* Сгъваем панел за Gemini API ключ */}
@@ -1492,8 +2266,21 @@ export function LiveCoachPage({
             </div>
           </div>
 
-          {/* Чат прозорец */}
-          <div className="rounded-2xl border border-white/10 bg-[#0F141F]">
+          {/* Чат прозорец (поддържа Drag & Drop и Ctrl+V за снимки) */}
+          <div
+            onDragOver={(e) => {
+              e.preventDefault();
+              setIsDraggingOverChat(true);
+            }}
+            onDragLeave={() => setIsDraggingOverChat(false)}
+            onDrop={handleChatDrop}
+            onPaste={handleChatPaste}
+            className={`rounded-2xl border transition ${
+              isDraggingOverChat
+                ? 'border-sky-400/70 bg-sky-500/10'
+                : 'border-white/10 bg-[#0F141F]'
+            }`}
+          >
             <div className="min-h-[340px] max-h-[640px] overflow-y-auto px-4 py-5 sm:px-6">
               {messages.length === 0 ? (
                 <div className="flex min-h-[280px] flex-col items-center justify-center text-center px-4">
@@ -1505,9 +2292,8 @@ export function LiveCoachPage({
                     Готов за въпроси в режим „{currentModeDef.label}“
                   </h2>
                   <p className="mt-1.5 max-w-md text-xs leading-relaxed text-slate-400">
-                    Избери бърз стартов въпрос по-горе или напиши свой въпрос
-                    отдолу. Коучът комбинира твоите реални данни от последните 7
-                    дни с актуално търсене в Google.
+                    Избери бърз стартов въпрос по-горе, напиши свой или пусни / постави с{' '}
+                    <span className="font-semibold text-slate-200">Ctrl + V</span> снимка (форма, храна, часовник, изследвания или чат). Коучът комбинира биометрията ти, локалния мозък и безплатната научна библиотека.
                   </p>
                   {!hasApiKey && (
                     <button
@@ -1527,6 +2313,8 @@ export function LiveCoachPage({
                     const alreadySaved = isTurnAlreadySaved(turn);
                     const isSavingThis = savingMessageId === turn.id;
                     const isCopiedThis = copiedId === turn.id;
+                    const mentorLessons = turn.learnedLessons ?? [];
+                    const isMentorExpanded = Boolean(expandedMentorTurnIds[turn.id]);
 
                     return (
                       <article
@@ -1541,6 +2329,13 @@ export function LiveCoachPage({
                           >
                             {isUser ? 'Ти' : `AI Коуч · ${MODE_LABEL_MAP[turn.mode]}`}
                           </span>
+                          {!isUser && turn.detectedDomain && (
+                            <span
+                              className={`rounded-md border px-1.5 py-0.5 text-[10px] font-semibold ${EXPERT_DOMAIN_META[turn.detectedDomain].badgeClass}`}
+                            >
+                              {EXPERT_DOMAIN_META[turn.detectedDomain].shortLabel}
+                            </span>
+                          )}
                           <span aria-hidden="true">·</span>
                           <span className="font-mono tabular-nums text-[11px] text-slate-500">
                             {turn.timestampHm}
@@ -1558,18 +2353,103 @@ export function LiveCoachPage({
                         </div>
 
                         {isUser ? (
-                          <p className="text-[15px] font-medium leading-relaxed text-white max-w-[74ch]">
-                            {turn.text}
-                          </p>
+                          <div className="space-y-2.5">
+                            <p className="text-[15px] font-medium leading-relaxed text-white max-w-[74ch]">
+                              {turn.text}
+                            </p>
+                            {turn.imageIds && turn.imageIds.length > 0 && (
+                              <div className="flex flex-wrap gap-2">
+                                {turn.imageIds.map((imgId) => {
+                                  const src = turnImagesCache[imgId];
+                                  if (!src) return null;
+                                  return (
+                                    <button
+                                      key={imgId}
+                                      type="button"
+                                      onClick={() =>
+                                        setLightboxData({
+                                          src,
+                                          caption: `Прикачена снимка (${turn.timestampHm})`,
+                                        })
+                                      }
+                                      className="overflow-hidden rounded-xl border border-white/15 bg-slate-900 transition hover:border-sky-400/60"
+                                    >
+                                      <img
+                                        src={src}
+                                        alt="Прикачена снимка в чата"
+                                        className="h-20 w-20 object-cover"
+                                      />
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            )}
+                          </div>
                         ) : (
                           <div className="space-y-4">
+                            {/* Кликаем бадж при консултация с Gemini Ментор */}
+                            {turn.mentorConsulted && (
+                              <div className="space-y-2">
+                                <button
+                                  type="button"
+                                  data-testid={`mentor-badge-${turn.id}`}
+                                  onClick={() =>
+                                    setExpandedMentorTurnIds((prev) => ({
+                                      ...prev,
+                                      [turn.id]: !prev[turn.id],
+                                    }))
+                                  }
+                                  className="inline-flex flex-wrap items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-left text-xs font-semibold text-amber-200 transition hover:bg-amber-500/25"
+                                >
+                                  <Zap className="h-3.5 w-3.5 shrink-0 text-amber-300" aria-hidden="true" />
+                                  <span>
+                                    ⚡ Увереност {turn.confidenceScore ?? 45}% → Попитах Gemini на момента и научих {mentorLessons.length} нови урока
+                                  </span>
+                                  {mentorLessons.length > 0 &&
+                                    (isMentorExpanded ? (
+                                      <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                                    ) : (
+                                      <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                                    ))}
+                                </button>
+
+                                {isMentorExpanded && mentorLessons.length > 0 && (
+                                  <div className="rounded-xl border border-amber-400/25 bg-amber-950/20 p-3 space-y-2">
+                                    {mentorLessons.map((lesson, lIdx) => (
+                                      <div
+                                        key={`${lesson.title}-${lIdx}`}
+                                        className="rounded-lg border border-white/10 bg-slate-950/60 p-2.5 text-xs"
+                                      >
+                                        <div className="flex flex-wrap items-center gap-1.5">
+                                          <span
+                                            className={`rounded px-1.5 py-0.5 text-[10px] font-semibold border ${EXPERT_DOMAIN_META[lesson.domain].badgeClass}`}
+                                          >
+                                            {EXPERT_DOMAIN_META[lesson.domain].shortLabel}
+                                          </span>
+                                          <span className="font-semibold text-amber-100">
+                                            {lesson.title}
+                                          </span>
+                                          <span className="text-[10px] text-slate-400">
+                                            ({lesson.isPersonalRule ? 'Лично правило' : 'IndexedDB Наука'})
+                                          </span>
+                                        </div>
+                                        <p className="mt-1 text-[11px] text-slate-300">
+                                          {lesson.summary}
+                                        </p>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
+
                             <FormattedAnswer text={turn.text} />
 
-                            {/* Проверени източници от интернет */}
+                            {/* Проверени научни източници */}
                             {turn.sources && turn.sources.length > 0 && (
                               <div className="border-t border-white/[0.07] pt-3.5">
                                 <h3 className="text-xs font-semibold text-slate-300">
-                                  Проверени източници от интернет
+                                  Научни източници (OpenAlex / EuropePMC / Wikipedia)
                                 </h3>
                                 <ul className="mt-2 space-y-1.5">
                                   {turn.sources.map((src, sIdx) => (
@@ -1597,7 +2477,7 @@ export function LiveCoachPage({
                               </div>
                             )}
 
-                            {/* Бутони за запазване и копиране */}
+                            {/* Бутони за запазване, копиране, 👍/👎 и 🧠 Запомни извод */}
                             <div className="flex flex-wrap items-center gap-2 pt-1">
                               <button
                                 type="button"
@@ -1647,6 +2527,23 @@ export function LiveCoachPage({
                                   />
                                 )}
                                 <span>{isCopiedThis ? 'Копирано' : 'Копирай'}</span>
+                              </button>
+
+                              <button
+                                type="button"
+                                data-testid={`remember-takeaway-btn-${turn.id}`}
+                                disabled={Boolean(turn.rememberedTakeaway)}
+                                onClick={() => void handleRememberTakeaway(turn)}
+                                className={`inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                                  turn.rememberedTakeaway
+                                    ? 'border-violet-400/40 bg-violet-500/20 text-violet-200'
+                                    : 'border-violet-400/30 bg-[#131924] text-violet-200 hover:bg-violet-500/15'
+                                }`}
+                              >
+                                <Brain className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                                <span>
+                                  {turn.rememberedTakeaway ? 'Изводът е запомнен' : '🧠 Запомни извод'}
+                                </span>
                               </button>
 
                               {/* 100% локална обратна връзка 👍 / 👎 (0 API) */}
@@ -1699,7 +2596,7 @@ export function LiveCoachPage({
                                   }
                                   placeholder={
                                     feedbackDraft.rating === 'down'
-                                      ? 'Какво да променя занапред? (напр. „Без общи съвети, само числа“)'
+                                      ? 'Кратка причина какво да променя занапред (записва се като ✓ правило)...'
                                       : 'Какво ти хареса да запомня? (опционално)'
                                   }
                                   className="h-9 flex-1 rounded-lg border border-white/12 bg-[#0B0F17] px-3 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
@@ -1735,9 +2632,7 @@ export function LiveCoachPage({
                         className="h-4 w-4 animate-spin text-[var(--accent-text)] shrink-0"
                         aria-hidden="true"
                       />
-                      <span>
-                        Анализирам данните и проверявам източници в Google Search…
-                      </span>
+                      <span>{loadingStageLabel}</span>
                     </div>
                   )}
                 </div>
@@ -1749,12 +2644,54 @@ export function LiveCoachPage({
               <div
                 role="alert"
                 data-testid="live-coach-error-banner"
-                className="border-t border-rose-500/30 bg-rose-950/30 px-4 py-3 text-xs text-rose-200 sm:px-6 space-y-1"
+                className="border-t border-rose-500/30 bg-rose-950/30 px-4 py-3 text-xs text-rose-200 sm:px-6 space-y-2.5"
               >
-                <p className="font-semibold text-rose-100">{errorInfo.title}</p>
-                <p className="font-mono text-[11px] leading-relaxed text-rose-200/95 break-words whitespace-pre-wrap select-text">
-                  {errorInfo.message}
-                </p>
+                <div className="space-y-1">
+                  <p className="font-semibold text-rose-100">{errorInfo.title}</p>
+                  <p className="font-mono text-[11px] leading-relaxed text-rose-200/95 break-words whitespace-pre-wrap select-text">
+                    {errorInfo.message}
+                  </p>
+                </div>
+
+                {/* Quota / 503 / Missing-key Fallback: Open in Gemini Pro + Paste Response to Learn */}
+                {errorInfo.isQuotaOrUnavailable && (
+                  <div className="rounded-xl border border-amber-400/30 bg-slate-950/75 p-3 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs font-semibold text-amber-200">
+                        Безплатен резервен мост (0 API):
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleOpenExternalGeminiCoach(errorInfo.failedQuestion)
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/30"
+                      >
+                        <Sparkles className="h-3.5 w-3.5" />
+                        <span>Отвори въпроса в Gemini Pro (0 API)</span>
+                        <ExternalLink className="h-3 w-3" />
+                      </button>
+                    </div>
+                    <textarea
+                      rows={2}
+                      value={fallbackGeminiPaste}
+                      onChange={(e) => setFallbackGeminiPaste(e.target.value)}
+                      placeholder="Постави отговор от Gemini, за да го усвои ботът (ще влезе в IndexedDB като Gemini Ментор и ще вдигне Bot IQ)…"
+                      className="w-full rounded-lg border border-white/15 bg-[#0F141F] p-2 text-xs text-white placeholder:text-slate-500 focus:border-amber-400/50 focus:outline-none"
+                    />
+                    <div className="flex justify-end">
+                      <button
+                        type="button"
+                        disabled={fallbackGeminiPaste.trim().length < 20}
+                        onClick={() => void handleIngestFallbackGeminiResponse()}
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 hover:bg-amber-500/30 disabled:opacity-40"
+                      >
+                        <Zap className="h-3.5 w-3.5" />
+                        <span>Усвои отговора в мозъка</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1840,21 +2777,107 @@ export function LiveCoachPage({
                 </div>
               )}
 
-              {/* Бърз промпт над текстовото поле */}
-              <div className="flex flex-wrap items-center gap-2">
+              {/* Бърз промпт + прикачване на снимка (📷 / Drag & Drop / Ctrl+V) */}
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="live-coach-quick-erection-prompt-btn"
+                    disabled={isLoading || isCooldownActive}
+                    onClick={() =>
+                      void sendQuestion(DEFAULT_PROSTATE_ERECTION_QUESTION, 'lover')
+                    }
+                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-rose-400/35 bg-rose-500/10 px-3 py-1 text-[11px] font-semibold text-rose-200 transition-colors hover:border-rose-300/60 hover:bg-rose-500/20 hover:text-white disabled:opacity-45"
+                  >
+                    <HeartPulse className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>План за максимална ерекция &amp; кръвоток днес</span>
+                  </button>
+
+                  <input
+                    ref={chatImageInputRef}
+                    type="file"
+                    accept="image/*"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => {
+                      if (e.target.files && e.target.files.length > 0) {
+                        void attachImageFilesToChat(e.target.files);
+                        e.target.value = '';
+                      }
+                    }}
+                  />
+                  <button
+                    type="button"
+                    data-testid="live-coach-attach-image-btn"
+                    disabled={attachedImages.length >= 4}
+                    onClick={() => chatImageInputRef.current?.click()}
+                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-sky-400/35 bg-sky-500/10 px-3 py-1 text-[11px] font-semibold text-sky-200 transition-colors hover:border-sky-300/60 hover:bg-sky-500/20 hover:text-white disabled:opacity-45"
+                  >
+                    <Camera className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>Прикачи снимка ({attachedImages.length}/4) · Ctrl+V</span>
+                  </button>
+                </div>
+
                 <button
                   type="button"
-                  data-testid="live-coach-quick-erection-prompt-btn"
-                  disabled={isLoading || isCooldownActive}
+                  data-testid="live-coach-ask-gemini-mentor-btn"
+                  disabled={(!questionInput.trim() && attachedImages.length === 0) || isLoading || isCooldownActive}
                   onClick={() =>
-                    void sendQuestion(DEFAULT_PROSTATE_ERECTION_QUESTION, 'lover')
+                    void sendQuestion(questionInput, undefined, { forceMentor: true })
                   }
-                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-rose-400/35 bg-rose-500/10 px-3 py-1 text-[11px] font-semibold text-rose-200 transition-colors hover:border-rose-300/60 hover:bg-rose-500/20 hover:text-white disabled:opacity-45"
+                  className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-1 text-[11px] font-semibold text-amber-200 transition-colors hover:border-amber-300/60 hover:bg-amber-500/20 hover:text-white disabled:opacity-40"
                 >
-                  <HeartPulse className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  <span>План за максимална ерекция &amp; кръвоток днес</span>
+                  <Zap className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>Питай Gemini директно (Ментор)</span>
                 </button>
               </div>
+
+              {/* Мини преглед на прикачените снимки (1–4) */}
+              {attachedImages.length > 0 && (
+                <div
+                  data-testid="live-coach-attached-previews"
+                  className="flex flex-wrap items-center gap-2.5 rounded-xl border border-sky-400/25 bg-sky-500/5 p-2.5"
+                >
+                  {attachedImages.map((img) => (
+                    <div
+                      key={img.imageId}
+                      className="group relative overflow-hidden rounded-xl border border-white/15 bg-slate-950"
+                    >
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setLightboxData({
+                            src: img.dataUrl,
+                            caption: `Прикачена снимка (${img.sizeKb} KB)`,
+                          })
+                        }
+                        className="block"
+                      >
+                        <img
+                          src={img.dataUrl}
+                          alt="Мини преглед"
+                          className="h-16 w-16 object-cover"
+                        />
+                      </button>
+                      <span className="absolute bottom-0.5 left-0.5 rounded bg-slate-950/80 px-1 text-[9px] text-slate-300">
+                        {img.sizeKb}KB
+                      </span>
+                      <button
+                        type="button"
+                        aria-label="Премахни снимка"
+                        onClick={() =>
+                          setAttachedImages((prev) =>
+                            prev.filter((item) => item.imageId !== img.imageId),
+                          )
+                        }
+                        className="absolute right-0.5 top-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-slate-950/90 text-slate-200 hover:bg-rose-500 hover:text-white"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
 
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
                 <textarea
@@ -1862,8 +2885,9 @@ export function LiveCoachPage({
                   value={questionInput}
                   onChange={(e) => setQuestionInput(e.target.value)}
                   onKeyDown={handleTextareaKeyDown}
+                  onPaste={handleChatPaste}
                   rows={2}
-                  placeholder={`Попитай коуча в режим „${currentModeDef.label}“… (Enter за изпращане, Shift+Enter за нов ред)`}
+                  placeholder={`Попитай коуча в режим „${currentModeDef.label}“… (Enter за изпращане, Shift+Enter за нов ред, Ctrl+V за снимка)`}
                   aria-label="Въпрос към AI Коуча"
                   className="min-h-[56px] flex-1 resize-y rounded-xl border border-white/12 bg-[#131924] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
                 />
@@ -1882,7 +2906,7 @@ export function LiveCoachPage({
                     <button
                       type="submit"
                       data-testid="live-coach-send-btn"
-                      disabled={!questionInput.trim() || isCooldownActive}
+                      disabled={(!questionInput.trim() && attachedImages.length === 0) || isCooldownActive}
                       className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0 tabular-nums"
                     >
                       {isCooldownActive ? (
@@ -2001,6 +3025,30 @@ export function LiveCoachPage({
             onSaveProfile={onSaveDatingProfile}
             onDeleteProfile={onDeleteDatingProfile}
             expandFlagsRadarSeq={flagsRadarExpandSeq}
+            onOpenLightbox={(src, caption) => setLightboxData({ src, caption })}
+            onOpenGeminiChatImport={(profileId) =>
+              setGeminiImportModal({
+                open: true,
+                target: profileId
+                  ? { type: 'profile', profileId }
+                  : { type: 'domain', domain: 'sexology_love' },
+              })
+            }
+            onSendImagesToCoach={(imgs, draftText) => {
+              setAttachedImages((prev) => [...prev, ...imgs].slice(0, 4));
+              setTurnImagesCache((prev) => {
+                const patch: Record<string, string> = {};
+                for (const im of imgs) patch[im.imageId] = im.dataUrl;
+                return { ...prev, ...patch };
+              });
+              setExpertDomain('sexology_love');
+              setActiveMode('lover');
+              if (draftText.trim()) setQuestionInput(draftText.trim());
+              setActiveView('chat');
+              window.setTimeout(() => {
+                textareaRef.current?.focus();
+              }, 100);
+            }}
           />
           <DateBlueprintPlannerCard />
         </>
@@ -2290,7 +3338,7 @@ export function LiveCoachPage({
         </div>
       )}
 
-      {/* Локален Мозък (0 API) + Адаптация на интерфейса — винаги достъпни в таб AI Коуч & Система */}
+      {/* Самообучаващ се мозък + Визуален дневник / Галерия + Адаптация на интерфейса */}
       <AdaptiveModuleStack
         adaptation={uiAdaptation}
         className="mt-6 space-y-6"
@@ -2302,7 +3350,38 @@ export function LiveCoachPage({
                 rules={localBrainRules}
                 dailyLogs={dailyLogs}
                 hevyWorkouts={hevyWorkouts}
+                webKnowledge={webKnowledge}
+                webKnowledgeStats={webKnowledgeStats}
+                brainTelemetry={effectiveTelemetry}
+                botIq={botIq}
+                webAutoLearnSettings={effectiveWebSettings}
+                brainRetentionSettings={brainRetentionSettings}
+                diaryState={diaryState}
+                actualStartupLoadMs={actualStartupLoadMs}
                 onSaveRules={onSaveLocalBrainRules}
+                onSaveBrainTelemetry={(next) => onSaveBrainTelemetry?.(next)}
+                onSaveWebAutoLearnSettings={(next) => onSaveWebAutoLearnSettings?.(next)}
+                onSaveBrainRetentionSettings={(next) => onSaveBrainRetentionSettings?.(next)}
+                onRefreshWebKnowledge={refreshWebKnowledge}
+                onOpenGeminiChatImport={() =>
+                  setGeminiImportModal({
+                    open: true,
+                    target: { type: 'domain', domain: 'general' },
+                  })
+                }
+              />
+            ),
+          },
+          {
+            id: 'visual-media-vault',
+            node: (
+              <VisualMediaVaultCard
+                mediaGallery={mediaGallery}
+                onSaveMediaGallery={(next) => onSaveMediaGallery?.(next)}
+                onAnalyzeWithCoach={(item, dataUrl) =>
+                  void handleTransferGalleryImageToCoach(item, dataUrl)
+                }
+                onOpenLightbox={(src, caption) => setLightboxData({ src, caption })}
               />
             ),
           },
@@ -2318,6 +3397,22 @@ export function LiveCoachPage({
             ),
           },
         ]}
+      />
+
+      <GeminiChatImportModal
+        open={geminiImportModal.open}
+        onClose={() => setGeminiImportModal((prev) => ({ ...prev, open: false }))}
+        datingProfiles={datingProfiles}
+        defaultTarget={geminiImportModal.target}
+        currentBotIq={botIq.totalIq}
+        onSaveDatingProfile={onSaveDatingProfile}
+        onRefreshWebKnowledge={refreshWebKnowledge}
+      />
+
+      <ImageLightboxModal
+        src={lightboxData?.src ?? null}
+        caption={lightboxData?.caption}
+        onClose={() => setLightboxData(null)}
       />
     </section>
   );

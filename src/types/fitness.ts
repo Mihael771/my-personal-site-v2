@@ -602,23 +602,113 @@ export interface DecisionLogEntry {
   wasRight?: boolean;
 }
 
+export type ExpertDomain = 'sport' | 'health' | 'sexology_love';
+
+export type ExpertDomainSelection = 'auto' | ExpertDomain;
+
+export type LocalBrainDomain = 'sport' | 'health' | 'sexology_love' | 'style';
+
 export type LocalBrainCategory = 'style' | 'biometrics' | 'training' | 'dating';
 
 export type LocalBrainSource =
   | 'chat_local'
+  | 'chat_auto'
   | 'stats_auto'
   | 'feedback'
-  | 'manual';
+  | 'manual'
+  | 'gemini_mentor';
 
 export interface LocalBrainRule {
   id: string;
   text: string;
   keywords: string[];
   category: LocalBrainCategory;
+  domain?: LocalBrainDomain;
   weight: number;
   hits: number;
+  usedCount?: number;
+  lastUsedAt?: string;
+  verified?: boolean;
   updatedAt: string;
   source: LocalBrainSource;
+}
+
+export interface BrainIqHistoryPoint {
+  date: string; // YYYY-MM-DD
+  iq: number;
+}
+
+export interface BrainTelemetry {
+  thumbsUp: number;
+  thumbsDown: number;
+  visualAnalysesCount: number;
+  geminiConsultationsCount: number;
+  iqHistory?: BrainIqHistoryPoint[];
+}
+
+export type MediaGalleryTag =
+  | 'Форма / Спорт'
+  | 'Храна'
+  | 'Биометрия / Изследвания'
+  | 'Лично / Отношения';
+
+export interface MediaGalleryItem {
+  id: string;
+  date: string; // YYYY-MM-DD
+  tag: string;
+  note?: string;
+  imageId: string;
+}
+
+export interface WebAutoLearnSettings {
+  enabled: boolean;
+  backgroundIntervalHours?: number;
+  autoResearchInChat: boolean;
+  autoAskGeminiWhenUnsure: boolean;
+  lastAutoSyncDate?: string;
+  customTopics?: string[];
+}
+
+export type WebKnowledgeSourceName =
+  | 'OpenAlex'
+  | 'EuropePMC'
+  | 'Wikipedia'
+  | 'GeminiMentor';
+
+export interface BrainPruneHistoryEntry {
+  date: string;
+  removedCount: number;
+  freedKb: number;
+  savedLoadMs: number;
+}
+
+export interface BrainRetentionSettings {
+  autoPruneEnabled: boolean;
+  pruneIntervalDays: number;
+  minPrunePercent: number;
+  unusedThresholdDays: number;
+  lastPruneDate?: string;
+  pruneHistory?: BrainPruneHistoryEntry[];
+}
+
+export interface WebKnowledgeItem {
+  id: string;
+  domain: ExpertDomain;
+  topic: string;
+  title: string;
+  summary: string;
+  detailedNotes?: string;
+  keyTakeaways?: string[];
+  usedCount?: number;
+  lastUsedAt?: string;
+  pinned?: boolean;
+  sourceName: WebKnowledgeSourceName;
+  url: string;
+  year?: number;
+  citations?: number;
+  keywords: string[];
+  confidence?: number;
+  learnedAt: string;
 }
 
 export interface UiModuleUsageStat {
@@ -666,6 +756,10 @@ export interface DiaryState {
   decisionLogs?: DecisionLogEntry[];
   personalCodex?: PersonalCodexRule[];
   localBrainRules?: LocalBrainRule[];
+  brainTelemetry?: BrainTelemetry;
+  mediaGallery?: MediaGalleryItem[];
+  webAutoLearnSettings?: WebAutoLearnSettings;
+  brainRetentionSettings?: BrainRetentionSettings;
   uiAdaptation?: UiAdaptationState;
 }
 

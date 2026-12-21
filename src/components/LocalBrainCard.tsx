@@ -1,470 +1,1856 @@
-import { useMemo, useState } from 'react';
 import {
+  Activity,
+  BookOpen,
   Brain,
   Check,
-  Edit3,
-  Minus,
+  CheckCircle2,
+  Clock,
+  Download,
+  ExternalLink,
+  Eye,
+  FileText,
+  Gauge,
+  Globe,
+  HardDrive,
+  Loader2,
+  Pencil,
+  Pin,
   Plus,
   RefreshCw,
+  Search,
+  ShieldCheck,
+  Sparkles,
+  Square,
   Trash2,
+  TrendingUp,
+  Upload,
   X,
+  Zap,
 } from 'lucide-react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  BrainRetentionSettings,
+  BrainTelemetry,
   DailyBiometricLog,
+  DiaryState,
+  ExpertDomain,
   HevyWorkout,
-  LocalBrainCategory,
+  LocalBrainDomain,
   LocalBrainRule,
   LocalBrainSource,
+  WebAutoLearnSettings,
+  WebKnowledgeItem,
+  WebKnowledgeSourceName,
 } from '../types/fitness';
+import { EXPERT_DOMAIN_META } from '../utils/expertDomains';
 import {
+  exportWebKnowledgeJson,
+  extractLessonsFromPastedGeminiText,
+  importWebKnowledgeJson,
+  researchTopicAndLearn,
+  runDailyAutonomousStudy,
+  runDeepStudyBatch,
+  type DeepStudyProgress,
+} from '../utils/freeWebResearcher';
+import {
+  deleteWebKnowledgeItem,
+  saveWebKnowledgeItems,
+  togglePinWebKnowledgeItem,
+  type WebKnowledgeStats,
+} from '../utils/imageVault';
+import {
+  DEFAULT_BRAIN_TELEMETRY,
+  DEFAULT_WEB_AUTO_LEARN_SETTINGS,
   discoverStatisticalRulesLocally,
+  domainToCategory,
   extractLocalKeywords,
-  sanitizeLocalBrainRules,
+  resolveRuleDomain,
+  upsertLocalBrainRuleUnlimited,
+  type BotIqResult,
 } from '../utils/localBrain';
+import {
+  computeStorageDiagnostics,
+  evaluatePruneCandidates,
+  executeBrainPrune,
+  formatBytesCompact,
+  formatBytesMb,
+  getDaysUntilNextPrune,
+  resolveBrainRetentionSettings,
+  type StorageDiagnosticsReport,
+} from '../utils/storageDiagnostics';
 
 interface LocalBrainCardProps {
   rules: LocalBrainRule[];
   dailyLogs: DailyBiometricLog[];
   hevyWorkouts: HevyWorkout[];
-  onSaveRules: (nextRules: LocalBrainRule[]) => Promise<void>;
+  webKnowledge: WebKnowledgeItem[];
+  webKnowledgeStats: WebKnowledgeStats;
+  brainTelemetry?: BrainTelemetry;
+  botIq: BotIqResult;
+  webAutoLearnSettings?: WebAutoLearnSettings;
+  brainRetentionSettings?: BrainRetentionSettings;
+  diaryState?: DiaryState;
+  actualStartupLoadMs?: number | null;
+  onSaveRules: (nextRules: LocalBrainRule[]) => Promise<void> | void;
+  onSaveBrainTelemetry: (next: BrainTelemetry) => Promise<void> | void;
+  onSaveWebAutoLearnSettings: (next: WebAutoLearnSettings) => Promise<void> | void;
+  onSaveBrainRetentionSettings?: (next: BrainRetentionSettings) => Promise<void> | void;
+  onRefreshWebKnowledge: () => Promise<void> | void;
+  onOpenGeminiChatImport?: () => void;
 }
 
-const CATEGORY_OPTIONS: Array<{ id: LocalBrainCategory; label: string }> = [
-  { id: 'style', label: 'Стил' },
-  { id: 'biometrics', label: 'Биометрия' },
-  { id: 'training', label: 'Тренировки' },
-  { id: 'dating', label: 'Срещи' },
-];
-
-const CATEGORY_LABELS: Record<LocalBrainCategory, string> = {
-  style: 'Стил',
-  biometrics: 'Биометрия',
-  training: 'Тренировки',
-  dating: 'Срещи',
-};
-
-const CATEGORY_BADGE_CLASSES: Record<LocalBrainCategory, string> = {
-  style: 'border-violet-400/35 bg-violet-500/12 text-violet-200',
-  biometrics: 'border-emerald-400/35 bg-emerald-500/12 text-emerald-200',
-  training: 'border-sky-400/35 bg-sky-500/12 text-sky-200',
-  dating: 'border-rose-400/35 bg-rose-500/12 text-rose-200',
+const DOMAIN_META: Record<LocalBrainDomain, { label: string; badgeClass: string }> = {
+  sport: {
+    label: 'Спорт',
+    badgeClass: 'border-emerald-400/35 bg-emerald-500/15 text-emerald-200',
+  },
+  health: {
+    label: 'Здраве',
+    badgeClass: 'border-sky-400/35 bg-sky-500/15 text-sky-200',
+  },
+  sexology_love: {
+    label: 'Сексология & Любов',
+    badgeClass: 'border-rose-400/35 bg-rose-500/15 text-rose-200',
+  },
+  style: {
+    label: 'Стил',
+    badgeClass: 'border-violet-400/35 bg-violet-500/15 text-violet-200',
+  },
 };
 
 const SOURCE_LABELS: Record<LocalBrainSource, string> = {
-  chat_local: 'Чат (локално)',
-  stats_auto: 'Авто-статистика',
+  chat_local: 'От чат',
+  chat_auto: 'Авто-чат',
+  stats_auto: 'Статистика',
   feedback: 'Оценка 👍/👎',
   manual: 'Ръчно',
+  gemini_mentor: 'Gemini Ментор',
+};
+
+const WEB_SOURCE_META: Record<
+  WebKnowledgeSourceName,
+  { label: string; badgeClass: string }
+> = {
+  OpenAlex: {
+    label: 'OpenAlex',
+    badgeClass: 'border-indigo-400/35 bg-indigo-500/15 text-indigo-200',
+  },
+  EuropePMC: {
+    label: 'EuropePMC',
+    badgeClass: 'border-teal-400/35 bg-teal-500/15 text-teal-200',
+  },
+  Wikipedia: {
+    label: 'Wikipedia',
+    badgeClass: 'border-slate-400/35 bg-slate-500/15 text-slate-200',
+  },
+  GeminiMentor: {
+    label: 'Gemini Ментор',
+    badgeClass: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
+  },
 };
 
 export function LocalBrainCard({
   rules,
   dailyLogs,
   hevyWorkouts,
+  webKnowledge,
+  webKnowledgeStats,
+  brainTelemetry,
+  botIq,
+  webAutoLearnSettings,
+  brainRetentionSettings,
+  diaryState,
+  actualStartupLoadMs,
   onSaveRules,
+  onSaveBrainTelemetry,
+  onSaveWebAutoLearnSettings,
+  onSaveBrainRetentionSettings,
+  onRefreshWebKnowledge,
+  onOpenGeminiChatImport,
 }: LocalBrainCardProps) {
-  const [categoryFilter, setCategoryFilter] = useState<'all' | LocalBrainCategory>('all');
-  const [newRuleText, setNewRuleText] = useState('');
-  const [newRuleCategory, setNewRuleCategory] = useState<LocalBrainCategory>('style');
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editText, setEditText] = useState('');
-  const [editCategory, setEditCategory] = useState<LocalBrainCategory>('style');
-  const [saving, setSaving] = useState(false);
-  const [statusMessage, setStatusMessage] = useState<string | null>(null);
-
-  const filteredRules = useMemo(() => {
-    const base =
-      categoryFilter === 'all'
-        ? rules
-        : rules.filter((r) => r.category === categoryFilter);
-    return [...base].sort(
-      (a, b) => b.weight - a.weight || b.updatedAt.localeCompare(a.updatedAt),
-    );
-  }, [rules, categoryFilter]);
-
-  const totalHits = useMemo(
-    () => rules.reduce((sum, r) => sum + (r.hits ?? 0), 0),
-    [rules],
+  const settings = useMemo<WebAutoLearnSettings>(
+    () => ({
+      ...DEFAULT_WEB_AUTO_LEARN_SETTINGS,
+      ...(webAutoLearnSettings ?? {}),
+    }),
+    [webAutoLearnSettings],
+  );
+  const telemetry = useMemo<BrainTelemetry>(
+    () => ({
+      ...DEFAULT_BRAIN_TELEMETRY,
+      ...(brainTelemetry ?? {}),
+    }),
+    [brainTelemetry],
+  );
+  const retentionSettings = useMemo<BrainRetentionSettings>(
+    () => resolveBrainRetentionSettings(brainRetentionSettings),
+    [brainRetentionSettings],
   );
 
-  function flashStatus(msg: string) {
-    setStatusMessage(msg);
-    window.setTimeout(() => {
-      setStatusMessage((prev) => (prev === msg ? null : prev));
-    }, 5500);
-  }
+  const [activeTab, setActiveTab] = useState<'rules' | 'library' | 'diagnostics'>('rules');
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
 
-  async function handleRecalculateStats() {
-    setSaving(true);
+  // Tab 1: Personal Rules state
+  const [domainFilter, setDomainFilter] = useState<LocalBrainDomain | 'all'>('all');
+  const [newRuleText, setNewRuleText] = useState('');
+  const [newRuleDomain, setNewRuleDomain] = useState<LocalBrainDomain>('sport');
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [editingText, setEditingText] = useState('');
+  const [editingDomain, setEditingDomain] = useState<LocalBrainDomain>('sport');
+
+  // Tab 2: Unlimited Scientific Library state
+  const [libSearch, setLibSearch] = useState('');
+  const [libSourceFilter, setLibSourceFilter] = useState<WebKnowledgeSourceName | 'all'>('all');
+  const [libDomainFilter, setLibDomainFilter] = useState<ExpertDomain | 'all'>('all');
+  const [deepStudyDomain, setDeepStudyDomain] = useState<ExpertDomain | 'all'>('all');
+  const [deepStudyCount, setDeepStudyCount] = useState<15 | 30 | 50>(15);
+  const [isStudying, setIsStudying] = useState(false);
+  const [deepProgress, setDeepProgress] = useState<DeepStudyProgress | null>(null);
+  const deepStudyAbortRef = useRef<AbortController | null>(null);
+  const [customTopicInput, setCustomTopicInput] = useState('');
+  const [pasteGeminiText, setPasteGeminiText] = useState('');
+  const [pasteGeminiDomain, setPasteGeminiDomain] = useState<ExpertDomain>('health');
+  const importFileRef = useRef<HTMLInputElement | null>(null);
+
+  // Tab 3: Storage Diagnostics & 30-Day Pruning state
+  const [diagnostics, setDiagnostics] = useState<StorageDiagnosticsReport | null>(null);
+  const [diagnosticsLoading, setDiagnosticsLoading] = useState(false);
+  const [showPrunePreview, setShowPrunePreview] = useState(false);
+  const [isPruning, setIsPruning] = useState(false);
+
+  const effectiveDbForSize = useMemo<Partial<DiaryState>>(
+    () =>
+      diaryState ?? {
+        dailyLogs,
+        hevyWorkouts,
+        localBrainRules: rules,
+        brainTelemetry: telemetry,
+        webAutoLearnSettings: settings,
+        brainRetentionSettings: retentionSettings,
+      },
+    [diaryState, dailyLogs, hevyWorkouts, rules, telemetry, settings, retentionSettings],
+  );
+
+  const refreshDiagnostics = useCallback(async () => {
+    setDiagnosticsLoading(true);
     try {
-      const result = discoverStatisticalRulesLocally(dailyLogs, hevyWorkouts, rules);
-      await onSaveRules(result.nextRules);
-      flashStatus(result.summary);
+      const report = await computeStorageDiagnostics(effectiveDbForSize, {
+        actualStartupLoadMs,
+      });
+      setDiagnostics(report);
     } finally {
-      setSaving(false);
+      setDiagnosticsLoading(false);
     }
-  }
+  }, [effectiveDbForSize, actualStartupLoadMs]);
 
-  async function handleAddManualRule(e: React.FormEvent) {
-    e.preventDefault();
-    const clean = newRuleText.trim().slice(0, 320);
-    if (clean.length < 4) return;
-    setSaving(true);
-    try {
-      const rule: LocalBrainRule = {
-        id: `brain_manual_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
-        text: clean.charAt(0).toUpperCase() + clean.slice(1),
-        keywords: extractLocalKeywords(clean),
-        category: newRuleCategory,
-        weight: 6,
-        hits: 0,
-        updatedAt: new Date().toISOString(),
-        source: 'manual',
-      };
-      const next = sanitizeLocalBrainRules([rule, ...rules]) ?? [];
-      await onSaveRules(next);
-      setNewRuleText('');
-      flashStatus('Новото правило е запазено локално в database.json (0 API).');
-    } finally {
-      setSaving(false);
+  useEffect(() => {
+    if (activeTab === 'diagnostics') {
+      void refreshDiagnostics();
     }
-  }
+  }, [activeTab, webKnowledge.length, rules.length, refreshDiagnostics]);
 
-  function startEdit(rule: LocalBrainRule) {
-    setEditingId(rule.id);
-    setEditText(rule.text);
-    setEditCategory(rule.category);
-  }
+  const pruneEvaluation = useMemo(
+    () => evaluatePruneCandidates(webKnowledge, retentionSettings),
+    [webKnowledge, retentionSettings],
+  );
+  const daysUntilNextPrune = useMemo(
+    () => getDaysUntilNextPrune(retentionSettings),
+    [retentionSettings],
+  );
 
-  async function handleSaveEdit(ruleId: string) {
-    const clean = editText.trim().slice(0, 320);
-    if (clean.length < 4) return;
-    setSaving(true);
-    try {
-      const nowIso = new Date().toISOString();
-      const updated = rules.map((r) =>
-        r.id === ruleId
-          ? {
-              ...r,
-              text: clean,
-              category: editCategory,
-              keywords: extractLocalKeywords(clean),
-              updatedAt: nowIso,
-            }
-          : r,
+  const filteredRules = useMemo(() => {
+    const list =
+      domainFilter === 'all'
+        ? rules
+        : rules.filter((r) => resolveRuleDomain(r) === domainFilter);
+    return [...list].sort(
+      (a, b) =>
+        Number(Boolean(b.verified)) - Number(Boolean(a.verified)) ||
+        b.weight - a.weight ||
+        b.updatedAt.localeCompare(a.updatedAt),
+    );
+  }, [rules, domainFilter]);
+
+  const filteredLibrary = useMemo(() => {
+    const q = libSearch.trim().toLowerCase();
+    return webKnowledge.filter((item) => {
+      if (libSourceFilter !== 'all' && item.sourceName !== libSourceFilter) return false;
+      if (libDomainFilter !== 'all' && item.domain !== libDomainFilter) return false;
+      if (!q) return true;
+      return (
+        item.title.toLowerCase().includes(q) ||
+        item.summary.toLowerCase().includes(q) ||
+        item.topic.toLowerCase().includes(q) ||
+        item.keywords.some((k) => k.includes(q))
       );
-      await onSaveRules(sanitizeLocalBrainRules(updated) ?? []);
-      setEditingId(null);
-      flashStatus('Правилото е обновено локално.');
-    } finally {
-      setSaving(false);
+    });
+  }, [webKnowledge, libSearch, libSourceFilter, libDomainFilter]);
+
+  const iqColorClass =
+    botIq.totalIq >= 160
+      ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
+      : botIq.totalIq >= 145
+        ? 'border-fuchsia-400/45 bg-fuchsia-500/15 text-fuchsia-200'
+        : botIq.totalIq >= 130
+          ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+          : botIq.totalIq >= 115
+            ? 'border-sky-400/45 bg-sky-500/15 text-sky-200'
+            : 'border-slate-500/40 bg-slate-800/70 text-slate-200';
+
+  const iqHistory = telemetry.iqHistory ?? [];
+
+  // Handlers — Personal Rules
+  async function handleRunStatisticalDiscovery() {
+    const result = discoverStatisticalRulesLocally(dailyLogs, hevyWorkouts, rules);
+    if (result.discoveredCount > 0) {
+      await onSaveRules(result.nextRules);
     }
+    setStatusMessage(result.summary);
+  }
+
+  async function handleAddRule() {
+    const clean = newRuleText.trim();
+    if (clean.length < 4) return;
+    const res = upsertLocalBrainRuleUnlimited(rules, {
+      text: clean,
+      keywords: extractLocalKeywords(clean),
+      domain: newRuleDomain,
+      category: domainToCategory(newRuleDomain),
+      weight: 6,
+      hits: 1,
+      verified: true,
+      source: 'manual',
+    });
+    await onSaveRules(res.nextRules);
+    setNewRuleText('');
+    setStatusMessage(
+      res.merged
+        ? 'Почти идентично правило беше обединено и подсилено.'
+        : 'Новото лично правило е запазено и потвърдено (без лимит).',
+    );
+  }
+
+  async function handleToggleVerified(ruleId: string) {
+    const next = rules.map((r) =>
+      r.id === ruleId
+        ? { ...r, verified: !r.verified, updatedAt: new Date().toISOString() }
+        : r,
+    );
+    await onSaveRules(next);
   }
 
   async function handleAdjustWeight(ruleId: string, delta: number) {
-    setSaving(true);
-    try {
-      const nowIso = new Date().toISOString();
-      const updated = rules.map((r) => {
-        if (r.id !== ruleId) return r;
-        const nextWeight = Math.max(1, Math.min(20, Math.round((r.weight + delta) * 10) / 10));
-        return { ...r, weight: nextWeight, updatedAt: nowIso };
-      });
-      await onSaveRules(sanitizeLocalBrainRules(updated) ?? []);
-    } finally {
-      setSaving(false);
-    }
+    const next = rules.map((r) => {
+      if (r.id !== ruleId) return r;
+      const w = Math.round(Math.max(1, Math.min(50, r.weight + delta)) * 10) / 10;
+      return { ...r, weight: w, updatedAt: new Date().toISOString() };
+    });
+    await onSaveRules(next);
+  }
+
+  async function handleSaveEdit() {
+    if (!editingRuleId) return;
+    const clean = editingText.trim();
+    if (clean.length < 4) return;
+    const next = rules.map((r) =>
+      r.id === editingRuleId
+        ? {
+            ...r,
+            text: clean,
+            domain: editingDomain,
+            category: domainToCategory(editingDomain),
+            keywords: extractLocalKeywords(clean),
+            updatedAt: new Date().toISOString(),
+          }
+        : r,
+    );
+    await onSaveRules(next);
+    setEditingRuleId(null);
+    setEditingText('');
+    setStatusMessage('Правилото е обновено.');
   }
 
   async function handleDeleteRule(ruleId: string) {
-    setSaving(true);
+    await onSaveRules(rules.filter((r) => r.id !== ruleId));
+  }
+
+  // Handlers — Unlimited Scientific Library
+  async function handleDailyAutonomousStudy() {
+    if (isStudying) return;
+    setIsStudying(true);
+    setDeepProgress(null);
+    setStatusMessage('Търсене в OpenAlex, Europe PMC и Wikipedia (0 €)...');
     try {
-      const remaining = rules.filter((r) => r.id !== ruleId);
-      await onSaveRules(remaining);
-      if (editingId === ruleId) setEditingId(null);
-      flashStatus('Правилото е премахнато от Локалния Мозък.');
+      const res = await runDailyAutonomousStudy(settings.customTopics);
+      await onRefreshWebKnowledge();
+      await onSaveWebAutoLearnSettings({
+        ...settings,
+        lastAutoSyncDate: new Date().toISOString().slice(0, 10),
+      });
+      setStatusMessage(
+        `Самообучението завърши: +${res.addedCount} нови научни резюмета (общо ${res.totalLibraryCount} в IndexedDB).`,
+      );
+    } catch {
+      setStatusMessage('Временна мрежова грешка при безплатните научни API-та.');
     } finally {
-      setSaving(false);
+      setIsStudying(false);
+    }
+  }
+
+  async function handleDeepStudySession() {
+    if (isStudying) return;
+    const controller = new AbortController();
+    deepStudyAbortRef.current = controller;
+    setIsStudying(true);
+    setStatusMessage(null);
+    try {
+      const res = await runDeepStudyBatch(
+        deepStudyDomain,
+        deepStudyCount,
+        (prog) => setDeepProgress(prog),
+        settings.customTopics,
+        controller.signal,
+      );
+      await onRefreshWebKnowledge();
+      await onSaveWebAutoLearnSettings({
+        ...settings,
+        lastAutoSyncDate: new Date().toISOString().slice(0, 10),
+      });
+      setStatusMessage(
+        res.aborted
+          ? `Учебната сесия беше спряна: запазени +${res.addedCount} нови проучвания (общо ${res.totalLibraryCount} в библиотеката).`
+          : `Интензивната учебна сесия (+${deepStudyCount}) завърши: +${res.addedCount} нови научни източника (общо ${res.totalLibraryCount} в библиотеката, 0 €).`,
+      );
+    } catch {
+      setStatusMessage('Сесията беше прекъсната поради мрежова грешка.');
+    } finally {
+      deepStudyAbortRef.current = null;
+      setIsStudying(false);
+    }
+  }
+
+  function handleStopDeepStudySession() {
+    deepStudyAbortRef.current?.abort();
+  }
+
+  async function handleAddCustomTopic(alsoResearchNow = false) {
+    const clean = customTopicInput.trim();
+    if (clean.length < 3) return;
+    const existingTopics = settings.customTopics ?? [];
+    const nextTopics = Array.from(new Set([clean, ...existingTopics])).slice(0, 40);
+    await onSaveWebAutoLearnSettings({
+      ...settings,
+      customTopics: nextTopics,
+    });
+    setCustomTopicInput('');
+
+    if (alsoResearchNow) {
+      setIsStudying(true);
+      try {
+        const targetDom: ExpertDomain =
+          deepStudyDomain === 'all' ? 'health' : deepStudyDomain;
+        const res = await researchTopicAndLearn(clean, targetDom);
+        await onRefreshWebKnowledge();
+        setStatusMessage(
+          `Проучена тема „${clean}“ (${res.enQuery}): +${res.addedCount} нови научни записа.`,
+        );
+      } finally {
+        setIsStudying(false);
+      }
+    }
+  }
+
+  async function handleRemoveCustomTopic(topic: string) {
+    const nextTopics = (settings.customTopics ?? []).filter((t) => t !== topic);
+    await onSaveWebAutoLearnSettings({
+      ...settings,
+      customTopics: nextTopics,
+    });
+  }
+
+  async function handleIngestPastedGeminiAnswer() {
+    const clean = pasteGeminiText.trim();
+    if (clean.length < 20) {
+      setStatusMessage('Постави поне 1–2 изречения от отговора на Gemini Pro.');
+      return;
+    }
+    const lessons = extractLessonsFromPastedGeminiText(clean, pasteGeminiDomain);
+    if (lessons.length === 0) return;
+    const saved = await saveWebKnowledgeItems(lessons);
+    await onRefreshWebKnowledge();
+    await onSaveBrainTelemetry({
+      ...telemetry,
+      geminiConsultationsCount: telemetry.geminiConsultationsCount + 1,
+    });
+    setPasteGeminiText('');
+    setStatusMessage(
+      `Ботът усвои ${saved.added.length} нови урока от Gemini Pro (общо ${saved.totalCount} знания). Bot IQ е обновен!`,
+    );
+  }
+
+  async function handleExportLibrary() {
+    const json = await exportWebKnowledgeJson();
+    const blob = new Blob([json], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `site-brain-knowledge-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    setStatusMessage(`Експортирани ${webKnowledge.length} научни записа в JSON.`);
+  }
+
+  async function handleImportLibrary(file: File) {
+    const res = await importWebKnowledgeJson(file);
+    await onRefreshWebKnowledge();
+    if (res.error) {
+      setStatusMessage(res.error);
+    } else {
+      setStatusMessage(
+        `Импортирани +${res.addedCount} нови научни записа (общо ${res.totalCount} в IndexedDB).`,
+      );
+    }
+  }
+
+  async function handleDeleteStudy(id: string) {
+    await deleteWebKnowledgeItem(id);
+    await onRefreshWebKnowledge();
+  }
+
+  async function handleTogglePinStudy(id: string) {
+    const updated = await togglePinWebKnowledgeItem(id);
+    await onRefreshWebKnowledge();
+    if (updated) {
+      setStatusMessage(
+        updated.pinned
+          ? `📌 Темата „${updated.title.slice(0, 60)}“ е закачена и защитена от автоматично почистване.`
+          : `Темата „${updated.title.slice(0, 60)}“ е откачена.`,
+      );
+    }
+  }
+
+  async function handleUpdateRetentionSettings(patch: Partial<BrainRetentionSettings>) {
+    if (!onSaveBrainRetentionSettings) return;
+    await onSaveBrainRetentionSettings({
+      ...retentionSettings,
+      ...patch,
+    });
+  }
+
+  async function handleRunPruneNow() {
+    if (isPruning) return;
+    setIsPruning(true);
+    try {
+      const res = await executeBrainPrune(webKnowledge, retentionSettings);
+      await onRefreshWebKnowledge();
+      if (onSaveBrainRetentionSettings) {
+        await onSaveBrainRetentionSettings(res.nextSettings);
+      }
+      await refreshDiagnostics();
+      if (res.removedCount > 0) {
+        setStatusMessage(
+          `Почистването завърши: изтрити ${res.removedCount} неизползвани теми, освободени ${formatBytesCompact(res.freedBytes)} (~${res.savedLoadMs} ms по-бързо зареждане).`,
+        );
+      } else {
+        setStatusMessage(
+          pruneEvaluation.skipReason ?? 'Няма подходящи неизползвани теми за почистване в момента.',
+        );
+      }
+    } finally {
+      setIsPruning(false);
     }
   }
 
   return (
     <section
       data-module-id="local-self-learning-brain"
-      data-testid="local-brain-card"
-      aria-label="Локален Мозък (0 API обучение)"
-      className="mt-6 rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6 space-y-5"
+      className="rounded-3xl border border-white/10 bg-slate-900/75 p-5 shadow-xl"
     >
-      {/* Заглавие + бутон за локални корелации */}
-      <div className="flex flex-col gap-4 border-b border-white/8 pb-4 lg:flex-row lg:items-center lg:justify-between">
+      {/* Header + Live Bot IQ */}
+      <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="space-y-1">
           <div className="flex flex-wrap items-center gap-2">
-            <Brain
-              className="h-5 w-5 text-[var(--accent-text)] shrink-0"
-              aria-hidden="true"
-            />
-            <h2 className="font-display text-lg font-bold text-white sm:text-xl">
-              Локален Мозък (0 API обучение)
-            </h2>
-            <span className="rounded-md border border-emerald-400/30 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-semibold text-emerald-200 tabular-nums">
-              {rules.length} правила · {totalHits} ползвания
+            <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-emerald-400/30 bg-emerald-500/15 text-emerald-300">
+              <Brain className="h-4 w-4" />
             </span>
+            <h2 className="text-base font-bold text-white">
+              Самообучаващ се мозък (Локален + Интернет + Gemini Ментор)
+            </h2>
           </div>
-          <p className="text-xs leading-relaxed text-slate-400">
-            Учи 100% локално от чата, оценките 👍/👎 и биометричните ти корелации без да
-            харчи API заявки. Най-релевантните правила се вмъкват автоматично в AI Коуча и
-            в „Отвори в Gemini Pro (0 API)“.
+          <p className="text-xs text-slate-400">
+            Неограничени лични правила в database.json + неограничена научна библиотека (OpenAlex, Europe PMC, Wikipedia, Gemini Ментор) в IndexedDB.
           </p>
         </div>
 
-        <button
-          type="button"
-          data-testid="local-brain-recalculate-btn"
-          disabled={saving}
-          onClick={() => void handleRecalculateStats()}
-          className="inline-flex min-h-[40px] items-center justify-center gap-2 rounded-xl border border-emerald-400/45 bg-emerald-500/12 px-4 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-300 hover:bg-emerald-500/20 hover:text-white disabled:opacity-50 whitespace-nowrap shrink-0"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 shrink-0 ${saving ? 'animate-spin' : ''}`}
-            aria-hidden="true"
-          />
-          <span>Преизчисли уроци от данните ми (Локално)</span>
-        </button>
+        <div className={`rounded-2xl border px-4 py-2.5 text-right ${iqColorClass}`}>
+          <div className="text-[11px] font-semibold uppercase tracking-wider opacity-80">
+            Bot IQ · {botIq.tier}
+          </div>
+          <div className="text-2xl font-black leading-tight">{botIq.totalIq}</div>
+          <div className="text-[10px] opacity-80">
+            {rules.length} правила · {webKnowledgeStats.total} научни записа
+          </div>
+        </div>
+      </div>
+
+      {/* IQ Breakdown + 3 Domain Progress Bars + History */}
+      <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-12">
+        {/* Breakdown */}
+        <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-3.5 lg:col-span-5">
+          <div className="mb-2 flex items-center justify-between text-xs font-semibold text-slate-200">
+            <span>Разбивка на Bot IQ</span>
+            <span className="text-[11px] text-slate-400">База {botIq.breakdown.base}</span>
+          </div>
+          <div className="grid grid-cols-2 gap-2 text-[11px]">
+            <div className="rounded-xl border border-white/5 bg-slate-900/70 px-2.5 py-1.5">
+              <div className="text-slate-400">Лична калибрация</div>
+              <div className="font-bold text-emerald-300">+{botIq.breakdown.personalCalibration} / 22</div>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-slate-900/70 px-2.5 py-1.5">
+              <div className="text-slate-400">Научна дълбочина</div>
+              <div className="font-bold text-sky-300">+{botIq.breakdown.scientificDepth} / 32</div>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-slate-900/70 px-2.5 py-1.5">
+              <div className="text-slate-400">Gemini Ментор</div>
+              <div className="font-bold text-amber-300">+{botIq.breakdown.geminiMentorBoost} / 12</div>
+            </div>
+            <div className="rounded-xl border border-white/5 bg-slate-900/70 px-2.5 py-1.5">
+              <div className="text-slate-400">Оценки (👍{telemetry.thumbsUp} / 👎{telemetry.thumbsDown})</div>
+              <div className={`font-bold ${botIq.breakdown.feedbackAccuracy >= 0 ? 'text-emerald-300' : 'text-rose-300'}`}>
+                {botIq.breakdown.feedbackAccuracy >= 0 ? '+' : ''}
+                {botIq.breakdown.feedbackAccuracy} / 14
+              </div>
+            </div>
+            <div className="col-span-2 flex items-center justify-between rounded-xl border border-white/5 bg-slate-900/70 px-2.5 py-1.5">
+              <span className="text-slate-400">Визуален опит ({telemetry.visualAnalysesCount} снимки)</span>
+              <span className="font-bold text-violet-300">+{botIq.breakdown.visualExperience} / 10</span>
+            </div>
+          </div>
+          <p className="mt-2.5 text-[11px] text-amber-200/90">
+            💡 {botIq.nextMilestoneTip}
+          </p>
+        </div>
+
+        {/* 3 Domain Progress Bars */}
+        <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-3.5 lg:col-span-4">
+          <div className="mb-2.5 flex items-center justify-between text-xs font-semibold text-slate-200">
+            <span>Покритие по експертни сфери</span>
+            <span className="text-[10px] text-slate-400">Правила + Наука</span>
+          </div>
+          <div className="space-y-3">
+            {(['sport', 'health', 'sexology_love'] as ExpertDomain[]).map((dom) => {
+              const count = botIq.domainCounts[dom];
+              const pct = Math.min(100, Math.round((count / 25) * 100));
+              const meta = EXPERT_DOMAIN_META[dom];
+              const barColor =
+                dom === 'sport'
+                  ? 'bg-emerald-400'
+                  : dom === 'health'
+                    ? 'bg-sky-400'
+                    : 'bg-rose-400';
+              return (
+                <div key={dom}>
+                  <div className="mb-1 flex items-center justify-between text-[11px]">
+                    <span className="font-medium text-slate-200">{meta.shortLabel}</span>
+                    <span className="font-semibold text-slate-300">{count} знания</span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${barColor}`}
+                      style={{ width: `${Math.max(count > 0 ? 6 : 0, pct)}%` }}
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* IQ Growth History */}
+        <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-3.5 lg:col-span-3">
+          <div className="mb-2 flex items-center justify-between text-xs font-semibold text-slate-200">
+            <span className="inline-flex items-center gap-1.5">
+              <TrendingUp className="h-3.5 w-3.5 text-emerald-300" />
+              История на IQ
+            </span>
+            <span className="text-[10px] text-slate-400">{iqHistory.length} дни</span>
+          </div>
+          {iqHistory.length === 0 ? (
+            <p className="text-[11px] text-slate-400">
+              Всеки ден се записва по 1 точка в database.json, за да следиш реалния растеж на бота.
+            </p>
+          ) : (
+            <div className="space-y-2">
+              <div className="flex h-16 items-end gap-1 rounded-xl border border-white/5 bg-slate-900/70 p-2">
+                {iqHistory.slice(-14).map((pt) => {
+                  const hPct = Math.max(12, Math.min(100, ((pt.iq - 95) / 80) * 100));
+                  return (
+                    <div
+                      key={pt.date}
+                      title={`${pt.date}: IQ ${pt.iq}`}
+                      className="flex-1 rounded-t bg-gradient-to-t from-sky-500/70 to-emerald-400/90 transition-all"
+                      style={{ height: `${hPct}%` }}
+                    />
+                  );
+                })}
+              </div>
+              <div className="max-h-20 space-y-1 overflow-y-auto pr-1 text-[10px] text-slate-300">
+                {[...iqHistory]
+                  .reverse()
+                  .slice(0, 5)
+                  .map((pt) => (
+                    <div key={pt.date} className="flex items-center justify-between">
+                      <span className="text-slate-400">{pt.date}</span>
+                      <span className="font-semibold text-emerald-300">IQ {pt.iq}</span>
+                    </div>
+                  ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Main Tabs */}
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setActiveTab('rules')}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              activeTab === 'rules'
+                ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-100'
+                : 'border-white/10 bg-slate-950/60 text-slate-300 hover:bg-slate-800/70'
+            }`}
+          >
+            <Brain className="h-3.5 w-3.5" />
+            <span>Лични правила ({rules.length} · ∞)</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('library')}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              activeTab === 'library'
+                ? 'border-sky-400/45 bg-sky-500/20 text-sky-100'
+                : 'border-white/10 bg-slate-950/60 text-slate-300 hover:bg-slate-800/70'
+            }`}
+          >
+            <BookOpen className="h-3.5 w-3.5" />
+            <span>Научна библиотека ({webKnowledgeStats.total} · ∞ без лимит)</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="brain-diagnostics-tab-btn"
+            onClick={() => setActiveTab('diagnostics')}
+            className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
+              activeTab === 'diagnostics'
+                ? 'border-violet-400/45 bg-violet-500/20 text-violet-100'
+                : 'border-white/10 bg-slate-950/60 text-slate-300 hover:bg-slate-800/70'
+            }`}
+          >
+            <Gauge className="h-3.5 w-3.5" />
+            <span>Размер, Скорост &amp; Почистване (30 дни)</span>
+          </button>
+
+          {onOpenGeminiChatImport && (
+            <button
+              type="button"
+              data-testid="brain-open-gemini-import-btn"
+              onClick={onOpenGeminiChatImport}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-100 transition hover:border-amber-300/60 hover:bg-amber-500/25 hover:text-white whitespace-nowrap shrink-0"
+            >
+              <FileText className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+              <span>Импортирай чат от Gemini (.txt / текст)</span>
+            </button>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-slate-400">
+          <span>OpenAlex: {webKnowledgeStats.bySource.OpenAlex}</span>
+          <span>·</span>
+          <span>EuropePMC: {webKnowledgeStats.bySource.EuropePMC}</span>
+          <span>·</span>
+          <span>Wiki: {webKnowledgeStats.bySource.Wikipedia}</span>
+          <span>·</span>
+          <span className="text-amber-300">
+            Ментор: {webKnowledgeStats.bySource.GeminiMentor}
+          </span>
+        </div>
       </div>
 
       {statusMessage && (
-        <div
-          role="status"
-          data-testid="local-brain-status"
-          className="rounded-xl border border-emerald-400/30 bg-emerald-500/10 px-3.5 py-2.5 text-xs font-medium text-emerald-200"
-        >
+        <div className="mt-3 rounded-xl border border-sky-400/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
           {statusMessage}
         </div>
       )}
 
-      {/* Бързо ръчно добавяне на правило */}
-      <form
-        onSubmit={(e) => void handleAddManualRule(e)}
-        className="flex flex-col gap-2.5 sm:flex-row sm:items-center"
-      >
-        <input
-          type="text"
-          data-testid="local-brain-add-input"
-          value={newRuleText}
-          onChange={(e) => setNewRuleText(e.target.value)}
-          placeholder="Добави лично правило (напр. „Отговаряй сбито в 3 точки, без общи приказки“)…"
-          aria-label="Текст на ново локално правило"
-          className="h-10 flex-1 rounded-xl border border-white/12 bg-[#131924] px-3.5 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
-        />
-        <select
-          aria-label="Категория на правилото"
-          value={newRuleCategory}
-          onChange={(e) => setNewRuleCategory(e.target.value as LocalBrainCategory)}
-          className="h-10 rounded-xl border border-white/12 bg-[#131924] px-3 text-xs text-slate-200 focus:border-[var(--accent)] focus:outline-none"
-        >
-          {CATEGORY_OPTIONS.map((opt) => (
-            <option key={opt.id} value={opt.id}>
-              {opt.label}
-            </option>
-          ))}
-        </select>
-        <button
-          type="submit"
-          data-testid="local-brain-add-btn"
-          disabled={saving || newRuleText.trim().length < 4}
-          className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-45 whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-          <span>Добави</span>
-        </button>
-      </form>
-
-      {/* Филтри по категория */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setCategoryFilter('all')}
-          className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-            categoryFilter === 'all'
-              ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-white'
-              : 'border-white/10 bg-[#131924] text-slate-400 hover:text-white'
-          }`}
-        >
-          Всички ({rules.length})
-        </button>
-        {CATEGORY_OPTIONS.map((cat) => {
-          const count = rules.filter((r) => r.category === cat.id).length;
-          return (
-            <button
-              key={cat.id}
-              type="button"
-              onClick={() => setCategoryFilter(cat.id)}
-              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                categoryFilter === cat.id
-                  ? 'border-[var(--accent)] bg-[var(--accent)]/15 text-white'
-                  : 'border-white/10 bg-[#131924] text-slate-400 hover:text-white'
-              }`}
-            >
-              {cat.label} ({count})
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Списък с научените правила */}
-      {filteredRules.length === 0 ? (
-        <div className="rounded-xl border border-dashed border-white/12 bg-[#131924]/50 p-5 text-center text-xs text-slate-400">
-          {rules.length === 0
-            ? 'Все още няма запазени правила. Напиши в чата напр. „Запомни: отговаряй ми кратко и директно“, оцени отговор с 👍/👎 или натисни „Преизчисли уроци от данните ми (Локално)“.'
-            : 'Няма правила в избраната категория.'}
-        </div>
-      ) : (
-        <div className="space-y-2.5">
-          {filteredRules.map((rule) => {
-            const isEditing = editingId === rule.id;
-            const weightPct = Math.min(100, Math.round((rule.weight / 20) * 100));
-
-            return (
-              <div
-                key={rule.id}
-                data-testid={`local-brain-rule-${rule.id}`}
-                className="rounded-xl border border-white/10 bg-[#131924] p-3.5 space-y-2.5"
+      {/* TAB 1: PERSONAL RULES (UNLIMITED) */}
+      {activeTab === 'rules' && (
+        <div className="mt-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setDomainFilter('all')}
+                className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  domainFilter === 'all'
+                    ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-100'
+                    : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+                }`}
               >
-                {isEditing ? (
-                  <div className="space-y-2.5">
-                    <textarea
-                      value={editText}
-                      onChange={(e) => setEditText(e.target.value)}
-                      rows={2}
-                      className="w-full rounded-lg border border-white/15 bg-[#0B0F17] p-2.5 text-xs text-white focus:border-[var(--accent)] focus:outline-none"
-                    />
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <select
-                        value={editCategory}
-                        onChange={(e) =>
-                          setEditCategory(e.target.value as LocalBrainCategory)
-                        }
-                        className="h-8 rounded-lg border border-white/15 bg-[#0B0F17] px-2.5 text-xs text-slate-200 focus:border-[var(--accent)] focus:outline-none"
+                Всички ({rules.length})
+              </button>
+              {(['sport', 'health', 'sexology_love', 'style'] as LocalBrainDomain[]).map((dom) => {
+                const count = rules.filter((r) => resolveRuleDomain(r) === dom).length;
+                return (
+                  <button
+                    key={dom}
+                    type="button"
+                    onClick={() => setDomainFilter(dom)}
+                    className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                      domainFilter === dom
+                        ? 'border-emerald-400/45 bg-emerald-500/20 text-emerald-100'
+                        : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {DOMAIN_META[dom].label} ({count})
+                  </button>
+                );
+              })}
+            </div>
+
+            <button
+              type="button"
+              onClick={() => void handleRunStatisticalDiscovery()}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/35 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/25"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              <span>Открий закономерности от данните ми ({dailyLogs.length} д.)</span>
+            </button>
+          </div>
+
+          {/* Add new personal rule */}
+          <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+            <select
+              value={newRuleDomain}
+              onChange={(e) => setNewRuleDomain(e.target.value as LocalBrainDomain)}
+              aria-label="Сфера на правилото"
+              className="rounded-xl border border-white/10 bg-slate-950/80 px-3 py-2 text-xs text-white outline-none focus:border-emerald-400/50 sm:col-span-3"
+            >
+              <option value="sport">Спорт</option>
+              <option value="health">Здраве</option>
+              <option value="sexology_love">Сексология & Любов</option>
+              <option value="style">Стил на отговори</option>
+            </select>
+            <input
+              type="text"
+              value={newRuleText}
+              onChange={(e) => setNewRuleText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleAddRule();
+                }
+              }}
+              placeholder="Добави лично правило (напр. „При мен работи клек с пауза 2 сек, без клишета“)..."
+              className="rounded-xl border border-white/10 bg-slate-950/80 px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-emerald-400/50 sm:col-span-7"
+            />
+            <button
+              type="button"
+              onClick={() => void handleAddRule()}
+              disabled={newRuleText.trim().length < 4}
+              className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-emerald-400/40 bg-emerald-500/20 px-3 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-40 sm:col-span-2"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              <span>Запази</span>
+            </button>
+          </div>
+
+          {/* Rules list */}
+          {filteredRules.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/40 px-4 py-6 text-center text-xs text-slate-400">
+              Няма правила в тази сфера. Пиши в чата („Запомни...“, „При мен работи...“) или натисни „Открий закономерности от данните ми“.
+            </div>
+          ) : (
+            <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+              {filteredRules.map((rule) => {
+                const dom = resolveRuleDomain(rule);
+                const isEditing = editingRuleId === rule.id;
+                return (
+                  <div
+                    key={rule.id}
+                    className="rounded-2xl border border-white/10 bg-slate-950/65 p-3"
+                  >
+                    {isEditing ? (
+                      <div className="space-y-2">
+                        <div className="flex flex-wrap gap-2">
+                          <select
+                            value={editingDomain}
+                            onChange={(e) => setEditingDomain(e.target.value as LocalBrainDomain)}
+                            className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
+                          >
+                            <option value="sport">Спорт</option>
+                            <option value="health">Здраве</option>
+                            <option value="sexology_love">Сексология & Любов</option>
+                            <option value="style">Стил</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={editingText}
+                            onChange={(e) => setEditingText(e.target.value)}
+                            className="flex-1 rounded-lg border border-white/15 bg-slate-900 px-3 py-1.5 text-xs text-white"
+                          />
+                        </div>
+                        <div className="flex justify-end gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setEditingRuleId(null)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-white/10 px-2.5 py-1 text-xs text-slate-300 hover:bg-slate-800"
+                          >
+                            <X className="h-3 w-3" /> Отказ
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleSaveEdit()}
+                            className="inline-flex items-center gap-1 rounded-lg border border-emerald-400/40 bg-emerald-500/20 px-2.5 py-1 text-xs font-semibold text-emerald-100"
+                          >
+                            <Check className="h-3 w-3" /> Запази
+                          </button>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${DOMAIN_META[dom].badgeClass}`}
+                            >
+                              {DOMAIN_META[dom].label}
+                            </span>
+                            <span className="rounded-md border border-white/10 bg-slate-900 px-2 py-0.5 text-[10px] text-slate-300">
+                              {SOURCE_LABELS[rule.source] ?? rule.source}
+                            </span>
+                            {rule.verified && (
+                              <span className="inline-flex items-center gap-0.5 rounded-md border border-emerald-400/35 bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-200">
+                                <CheckCircle2 className="h-3 w-3" /> Потвърдено
+                              </span>
+                            )}
+                            <span className="text-[10px] text-slate-400">
+                              тежест {rule.weight} · {rule.hits}× ползвано
+                            </span>
+                          </div>
+                          <p className="text-xs leading-relaxed text-slate-100">{rule.text}</p>
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          <button
+                            type="button"
+                            onClick={() => void handleToggleVerified(rule.id)}
+                            title={rule.verified ? 'Премахни потвърждение' : 'Потвърди правило'}
+                            className={`rounded-lg border px-2 py-1 text-[11px] font-semibold transition ${
+                              rule.verified
+                                ? 'border-emerald-400/40 bg-emerald-500/20 text-emerald-200'
+                                : 'border-white/10 bg-slate-900 text-slate-400 hover:text-emerald-200'
+                            }`}
+                          >
+                            ✓
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleAdjustWeight(rule.id, -1)}
+                            title="Намали тежест"
+                            className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
+                          >
+                            −
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleAdjustWeight(rule.id, 1)}
+                            title="Увеличи тежест"
+                            className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-xs text-slate-300 hover:bg-slate-800"
+                          >
+                            +
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingRuleId(rule.id);
+                              setEditingText(rule.text);
+                              setEditingDomain(dom);
+                            }}
+                            title="Редактирай"
+                            className="rounded-lg border border-white/10 bg-slate-900 p-1.5 text-slate-300 hover:bg-slate-800"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => void handleDeleteRule(rule.id)}
+                            title="Изтрий"
+                            className="rounded-lg border border-rose-500/25 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/25"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* TAB 2: UNLIMITED SCIENTIFIC LIBRARY (0 € + GEMINI MENTOR) */}
+      {activeTab === 'library' && (
+        <div className="mt-4 space-y-4">
+          {/* Controls bar: Autonomous study + Intensive Session (+15) + Export/Import */}
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-12">
+            <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-slate-950/60 p-3 lg:col-span-8">
+              <button
+                type="button"
+                disabled={isStudying}
+                onClick={() => void handleDailyAutonomousStudy()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/20 px-3 py-2 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-50"
+              >
+                {isStudying && !deepProgress ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Globe className="h-3.5 w-3.5" />
+                )}
+                <span>Самообучи се сега (0 €)</span>
+              </button>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <select
+                  value={deepStudyDomain}
+                  onChange={(e) => setDeepStudyDomain(e.target.value as ExpertDomain | 'all')}
+                  aria-label="Сфера за интензивна сесия"
+                  className="rounded-xl border border-white/10 bg-slate-900 px-2.5 py-2 text-xs text-white"
+                >
+                  <option value="all">Всички 3 сфери</option>
+                  <option value="sport">Спорт</option>
+                  <option value="health">Здраве</option>
+                  <option value="sexology_love">Сексология & Любов</option>
+                </select>
+
+                <div
+                  className="inline-flex items-center rounded-xl border border-white/10 bg-slate-900 p-0.5"
+                  role="group"
+                  aria-label="Обем на учебната сесия"
+                >
+                  {([15, 30, 50] as const).map((cnt) => (
+                    <button
+                      key={cnt}
+                      type="button"
+                      disabled={isStudying}
+                      onClick={() => setDeepStudyCount(cnt)}
+                      className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
+                        deepStudyCount === cnt
+                          ? 'bg-emerald-500/25 text-emerald-100'
+                          : 'text-slate-400 hover:text-slate-200'
+                      } disabled:opacity-50`}
+                    >
+                      +{cnt}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isStudying}
+                  onClick={() => void handleDeepStudySession()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/20 px-3.5 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-50"
+                >
+                  {isStudying && deepProgress ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Zap className="h-3.5 w-3.5" />
+                  )}
+                  <span>Интензивна учебна сесия (+{deepStudyCount})</span>
+                </button>
+
+                {isStudying && deepProgress && (
+                  <button
+                    type="button"
+                    onClick={handleStopDeepStudySession}
+                    className="inline-flex items-center gap-1 rounded-xl border border-rose-400/45 bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30"
+                  >
+                    <Square className="h-3 w-3 fill-current" />
+                    <span>Спри</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 rounded-2xl border border-white/10 bg-slate-950/60 p-3 lg:col-span-4">
+              <button
+                type="button"
+                onClick={() => void handleExportLibrary()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Експорт .json</span>
+              </button>
+              <input
+                ref={importFileRef}
+                type="file"
+                accept="application/json,.json"
+                className="hidden"
+                onChange={(e) => {
+                  const file = e.target.files?.[0];
+                  if (file) {
+                    void handleImportLibrary(file);
+                    e.target.value = '';
+                  }
+                }}
+              />
+              <button
+                type="button"
+                onClick={() => importFileRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-200 transition hover:bg-slate-800"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Импорт .json</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Live progress bar during Intensive Study Session */}
+          {isStudying && deepProgress && (
+            <div className="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3">
+              <div className="mb-1.5 flex items-center justify-between text-xs text-emerald-100">
+                <span className="font-semibold">
+                  Учебна сесия: стъпка {deepProgress.completedSteps}/{deepProgress.totalSteps} · +{deepProgress.addedSoFar} нови източника
+                </span>
+                <span className="text-[11px] text-emerald-200/80">
+                  {EXPERT_DOMAIN_META[deepProgress.currentDomain].shortLabel}
+                </span>
+              </div>
+              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-900">
+                <div
+                  className="h-full rounded-full bg-emerald-400 transition-all duration-300"
+                  style={{
+                    width: `${Math.max(
+                      8,
+                      Math.round((deepProgress.completedSteps / Math.max(1, deepProgress.totalSteps)) * 100),
+                    )}%`,
+                  }}
+                />
+              </div>
+              <div className="mt-1 truncate text-[11px] text-emerald-200/80">
+                Текуща тема: {deepProgress.currentTopic}
+              </div>
+            </div>
+          )}
+
+          {/* Automation Toggles */}
+          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-white/10 bg-slate-950/60 p-3 text-xs">
+              <input
+                type="checkbox"
+                checked={settings.enabled}
+                onChange={(e) =>
+                  void onSaveWebAutoLearnSettings({ ...settings, enabled: e.target.checked })
+                }
+                className="mt-0.5 h-4 w-4 accent-emerald-500"
+              />
+              <div>
+                <div className="font-semibold text-slate-100">
+                  Автоматично тихо учене на всеки {settings.backgroundIntervalHours ?? 2} ч.
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Докато табът е отворен, сваля по 2 нови научни резюмета (0 Gemini API).
+                </div>
+              </div>
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-white/10 bg-slate-950/60 p-3 text-xs">
+              <input
+                type="checkbox"
+                checked={settings.autoResearchInChat}
+                onChange={(e) =>
+                  void onSaveWebAutoLearnSettings({
+                    ...settings,
+                    autoResearchInChat: e.target.checked,
+                  })
+                }
+                className="mt-0.5 h-4 w-4 accent-sky-500"
+              />
+              <div>
+                <div className="font-semibold text-slate-100">
+                  Интернет наука при въпрос (0 €)
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  Търси в OpenAlex/EuropePMC/Wikipedia и записва знанията в IndexedDB.
+                </div>
+              </div>
+            </label>
+
+            <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-white/10 bg-slate-950/60 p-3 text-xs">
+              <input
+                type="checkbox"
+                checked={settings.autoAskGeminiWhenUnsure}
+                onChange={(e) =>
+                  void onSaveWebAutoLearnSettings({
+                    ...settings,
+                    autoAskGeminiWhenUnsure: e.target.checked,
+                  })
+                }
+                className="mt-0.5 h-4 w-4 accent-amber-500"
+              />
+              <div>
+                <div className="font-semibold text-slate-100">
+                  Авто-питане към Gemini при несигурност
+                </div>
+                <div className="text-[11px] text-slate-400">
+                  При увереност &lt;60% активира „Gemini Ментор“ и дистилира научени уроци.
+                </div>
+              </div>
+            </label>
+          </div>
+
+          {/* Custom Topics + Paste Gemini Pro Response Ingester */}
+          <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+            {/* Custom Topics */}
+            <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-3.5">
+              <div className="text-xs font-semibold text-slate-100">
+                Лични теми за автономно проучване
+              </div>
+              <div className="mt-2 flex gap-2">
+                <input
+                  type="text"
+                  value={customTopicInput}
+                  onChange={(e) => setCustomTopicInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleAddCustomTopic(false);
+                    }
+                  }}
+                  placeholder="Напр. креатин и сън, L-цитрулин, attachment style..."
+                  className="flex-1 rounded-xl border border-white/10 bg-slate-900 px-3 py-1.5 text-xs text-white placeholder-slate-500"
+                />
+                <button
+                  type="button"
+                  onClick={() => void handleAddCustomTopic(false)}
+                  className="rounded-xl border border-white/15 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+                >
+                  + Тема
+                </button>
+                <button
+                  type="button"
+                  disabled={isStudying || customTopicInput.trim().length < 3}
+                  onClick={() => void handleAddCustomTopic(true)}
+                  className="rounded-xl border border-sky-400/35 bg-sky-500/20 px-2.5 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30 disabled:opacity-40"
+                >
+                  Проучи сега
+                </button>
+              </div>
+              {(settings.customTopics ?? []).length > 0 && (
+                <div className="mt-2.5 flex flex-wrap gap-1.5">
+                  {(settings.customTopics ?? []).map((topic) => (
+                    <span
+                      key={topic}
+                      className="inline-flex items-center gap-1 rounded-lg border border-sky-400/30 bg-sky-500/10 px-2 py-0.5 text-[11px] text-sky-100"
+                    >
+                      {topic}
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveCustomTopic(topic)}
+                        className="text-sky-300 hover:text-rose-300"
+                        aria-label={`Премахни ${topic}`}
                       >
-                        {CATEGORY_OPTIONS.map((opt) => (
-                          <option key={opt.id} value={opt.id}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                      <div className="flex items-center gap-2">
+                        ×
+                      </button>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {/* Paste Gemini Pro Answer (0 API Mentor Ingestion) */}
+            <div className="rounded-2xl border border-amber-400/25 bg-amber-500/5 p-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-amber-200">
+                  Постави отговор от Gemini, за да го усвои ботът (0 API)
+                </span>
+                <select
+                  value={pasteGeminiDomain}
+                  onChange={(e) => setPasteGeminiDomain(e.target.value as ExpertDomain)}
+                  aria-label="Сфера на поставения отговор"
+                  className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-[11px] text-white"
+                >
+                  <option value="sport">Спорт</option>
+                  <option value="health">Здраве</option>
+                  <option value="sexology_love">Сексология & Любов</option>
+                </select>
+              </div>
+              <textarea
+                rows={2}
+                value={pasteGeminiText}
+                onChange={(e) => setPasteGeminiText(e.target.value)}
+                placeholder="Копирай полезен отговор от Gemini Pro и го постави тук — ботът ще извлече уроците локално и ще повиши Bot IQ..."
+                className="mt-2 w-full rounded-xl border border-white/10 bg-slate-950/80 p-2 text-xs text-white placeholder-slate-500 outline-none focus:border-amber-400/50"
+              />
+              <div className="mt-2 flex justify-end">
+                <button
+                  type="button"
+                  disabled={pasteGeminiText.trim().length < 20}
+                  onClick={() => void handleIngestPastedGeminiAnswer()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/30 disabled:opacity-40"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  <span>Усвои като Gemini Ментор (+IQ)</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Search & Source/Domain Filters */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-[200px] flex-1">
+              <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={libSearch}
+                onChange={(e) => setLibSearch(e.target.value)}
+                placeholder="Търси в научната библиотека (заглавие, извод, ключови думи)..."
+                className="w-full rounded-xl border border-white/10 bg-slate-950/80 py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 outline-none focus:border-sky-400/50"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1">
+              {(['all', 'OpenAlex', 'EuropePMC', 'Wikipedia', 'GeminiMentor'] as const).map(
+                (src) => (
+                  <button
+                    key={src}
+                    type="button"
+                    onClick={() => setLibSourceFilter(src)}
+                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                      libSourceFilter === src
+                        ? 'border-sky-400/45 bg-sky-500/20 text-sky-100'
+                        : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {src === 'all'
+                      ? 'Всички'
+                      : src === 'GeminiMentor'
+                        ? 'Gemini Ментор'
+                        : src}
+                  </button>
+                ),
+              )}
+            </div>
+
+            <select
+              value={libDomainFilter}
+              onChange={(e) => setLibDomainFilter(e.target.value as ExpertDomain | 'all')}
+              aria-label="Филтър по сфера"
+              className="rounded-xl border border-white/10 bg-slate-950/80 px-2.5 py-1.5 text-xs text-white"
+            >
+              <option value="all">Всички сфери</option>
+              <option value="sport">Спорт</option>
+              <option value="health">Здраве</option>
+              <option value="sexology_love">Сексология & Любов</option>
+            </select>
+          </div>
+
+          {/* Studies List */}
+          {filteredLibrary.length === 0 ? (
+            <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/40 px-4 py-6 text-center text-xs text-slate-400">
+              Научната библиотека все още е празна (или няма съвпадения за филтъра). Натисни <span className="font-semibold text-emerald-300">„Интензивна учебна сесия (+15)“</span> или <span className="font-semibold text-sky-300">„Самообучи се сега (0 €)“</span>.
+            </div>
+          ) : (
+            <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">
+              {filteredLibrary.slice(0, 120).map((item) => {
+                const srcMeta = WEB_SOURCE_META[item.sourceName];
+                const domMeta = EXPERT_DOMAIN_META[item.domain];
+                const usedCount = item.usedCount ?? 0;
+                const isPinned = item.pinned === true;
+                return (
+                  <div
+                    key={item.id}
+                    className={`rounded-2xl border p-3 ${
+                      isPinned
+                        ? 'border-amber-400/35 bg-amber-500/5'
+                        : 'border-white/10 bg-slate-950/65'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${srcMeta.badgeClass}`}
+                          >
+                            {srcMeta.label}
+                          </span>
+                          <span
+                            className={`rounded-md border px-2 py-0.5 text-[10px] font-semibold ${domMeta.badgeClass}`}
+                          >
+                            {domMeta.shortLabel}
+                          </span>
+                          {item.year && (
+                            <span className="text-[10px] text-slate-400">{item.year}</span>
+                          )}
+                          {typeof item.citations === 'number' && item.citations > 0 && (
+                            <span className="text-[10px] text-slate-400">
+                              · {item.citations} цит.
+                            </span>
+                          )}
+                          <span
+                            title={
+                              item.lastUsedAt
+                                ? `Последно ползвана: ${item.lastUsedAt.slice(0, 10)}`
+                                : 'Все още не е ползвана в чат'
+                            }
+                            className={`rounded-md border px-1.5 py-0.5 text-[10px] font-medium ${
+                              usedCount > 0
+                                ? 'border-emerald-400/30 bg-emerald-500/10 text-emerald-200'
+                                : 'border-white/10 bg-slate-900/70 text-slate-400'
+                            }`}
+                          >
+                            Ползвана: {usedCount} пъти
+                          </span>
+                          {isPinned && (
+                            <span className="rounded-md border border-amber-400/40 bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-amber-200">
+                              📌 Защитена
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-xs font-semibold text-white">{item.title}</div>
+                        <p className="text-[11px] leading-relaxed text-slate-300">
+                          {item.summary}
+                        </p>
+                        {Array.isArray(item.keyTakeaways) && item.keyTakeaways.length > 0 && (
+                          <ul className="mt-1 space-y-0.5 border-l-2 border-sky-500/35 pl-2.5 text-[10px] text-slate-300/90">
+                            {item.keyTakeaways.slice(0, 3).map((tk, idx) => (
+                              <li key={idx}>• {tk}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+
+                      <div className="flex items-center gap-1">
                         <button
                           type="button"
-                          onClick={() => void handleSaveEdit(rule.id)}
-                          disabled={saving || editText.trim().length < 4}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg bg-[var(--accent)] px-3 text-xs font-semibold text-[var(--accent-contrast)] disabled:opacity-45"
+                          onClick={() => void handleTogglePinStudy(item.id)}
+                          title={
+                            isPinned
+                              ? 'Откачи (позволи автоматично почистване)'
+                              : 'Закачи 📌 (защити от автоматично почистване)'
+                          }
+                          aria-label={isPinned ? 'Откачи тема' : 'Закачи тема'}
+                          className={`rounded-lg border p-1.5 transition ${
+                            isPinned
+                              ? 'border-amber-400/45 bg-amber-500/20 text-amber-200'
+                              : 'border-white/10 bg-slate-900 text-slate-400 hover:text-amber-200'
+                          }`}
                         >
-                          <Check className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Запази</span>
+                          <Pin className="h-3 w-3" />
                         </button>
+                        {item.url && (
+                          <a
+                            href={item.url}
+                            target="_blank"
+                            rel="noreferrer"
+                            title="Отвори оригиналния източник"
+                            className="rounded-lg border border-white/10 bg-slate-900 p-1.5 text-sky-300 hover:bg-slate-800"
+                          >
+                            <ExternalLink className="h-3 w-3" />
+                          </a>
+                        )}
                         <button
                           type="button"
-                          onClick={() => setEditingId(null)}
-                          className="inline-flex h-8 items-center gap-1 rounded-lg border border-white/12 px-2.5 text-xs text-slate-300 hover:text-white"
+                          onClick={() => void handleDeleteStudy(item.id)}
+                          title="Изтрий запис"
+                          className="rounded-lg border border-rose-500/25 bg-rose-500/10 p-1.5 text-rose-300 hover:bg-rose-500/25"
                         >
-                          <X className="h-3.5 w-3.5" aria-hidden="true" />
-                          <span>Отказ</span>
+                          <Trash2 className="h-3 w-3" />
                         </button>
                       </div>
                     </div>
                   </div>
-                ) : (
-                  <>
-                    <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
-                      <div className="min-w-0 flex-1 space-y-1.5">
-                        <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                          <span
-                            className={`rounded-md border px-2 py-0.5 font-semibold ${CATEGORY_BADGE_CLASSES[rule.category]}`}
-                          >
-                            {CATEGORY_LABELS[rule.category]}
-                          </span>
-                          <span className="rounded-md border border-white/10 bg-white/[0.04] px-2 py-0.5 text-slate-400">
-                            {SOURCE_LABELS[rule.source]}
-                          </span>
-                          <span className="text-slate-500 tabular-nums">
-                            Ползвано {rule.hits}×
-                          </span>
-                        </div>
-                        <p className="text-sm leading-relaxed text-slate-100">
-                          {rule.text}
-                        </p>
-                      </div>
+                );
+              })}
+              {filteredLibrary.length > 120 && (
+                <div className="py-2 text-center text-[11px] text-slate-400">
+                  Показани са първите 120 от {filteredLibrary.length} записа. Използвай търсачката за прецизен филтър.
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
-                      {/* Тежест + редакция / триене */}
-                      <div className="flex flex-wrap items-center gap-2 shrink-0">
-                        <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-[#0B0F17] px-2 py-1">
-                          <button
-                            type="button"
-                            aria-label="Намали тежестта"
-                            disabled={saving || rule.weight <= 1}
-                            onClick={() => void handleAdjustWeight(rule.id, -1)}
-                            className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white disabled:opacity-35"
-                          >
-                            <Minus className="h-3 w-3" aria-hidden="true" />
-                          </button>
-                          <span className="min-w-[68px] text-center font-mono text-[11px] font-semibold text-amber-300 tabular-nums">
-                            Тежест {rule.weight}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label="Увеличи тежестта"
-                            disabled={saving || rule.weight >= 20}
-                            onClick={() => void handleAdjustWeight(rule.id, 1)}
-                            className="rounded p-0.5 text-slate-400 hover:bg-white/10 hover:text-white disabled:opacity-35"
-                          >
-                            <Plus className="h-3 w-3" aria-hidden="true" />
-                          </button>
-                        </div>
+      {/* TAB 3: STORAGE SIZE, LOAD SPEED & 30-DAY AUTO PRUNING */}
+      {activeTab === 'diagnostics' && (
+        <div className="mt-4 space-y-4" data-testid="brain-diagnostics-panel">
+          {/* Large Speed & Load Banner */}
+          {(() => {
+            const level = diagnostics?.loadLevel ?? 'good';
+            const bannerClasses =
+              level === 'heavy'
+                ? 'border-rose-400/45 bg-rose-500/15 text-rose-100'
+                : level === 'moderate'
+                  ? 'border-amber-400/45 bg-amber-500/15 text-amber-100'
+                  : 'border-emerald-400/45 bg-emerald-500/15 text-emerald-100';
+            const dotClass =
+              level === 'heavy'
+                ? 'bg-rose-400'
+                : level === 'moderate'
+                  ? 'bg-amber-400'
+                  : 'bg-emerald-400';
 
-                        <button
-                          type="button"
-                          aria-label="Редактирай правилото"
-                          onClick={() => startEdit(rule)}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#0B0F17] text-slate-300 transition-colors hover:border-white/25 hover:text-white"
-                        >
-                          <Edit3 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                        <button
-                          type="button"
-                          aria-label="Изтрий правилото"
-                          disabled={saving}
-                          onClick={() => void handleDeleteRule(rule.id)}
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-white/10 bg-[#0B0F17] text-slate-400 transition-colors hover:border-rose-500/45 hover:bg-rose-950/30 hover:text-rose-200 disabled:opacity-45"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                        </button>
-                      </div>
+            return (
+              <div className={`rounded-2xl border p-4 ${bannerClasses}`}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className={`inline-block h-2.5 w-2.5 rounded-full ${dotClass}`} />
+                      <span className="text-[11px] font-bold uppercase tracking-wider opacity-90">
+                        Скорост на зареждане · {diagnostics?.loadLevelLabel ?? 'Изчисляване…'}
+                      </span>
                     </div>
-
-                    {/* Лента на тежестта + ключови думи */}
-                    <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        {rule.keywords.slice(0, 6).map((kw) => (
-                          <span
-                            key={kw}
-                            className="rounded bg-white/[0.04] px-1.5 py-0.5 font-mono text-[10px] text-slate-400"
-                          >
-                            #{kw}
-                          </span>
-                        ))}
-                      </div>
-                      <div className="h-1.5 w-24 overflow-hidden rounded-full bg-white/10">
-                        <div
-                          className="h-full rounded-full bg-amber-400/80 transition-all"
-                          style={{ width: `${weightPct}%` }}
-                        />
-                      </div>
+                    <div className="text-base font-black leading-snug text-white">
+                      {diagnostics
+                        ? `При толкова запазена информация времето за зареждане на сайта ще е ~${diagnostics.estimatedLoadSeconds.toFixed(2)} сек.`
+                        : 'Изчислявам точния размер и времето за зареждане…'}
                     </div>
-                  </>
+                    {diagnostics && (
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs opacity-90">
+                        <span>
+                          Последно реално отваряне:{' '}
+                          <strong className="font-mono text-white">
+                            {diagnostics.actualStartupLoadMs !== null
+                              ? `${diagnostics.actualStartupLoadMs} ms`
+                              : 'н/д'}
+                          </strong>
+                        </span>
+                        <span>
+                          Търсене в мозъка:{' '}
+                          <strong className="font-mono text-white">
+                            ~{diagnostics.estimatedSearchMs} ms
+                          </strong>
+                        </span>
+                        <span>
+                          Прогноза при 2× база:{' '}
+                          <strong className="font-mono text-white">
+                            ~{diagnostics.estimatedLoadSecondsAt2x.toFixed(2)} сек.
+                          </strong>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={diagnosticsLoading}
+                    onClick={() => void refreshDiagnostics()}
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-slate-950/60 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-slate-900 disabled:opacity-50"
+                  >
+                    <RefreshCw
+                      className={`h-3.5 w-3.5 ${diagnosticsLoading ? 'animate-spin' : ''}`}
+                    />
+                    <span>Обнови</span>
+                  </button>
+                </div>
+
+                {diagnostics && (
+                  <div className="mt-3 rounded-xl border border-white/10 bg-slate-950/55 px-3 py-2 font-mono text-[11px] text-slate-200">
+                    {diagnostics.sizeStatusText}
+                  </div>
                 )}
               </div>
             );
-          })}
+          })()}
+
+          {/* Exact File & IndexedDB Size Breakdown with Progress Bars */}
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-4">
+            {(() => {
+              const total = Math.max(1, diagnostics?.totalBrainBytes ?? 1);
+              const cards = [
+                {
+                  key: 'db',
+                  title: 'database.json (Отваряне)',
+                  bytes: diagnostics?.databaseJsonBytes ?? 0,
+                  sub: `${rules.length} правила · ${dailyLogs.length} дни · ${hevyWorkouts.length} Hevy`,
+                  barClass: 'bg-emerald-400',
+                  pct: Math.min(100, Math.round(((diagnostics?.databaseJsonBytes ?? 0) / total) * 100)),
+                },
+                {
+                  key: 'web',
+                  title: 'Научна база (IndexedDB)',
+                  bytes: diagnostics?.webKnowledgeBytes ?? 0,
+                  sub: `${diagnostics?.webKnowledgeCount ?? webKnowledge.length} научни записа`,
+                  barClass: 'bg-sky-400',
+                  pct: Math.min(100, Math.round(((diagnostics?.webKnowledgeBytes ?? 0) / total) * 100)),
+                },
+                {
+                  key: 'img',
+                  title: 'Снимки (IndexedDB)',
+                  bytes: diagnostics?.imagesBytes ?? 0,
+                  sub: `${diagnostics?.imagesCount ?? 0} запазени снимки`,
+                  barClass: 'bg-violet-400',
+                  pct: Math.min(100, Math.round(((diagnostics?.imagesBytes ?? 0) / total) * 100)),
+                },
+                {
+                  key: 'total',
+                  title: 'Общ обем на мозъка',
+                  bytes: diagnostics?.totalBrainBytes ?? 0,
+                  sub:
+                    diagnostics?.browserQuotaBytes && diagnostics.browserQuotaBytes > 0
+                      ? `Квота на браузъра: ${formatBytesMb(diagnostics.browserUsageBytes ?? diagnostics.totalBrainBytes)} / ${(diagnostics.browserQuotaBytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
+                      : `IndexedDB общо: ${formatBytesCompact(diagnostics?.indexedDbTotalBytes ?? 0)}`,
+                  barClass: 'bg-amber-400',
+                  pct:
+                    diagnostics?.browserQuotaBytes && diagnostics.browserQuotaBytes > 0
+                      ? Math.max(
+                          2,
+                          Math.min(
+                            100,
+                            Math.round(
+                              ((diagnostics.browserUsageBytes ?? diagnostics.totalBrainBytes) /
+                                diagnostics.browserQuotaBytes) *
+                                100,
+                            ),
+                          ),
+                        )
+                      : 100,
+                },
+              ];
+
+              return cards.map((card) => (
+                <div
+                  key={card.key}
+                  className="rounded-2xl border border-white/10 bg-slate-950/65 p-3.5"
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-slate-300">
+                    <span className="inline-flex items-center gap-1.5">
+                      <HardDrive className="h-3.5 w-3.5 text-slate-400" />
+                      {card.title}
+                    </span>
+                  </div>
+                  <div className="mt-1.5 font-mono text-lg font-black text-white">
+                    {formatBytesCompact(card.bytes)}
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {formatBytesMb(card.bytes)} · {card.sub}
+                  </div>
+                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${card.barClass}`}
+                      style={{ width: `${Math.max(card.bytes > 0 ? 5 : 0, card.pct)}%` }}
+                    />
+                  </div>
+                </div>
+              ));
+            })()}
+          </div>
+
+          {/* 30-Day Automatic Cleanup Controls */}
+          <div className="rounded-2xl border border-white/10 bg-slate-950/65 p-4 space-y-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 text-xs font-bold text-white">
+                  <ShieldCheck className="h-4 w-4 text-sky-300" />
+                  <span>Автоматично 30-дневно почистване на неизползвани теми</span>
+                </div>
+                <p className="mt-0.5 text-[11px] text-slate-400">
+                  Изчиства неизползваните научни записи (&gt;{retentionSettings.unusedThresholdDays} дни без употреба), гарантира минимум {retentionSettings.minPrunePercent}% поддръжка и никога не трие закачените с 📌 теми (нито при &lt;20 записа).
+                </p>
+              </div>
+
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/35 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-100">
+                <Clock className="h-3.5 w-3.5 text-sky-300" />
+                <span>
+                  {retentionSettings.autoPruneEnabled
+                    ? daysUntilNextPrune > 0
+                      ? `Следващо почистване след ${daysUntilNextPrune} дни`
+                      : 'Готово за почистване днес'
+                    : 'Авто-почистването е изключено'}
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 gap-3 md:grid-cols-12">
+              <label className="flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2.5 text-xs md:col-span-6">
+                <input
+                  type="checkbox"
+                  checked={retentionSettings.autoPruneEnabled}
+                  onChange={(e) =>
+                    void handleUpdateRetentionSettings({ autoPruneEnabled: e.target.checked })
+                  }
+                  className="h-4 w-4 accent-sky-500"
+                />
+                <div>
+                  <div className="font-semibold text-slate-100">
+                    Автоматично почистване на всеки 30 дни
+                  </div>
+                  <div className="text-[10px] text-slate-400">
+                    {retentionSettings.lastPruneDate
+                      ? `Последна проверка/почистване: ${retentionSettings.lastPruneDate}`
+                      : 'Ще започне броене от днес'}
+                  </div>
+                </div>
+              </label>
+
+              <div className="flex items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-900/70 px-3 py-2.5 md:col-span-6">
+                <span className="text-xs font-semibold text-slate-200">
+                  Минимален процент за чистене:
+                </span>
+                <div className="inline-flex items-center gap-1">
+                  {([5, 10, 15] as const).map((pct) => (
+                    <button
+                      key={pct}
+                      type="button"
+                      onClick={() => void handleUpdateRetentionSettings({ minPrunePercent: pct })}
+                      className={`rounded-lg border px-2.5 py-1 text-xs font-bold transition ${
+                        retentionSettings.minPrunePercent === pct
+                          ? 'border-sky-400/50 bg-sky-500/25 text-sky-100'
+                          : 'border-white/10 bg-slate-950 text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {pct}%
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+
+            {/* Action Buttons: Preview & Prune Now */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  data-testid="brain-preview-prune-btn"
+                  onClick={() => setShowPrunePreview((prev) => !prev)}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-semibold text-amber-100 transition hover:bg-amber-500/25"
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  <span>
+                    Прегледай кои теми ще се изтрият ({retentionSettings.minPrunePercent}%) ·{' '}
+                    {pruneEvaluation.candidates.length} бр.
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  data-testid="brain-prune-now-btn"
+                  disabled={isPruning || pruneEvaluation.candidates.length === 0}
+                  onClick={() => void handleRunPruneNow()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-400/45 bg-rose-500/20 px-3.5 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30 disabled:opacity-45"
+                >
+                  {isPruning ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Trash2 className="h-3.5 w-3.5" />
+                  )}
+                  <span>Почисти неизползваните сега</span>
+                </button>
+              </div>
+
+              <div className="text-[11px] text-slate-400">
+                Защитени (📌): <strong className="text-amber-200">{pruneEvaluation.pinnedCount}</strong> · Незакачени:{' '}
+                <strong className="text-slate-200">{pruneEvaluation.unpinnedCount}</strong>
+                {pruneEvaluation.candidates.length > 0 && (
+                  <>
+                    {' '}
+                    · Ще се освободят:{' '}
+                    <strong className="text-emerald-300">
+                      {formatBytesCompact(pruneEvaluation.estimatedFreedBytes)}
+                    </strong>
+                  </>
+                )}
+              </div>
+            </div>
+
+            {/* Preview Candidates List */}
+            {showPrunePreview && (
+              <div className="rounded-xl border border-amber-400/25 bg-slate-900/70 p-3 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-amber-200">
+                  <span>
+                    Кандидати за почистване ({pruneEvaluation.candidates.length} от{' '}
+                    {pruneEvaluation.totalItems} теми)
+                  </span>
+                  <span className="text-[11px] font-normal text-slate-400">
+                    Натисни „📌 Запази“, за да защитиш важна тема
+                  </span>
+                </div>
+
+                {pruneEvaluation.candidates.length === 0 ? (
+                  <p className="text-xs text-slate-400">
+                    {pruneEvaluation.skipReason ?? 'Няма теми за почистване в момента.'}
+                  </p>
+                ) : (
+                  <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                    {pruneEvaluation.candidates.map((cand) => (
+                      <div
+                        key={cand.item.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/10 bg-slate-950/75 px-3 py-2"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate text-xs font-semibold text-slate-100">
+                            {cand.item.title}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2 text-[10px] text-slate-400">
+                            <span>{cand.reason}</span>
+                            <span>·</span>
+                            <span>
+                              Последно ползвана:{' '}
+                              {cand.item.lastUsedAt ? cand.item.lastUsedAt.slice(0, 10) : 'никога'}
+                            </span>
+                            <span>·</span>
+                            <span>{formatBytesCompact(cand.estimatedBytes)}</span>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => void handleTogglePinStudy(cand.item.id)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-amber-400/40 bg-amber-500/15 px-2.5 py-1 text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/25 whitespace-nowrap shrink-0"
+                        >
+                          <Pin className="h-3 w-3" />
+                          <span>📌 Запази</span>
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Cleanup History */}
+            <div className="border-t border-white/10 pt-3">
+              <div className="mb-2 flex items-center gap-1.5 text-xs font-semibold text-slate-200">
+                <Activity className="h-3.5 w-3.5 text-violet-300" />
+                <span>История на почистванията</span>
+              </div>
+              {(retentionSettings.pruneHistory ?? []).length === 0 ? (
+                <p className="text-[11px] text-slate-400">
+                  Все още няма извършени автоматични или ръчни почиствания.
+                </p>
+              ) : (
+                <div className="space-y-1.5">
+                  {(retentionSettings.pruneHistory ?? []).slice(0, 6).map((entry, idx) => (
+                    <div
+                      key={`${entry.date}_${idx}`}
+                      className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-white/5 bg-slate-900/60 px-3 py-1.5 text-[11px]"
+                    >
+                      <span className="font-mono text-slate-300">{entry.date}</span>
+                      <span className="text-slate-200">
+                        Изтрити <strong>{entry.removedCount}</strong> теми
+                      </span>
+                      <span className="font-mono text-emerald-300">
+                        Освободени {formatBytesCompact(entry.freedKb * 1024)} (~{entry.savedLoadMs} ms)
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
         </div>
       )}
     </section>

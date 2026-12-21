@@ -1,6 +1,8 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowDownAZ,
+  ArrowUp,
   ArrowUpDown,
   ChevronDown,
   ChevronRight,
@@ -87,10 +89,21 @@ export function FeatureLegendSidebar({
     'ai-system': true,
   });
   const [spyActiveId, setSpyActiveId] = useState<string | null>(null);
+  const [desktopScroll, setDesktopScroll] = useState<{ pct: number; canScroll: boolean }>({
+    pct: 0,
+    canScroll: false,
+  });
+  const [mobileScroll, setMobileScroll] = useState<{ pct: number; canScroll: boolean }>({
+    pct: 0,
+    canScroll: false,
+  });
 
   const clickLockUntilRef = useRef<number>(0);
   const desktopSearchInputRef = useRef<HTMLInputElement | null>(null);
   const mobileSearchInputRef = useRef<HTMLInputElement | null>(null);
+  const desktopNavRef = useRef<HTMLElement | null>(null);
+  const mobileNavRef = useRef<HTMLElement | null>(null);
+  const isDraggingSliderRef = useRef<boolean>(false);
   const searchActiveStopwatchRef = useRef<boolean>(false);
   const activeLocationKey = getLocationKey(activeLocation);
 
@@ -332,6 +345,109 @@ export function FeatureLegendSidebar({
     }
   }
 
+  const syncScrollMetrics = useCallback((isMobileDrawer: boolean) => {
+    const navEl = isMobileDrawer ? mobileNavRef.current : desktopNavRef.current;
+    const setter = isMobileDrawer ? setMobileScroll : setDesktopScroll;
+    if (!navEl) return;
+    const maxScroll = Math.max(0, navEl.scrollHeight - navEl.clientHeight);
+    const canScroll = maxScroll > 2;
+    const pct = canScroll
+      ? Math.min(100, Math.max(0, Math.round((navEl.scrollTop / maxScroll) * 100)))
+      : 0;
+    setter((prev) =>
+      prev.pct === pct && prev.canScroll === canScroll ? prev : { pct, canScroll },
+    );
+  }, []);
+
+  // Keep quick-jump slider metrics synced when layout, groups, filters or viewport size change
+  useEffect(() => {
+    const rafId = window.requestAnimationFrame(() => {
+      syncScrollMetrics(false);
+      if (mobileOpen) syncScrollMetrics(true);
+    });
+
+    const observers: ResizeObserver[] = [];
+    if (typeof ResizeObserver !== 'undefined') {
+      const desktopEl = desktopNavRef.current;
+      if (desktopEl) {
+        const obs = new ResizeObserver(() => syncScrollMetrics(false));
+        obs.observe(desktopEl);
+        observers.push(obs);
+      }
+      const mobileEl = mobileNavRef.current;
+      if (mobileOpen && mobileEl) {
+        const obs = new ResizeObserver(() => syncScrollMetrics(true));
+        obs.observe(mobileEl);
+        observers.push(obs);
+      }
+    }
+
+    const handleWindowResize = () => {
+      syncScrollMetrics(false);
+      if (mobileOpen) syncScrollMetrics(true);
+    };
+    window.addEventListener('resize', handleWindowResize);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', handleWindowResize);
+      observers.forEach((obs) => obs.disconnect());
+    };
+  }, [
+    syncScrollMetrics,
+    openGroups,
+    searchQuery,
+    effectiveSortMode,
+    collapsed,
+    mobileOpen,
+    topFiveModules.length,
+  ]);
+
+  // Keep the active module link visible inside the legend scroll container
+  useEffect(() => {
+    if (!spyActiveId || isDraggingSliderRef.current) return;
+    const navs: HTMLElement[] = [];
+    if (!collapsed && desktopNavRef.current && desktopNavRef.current.clientHeight > 0) {
+      navs.push(desktopNavRef.current);
+    }
+    if (mobileOpen && mobileNavRef.current && mobileNavRef.current.clientHeight > 0) {
+      navs.push(mobileNavRef.current);
+    }
+    const escapedId =
+      typeof CSS !== 'undefined' && typeof CSS.escape === 'function'
+        ? CSS.escape(spyActiveId)
+        : spyActiveId.replace(/"/g, '\\"');
+    for (const navEl of navs) {
+      const activeEl = navEl.querySelector<HTMLElement>(
+        `[data-legend-item-id="${escapedId}"]`,
+      );
+      if (activeEl) {
+        activeEl.scrollIntoView({ block: 'nearest' });
+      }
+    }
+  }, [spyActiveId, collapsed, mobileOpen]);
+
+  function handleQuickSliderChange(isMobileDrawer: boolean, nextPct: number) {
+    const clamped = Math.min(100, Math.max(0, nextPct));
+    const navEl = isMobileDrawer ? mobileNavRef.current : desktopNavRef.current;
+    const setter = isMobileDrawer ? setMobileScroll : setDesktopScroll;
+    if (!navEl) return;
+    const maxScroll = Math.max(0, navEl.scrollHeight - navEl.clientHeight);
+    navEl.scrollTop = Math.round((clamped / 100) * maxScroll);
+    setter({
+      pct: maxScroll > 2 ? clamped : 0,
+      canScroll: maxScroll > 2,
+    });
+  }
+
+  function handleScrollToEdge(isMobileDrawer: boolean, edge: 'top' | 'bottom') {
+    const navEl = isMobileDrawer ? mobileNavRef.current : desktopNavRef.current;
+    if (!navEl) return;
+    const maxScroll = Math.max(0, navEl.scrollHeight - navEl.clientHeight);
+    const targetTop = edge === 'top' ? 0 : maxScroll;
+    navEl.scrollTo({ top: targetTop, behavior: 'smooth' });
+  }
+
   function handleItemClick(
     e: React.MouseEvent<HTMLAnchorElement>,
     mod: LegendModuleItem,
@@ -341,6 +457,7 @@ export function FeatureLegendSidebar({
     const viaSearch = viaSearchOverride ?? (isSearching || searchActiveStopwatchRef.current);
     searchActiveStopwatchRef.current = false;
     clickLockUntilRef.current = Date.now() + 900;
+    setOpenGroups((prev) => (prev[mod.groupId] ? prev : { ...prev, [mod.groupId]: true }));
     setSpyActiveId(mod.id);
     onSelectModule(mod, { viaSearch });
     if (mobileOpen) {
@@ -349,10 +466,11 @@ export function FeatureLegendSidebar({
   }
 
   function renderLegendBody(isMobileDrawer: boolean) {
+    const scrollMetrics = isMobileDrawer ? mobileScroll : desktopScroll;
     return (
-      <div className="flex h-full flex-col">
-        {/* Header */}
-        <div className="flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-3">
+      <div className="flex flex-1 min-h-0 flex-col">
+        {/* Fixed Header */}
+        <div className="shrink-0 flex items-center justify-between gap-2 border-b border-white/10 px-3.5 py-3">
           <div className="flex items-center gap-2 min-w-0">
             <Compass
               className="h-4 w-4 text-[var(--accent-text)] shrink-0"
@@ -394,8 +512,8 @@ export function FeatureLegendSidebar({
           )}
         </div>
 
-        {/* Filter & Sort Controls */}
-        <div className="space-y-2 border-b border-white/[0.08] px-3 py-2.5">
+        {/* Fixed Filter & Sort Controls */}
+        <div className="shrink-0 space-y-2 border-b border-white/[0.08] px-3 py-2.5">
           <div className="relative">
             <Search
               className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-500"
@@ -486,8 +604,11 @@ export function FeatureLegendSidebar({
 
         {/* Scrollable Top 5 + 5 Groups List */}
         <nav
+          ref={isMobileDrawer ? mobileNavRef : desktopNavRef}
+          onScroll={() => syncScrollMetrics(isMobileDrawer)}
+          data-testid={isMobileDrawer ? 'legend-scroll-nav-mobile' : 'legend-scroll-nav'}
           aria-label="Навигационна легенда по модули"
-          className="legend-scroll flex-1 overflow-y-auto px-2 py-2.5 space-y-2"
+          className="legend-scrollbar flex-1 min-h-0 overflow-y-auto overscroll-contain px-2 py-2.5 space-y-2"
         >
           {/* Compact Top 5 (Auto) Section */}
           {!isSearching && (
@@ -626,6 +747,7 @@ export function FeatureLegendSidebar({
                             <a
                               href={`#module-${mod.id}`}
                               data-testid={`legend-link-${mod.id}`}
+                              data-legend-item-id={mod.id}
                               aria-current={isActive ? 'location' : undefined}
                               title={
                                 personalScore > 0
@@ -676,6 +798,83 @@ export function FeatureLegendSidebar({
             })
           )}
         </nav>
+
+        {/* Fixed Quick-Jump Slider Footer */}
+        <div
+          data-testid={isMobileDrawer ? 'legend-slider-bar-mobile' : 'legend-slider-bar'}
+          className="shrink-0 border-t border-white/10 bg-[#0B101A]/95 px-2.5 py-2"
+        >
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              data-testid={
+                isMobileDrawer ? 'legend-scroll-top-btn-mobile' : 'legend-scroll-top-btn'
+              }
+              onClick={() => handleScrollToEdge(isMobileDrawer, 'top')}
+              disabled={!scrollMetrics.canScroll || scrollMetrics.pct === 0}
+              title="Към началото (Горе)"
+              aria-label="Скролни легендата до горе"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/12 bg-[#131924] text-slate-300 transition-colors hover:border-[var(--accent)] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ArrowUp className="h-3 w-3" aria-hidden="true" />
+            </button>
+
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={scrollMetrics.pct}
+              disabled={!scrollMetrics.canScroll}
+              data-testid={
+                isMobileDrawer ? 'legend-quick-slider-mobile' : 'legend-quick-slider'
+              }
+              aria-label="Бърз плъзгач за позиция в легендата"
+              title={`Бърз плъзгач (${scrollMetrics.pct}%)`}
+              onPointerDown={() => {
+                isDraggingSliderRef.current = true;
+              }}
+              onPointerUp={() => {
+                isDraggingSliderRef.current = false;
+              }}
+              onPointerCancel={() => {
+                isDraggingSliderRef.current = false;
+              }}
+              onBlur={() => {
+                isDraggingSliderRef.current = false;
+              }}
+              onChange={(e) =>
+                handleQuickSliderChange(isMobileDrawer, Number(e.target.value))
+              }
+              className="legend-quick-slider flex-1 min-w-0 cursor-pointer disabled:cursor-not-allowed disabled:opacity-40"
+            />
+
+            <button
+              type="button"
+              data-testid={
+                isMobileDrawer
+                  ? 'legend-scroll-bottom-btn-mobile'
+                  : 'legend-scroll-bottom-btn'
+              }
+              onClick={() => handleScrollToEdge(isMobileDrawer, 'bottom')}
+              disabled={!scrollMetrics.canScroll || scrollMetrics.pct === 100}
+              title="Към края (Долу)"
+              aria-label="Скролни легендата до долу"
+              className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-md border border-white/12 bg-[#131924] text-slate-300 transition-colors hover:border-[var(--accent)] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <ArrowDown className="h-3 w-3" aria-hidden="true" />
+            </button>
+
+            <span
+              data-testid={
+                isMobileDrawer ? 'legend-scroll-percent-mobile' : 'legend-scroll-percent'
+              }
+              className="w-8 shrink-0 text-right font-mono text-[10px] font-semibold tabular-nums text-slate-300"
+            >
+              {scrollMetrics.pct}%
+            </span>
+          </div>
+        </div>
       </div>
     );
   }
@@ -686,12 +885,12 @@ export function FeatureLegendSidebar({
       <aside
         aria-label="Лява легенда с функциите"
         data-testid="feature-legend-sidebar"
-        className={`hidden lg:block shrink-0 sticky top-[104px] self-start transition-[width] duration-200 ${
+        className={`hidden lg:block shrink-0 sticky top-[152px] self-start transition-[width] duration-200 ${
           collapsed ? 'w-[52px]' : 'w-[264px]'
         }`}
       >
         {collapsed ? (
-          <div className="flex flex-col items-center gap-2.5 rounded-2xl border border-white/10 bg-[#0F141F] py-3 px-1.5 max-h-[calc(100vh-7.5rem)] overflow-y-auto legend-scroll">
+          <div className="flex flex-col items-center gap-2.5 rounded-2xl border border-white/10 bg-[#0F141F] py-3 px-1.5 max-h-[calc(100vh-12.5rem)] overflow-y-auto overscroll-contain legend-scrollbar">
             <button
               type="button"
               data-testid="legend-expand-btn"
@@ -744,7 +943,7 @@ export function FeatureLegendSidebar({
             })}
           </div>
         ) : (
-          <div className="flex max-h-[calc(100vh-7.5rem)] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0F141F]">
+          <div className="flex h-[calc(100vh-12.5rem)] max-h-[calc(100vh-12.5rem)] min-h-[320px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0F141F]">
             {renderLegendBody(false)}
           </div>
         )}
@@ -764,7 +963,7 @@ export function FeatureLegendSidebar({
             onClick={onCloseMobile}
             aria-hidden="true"
           />
-          <aside className="relative z-10 flex h-full w-[min(86vw,300px)] flex-col border-r border-white/15 bg-[#0F141F] shadow-2xl">
+          <aside className="relative z-10 flex h-full min-h-0 w-[min(86vw,300px)] flex-col border-r border-white/15 bg-[#0F141F] shadow-2xl">
             {renderLegendBody(true)}
           </aside>
         </div>

@@ -112,7 +112,20 @@ import type {
 } from './types/fitness';
 import { sanitizeDecisionLogs } from './utils/decisionJournal';
 import { sanitizePersonalCodex } from './utils/energyRoiAndCodex';
-import { sanitizeLocalBrainRules } from './utils/localBrain';
+import {
+  sanitizeBrainTelemetry,
+  sanitizeLocalBrainRules,
+  sanitizeWebAutoLearnSettings,
+} from './utils/localBrain';
+import { getAllWebKnowledge, sanitizeMediaGallery } from './utils/imageVault';
+import {
+  executeBrainPrune,
+  formatBytesCompact,
+  recordStartupLoadMs,
+  resolveBrainRetentionSettings,
+  sanitizeBrainRetentionSettings,
+  shouldRunScheduledAutoPrune,
+} from './utils/storageDiagnostics';
 import {
   sanitizeDatingProfiles,
   sanitizeExternalGeminiUrl,
@@ -188,6 +201,8 @@ export default function App() {
     message: string;
     isNew: boolean;
   } | null>(null);
+  const [brainPruneNotice, setBrainPruneNotice] = useState<string | null>(null);
+  const [actualStartupLoadMs, setActualStartupLoadMs] = useState<number | null>(null);
 
   const [cloudSyncModalOpen, setCloudSyncModalOpen] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>(() => {
@@ -346,6 +361,8 @@ export default function App() {
     let active = true;
 
     async function bootstrap() {
+      const startupStartMs =
+        typeof performance !== 'undefined' ? performance.now() : Date.now();
       try {
         const { state: fetched } = await loadDiaryStateHybrid();
         if (!active) return;
@@ -397,7 +414,59 @@ export default function App() {
         if (latestPast) {
           setPastDate(latestPast);
         }
+
+        const measuredStartupMs = Math.max(
+          1,
+          Math.round(
+            (typeof performance !== 'undefined' ? performance.now() : Date.now()) -
+              startupStartMs,
+          ),
+        );
+        recordStartupLoadMs(measuredStartupMs);
+        setActualStartupLoadMs(measuredStartupMs);
         setLoaded(true);
+
+        // Background non-blocking 30-day automatic brain retention check
+        void (async () => {
+          try {
+            const currentRetention = resolveBrainRetentionSettings(
+              resolvedState.brainRetentionSettings,
+            );
+            if (!currentRetention.lastPruneDate) {
+              const initialized = {
+                ...currentRetention,
+                lastPruneDate: todayKey,
+              };
+              const updatedState: DiaryState = {
+                ...stateRef.current,
+                brainRetentionSettings: initialized,
+              };
+              stateRef.current = updatedState;
+              if (active) setState(updatedState);
+              enqueuePersist(updatedState);
+              return;
+            }
+            if (shouldRunScheduledAutoPrune(currentRetention, todayKey)) {
+              const webItems = await getAllWebKnowledge();
+              if (!active) return;
+              const pruneRes = await executeBrainPrune(webItems, currentRetention);
+              const updatedState: DiaryState = {
+                ...stateRef.current,
+                brainRetentionSettings: pruneRes.nextSettings,
+              };
+              stateRef.current = updatedState;
+              if (active) setState(updatedState);
+              enqueuePersist(updatedState);
+              if (active && pruneRes.removedCount > 0) {
+                setBrainPruneNotice(
+                  `Автоматично 30-дневно почистване на мозъка: изтрити ${pruneRes.removedCount} неизползвани теми, освободени ${formatBytesCompact(pruneRes.freedBytes)} (~${pruneRes.savedLoadMs} ms по-бързо зареждане).`,
+                );
+              }
+            }
+          } catch {
+            // Never block app startup on retention maintenance failure
+          }
+        })();
 
         // Background non-blocking check for a newer GitHub Gist version on startup
         const gistCfg = loadGistConfig();
@@ -1815,6 +1884,62 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSaveBrainTelemetry(nextTelemetry: DiaryState['brainTelemetry']) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeBrainTelemetry(nextTelemetry);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { brainTelemetry: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.brainTelemetry;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveMediaGallery(nextGallery: DiaryState['mediaGallery']) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeMediaGallery(nextGallery ?? []);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { mediaGallery: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.mediaGallery;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveWebAutoLearnSettings(
+    nextSettings: DiaryState['webAutoLearnSettings'],
+  ) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeWebAutoLearnSettings(nextSettings);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { webAutoLearnSettings: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.webAutoLearnSettings;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveBrainRetentionSettings(
+    nextSettings: DiaryState['brainRetentionSettings'],
+  ) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeBrainRetentionSettings(nextSettings);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { brainRetentionSettings: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.brainRetentionSettings;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
   async function handleSaveCoachProtocol(protocol: SavedCoachProtocol) {
     const prevState = stateRef.current;
     const merged = [
@@ -2024,6 +2149,26 @@ export default function App() {
               onClick={() => setHevyAutoSyncNotice(null)}
               aria-label="Затвори известието за Hevy синхронизация"
               className="rounded-md px-2 py-0.5 text-[11px] font-medium text-emerald-200/80 transition-colors hover:bg-emerald-500/20 hover:text-white whitespace-nowrap shrink-0"
+            >
+              Затвори
+            </button>
+          </div>
+        </div>
+      )}
+
+      {brainPruneNotice && (
+        <div
+          role="status"
+          data-testid="brain-auto-prune-banner"
+          className="border-b border-sky-500/45 bg-sky-950/55 px-4 py-2.5 text-xs text-sky-100"
+        >
+          <div className="mx-auto flex max-w-[1280px] items-center justify-between gap-3 sm:px-2">
+            <span className="font-semibold text-sky-200">{brainPruneNotice}</span>
+            <button
+              type="button"
+              onClick={() => setBrainPruneNotice(null)}
+              aria-label="Затвори известието за автоматично почистване"
+              className="rounded-md px-2 py-0.5 text-[11px] font-medium text-sky-200/80 transition-colors hover:bg-sky-500/20 hover:text-white whitespace-nowrap shrink-0"
             >
               Затвори
             </button>
@@ -2378,6 +2523,12 @@ export default function App() {
               savedProtocols={state.savedCoachProtocols ?? []}
               datingProfiles={state.datingProfiles ?? []}
               localBrainRules={state.localBrainRules ?? []}
+              brainTelemetry={state.brainTelemetry}
+              mediaGallery={state.mediaGallery ?? []}
+              webAutoLearnSettings={state.webAutoLearnSettings}
+              brainRetentionSettings={state.brainRetentionSettings}
+              diaryState={state}
+              actualStartupLoadMs={actualStartupLoadMs}
               onSaveGeminiApiKey={handleSaveGeminiApiKey}
               onSaveExternalGeminiFitnessUrl={handleSaveExternalGeminiFitnessUrl}
               onSaveProtocol={handleSaveCoachProtocol}
@@ -2385,6 +2536,10 @@ export default function App() {
               onSaveDatingProfile={handleSaveDatingProfile}
               onDeleteDatingProfile={handleDeleteDatingProfile}
               onSaveLocalBrainRules={handleSaveLocalBrainRules}
+              onSaveBrainTelemetry={handleSaveBrainTelemetry}
+              onSaveMediaGallery={handleSaveMediaGallery}
+              onSaveWebAutoLearnSettings={handleSaveWebAutoLearnSettings}
+              onSaveBrainRetentionSettings={handleSaveBrainRetentionSettings}
               uiAdaptation={uiAdaptation}
               onUpdateUiAdaptation={handleUpdateUiAdaptation}
               onResetUiAdaptation={handleResetUiAdaptation}

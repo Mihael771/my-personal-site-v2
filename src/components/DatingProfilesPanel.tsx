@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Camera,
   Check,
   ChevronDown,
   ChevronUp,
@@ -8,6 +9,7 @@ import {
   ExternalLink,
   Eye,
   EyeOff,
+  FileText,
   Flag,
   Link2,
   Lock,
@@ -53,6 +55,15 @@ import {
   sanitizeExternalGeminiUrl,
   type ExternalGeminiPacketMode,
 } from '../utils/liveAiCoach';
+import { compressImageFile, saveImageToVault } from '../utils/imageVault';
+
+export interface DatingAttachedImage {
+  imageId: string;
+  base64: string;
+  mimeType: string;
+  dataUrl: string;
+  sizeKb: number;
+}
 
 export interface DatingProfilesPanelProps {
   profiles: DatingProfile[];
@@ -60,6 +71,9 @@ export interface DatingProfilesPanelProps {
   onSaveProfile: (profile: DatingProfile) => Promise<void>;
   onDeleteProfile: (profileId: string) => Promise<void>;
   expandFlagsRadarSeq?: number;
+  onOpenLightbox?: (src: string, caption?: string) => void;
+  onSendImagesToCoach?: (imgs: DatingAttachedImage[], draftText: string) => void;
+  onOpenGeminiChatImport?: (profileId?: string) => void;
 }
 
 const STAGE_OPTIONS = [
@@ -108,6 +122,9 @@ export function DatingProfilesPanel({
   onSaveProfile,
   onDeleteProfile,
   expandFlagsRadarSeq = 0,
+  onOpenLightbox,
+  onSendImagesToCoach,
+  onOpenGeminiChatImport,
 }: DatingProfilesPanelProps) {
   const [selectedId, setSelectedId] = useState<string | null>(
     () => profiles[0]?.id ?? null,
@@ -140,6 +157,12 @@ export function DatingProfilesPanel({
   const [packetMode, setPacketMode] = useState<ExternalGeminiPacketMode>('update');
   const [requestSyncSummary, setRequestSyncSummary] = useState(true);
   const [bridgeToast, setBridgeToast] = useState<string | null>(null);
+
+  // Image attachments (1-4 screenshots/photos, stored locally in IndexedDB)
+  const [attachedImages, setAttachedImages] = useState<DatingAttachedImage[]>([]);
+  const [imageDragOver, setImageDragOver] = useState(false);
+  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
+  const imageInputRef = useRef<HTMLInputElement | null>(null);
 
   // Paste summary from Gemini into profile memory
   const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
@@ -328,6 +351,78 @@ export function DatingProfilesPanel({
     }
   }
 
+  async function handleAttachImageFiles(files: FileList | File[]) {
+    const fileArray = Array.from(files).filter((f) =>
+      f.type.startsWith('image/'),
+    );
+    if (fileArray.length === 0) return;
+
+    const remainingSlots = Math.max(0, 4 - attachedImages.length);
+    if (remainingSlots === 0) {
+      setImageUploadError('Можеш да прикачиш до 4 снимки едновременно.');
+      return;
+    }
+
+    setImageUploadError(null);
+    const toProcess = fileArray.slice(0, remainingSlots);
+    const added: DatingAttachedImage[] = [];
+
+    for (const file of toProcess) {
+      try {
+        const compressed = await compressImageFile(file);
+        const saved = await saveImageToVault({
+          base64: compressed.base64,
+          mimeType: compressed.mimeType,
+          width: compressed.width,
+          height: compressed.height,
+          sizeKb: compressed.sizeKb,
+          label: 'Лично / Отношения',
+        });
+        added.push({
+          imageId: saved.id,
+          base64: compressed.base64,
+          mimeType: compressed.mimeType,
+          dataUrl: `data:${compressed.mimeType};base64,${compressed.base64}`,
+          sizeKb: compressed.sizeKb,
+        });
+      } catch {
+        setImageUploadError('Грешка при обработката на снимката.');
+      }
+    }
+
+    if (added.length > 0) {
+      setAttachedImages((prev) => [...prev, ...added].slice(0, 4));
+    }
+  }
+
+  function handleSituationPaste(e: React.ClipboardEvent<HTMLTextAreaElement>) {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    const pastedImages: File[] = [];
+    for (let i = 0; i < items.length; i += 1) {
+      const item = items[i];
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) pastedImages.push(file);
+      }
+    }
+    if (pastedImages.length > 0) {
+      e.preventDefault();
+      void handleAttachImageFiles(pastedImages);
+    }
+  }
+
+  function handleSendAttachedToCoach() {
+    if (!activeProfile || !onSendImagesToCoach || attachedImages.length === 0) {
+      return;
+    }
+    const baseText = situationDraft.trim()
+      ? `Профил „${activeProfile.name}“ (${activeProfile.stage}): ${situationDraft.trim()}`
+      : `Профил „${activeProfile.name}“ (${activeProfile.stage}): Анализирай прикачения скрийншот/снимка и дай конкретен отговор и оценка на динамиката.`;
+    onSendImagesToCoach(attachedImages, baseText);
+    setAttachedImages([]);
+  }
+
   async function handleOpenInExternalGemini() {
     if (!activeProfile) return;
     const effectiveProfile: DatingProfile = {
@@ -356,17 +451,15 @@ export function DatingProfilesPanel({
     window.open(targetUrl, '_blank', 'noopener,noreferrer');
     await copyPromise;
 
-    setBridgeToast(
-      'Контекстът е копиран! Натисни Ctrl + V в отворения Gemini чат.',
-    );
+    const toastMessage =
+      attachedImages.length > 0
+        ? 'Промптът е копиран — натисни Ctrl+V в Gemini Pro, за да добавиш и снимката.'
+        : 'Контекстът е копиран! Натисни Ctrl + V в отворения Gemini чат.';
+
+    setBridgeToast(toastMessage);
     window.setTimeout(() => {
-      setBridgeToast((prev) =>
-        prev ===
-        'Контекстът е копиран! Натисни Ctrl + V в отворения Gemini чат.'
-          ? null
-          : prev,
-      );
-    }, 5500);
+      setBridgeToast((prev) => (prev === toastMessage ? null : prev));
+    }, 6000);
   }
 
   async function handleOpenPasteSummary() {
@@ -682,6 +775,17 @@ export function DatingProfilesPanel({
                 личния ѝ Gemini Pro чат (0 API) и да пазиш контекст в{' '}
                 <code className="font-mono text-slate-300">database.json</code>.
               </p>
+              {onOpenGeminiChatImport && (
+                <button
+                  type="button"
+                  data-testid="dating-empty-gemini-import-btn"
+                  onClick={() => onOpenGeminiChatImport(undefined)}
+                  className="mt-3 inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition-colors hover:border-amber-300/60 hover:bg-amber-500/25 hover:text-white whitespace-nowrap"
+                >
+                  <FileText className="h-3.5 w-3.5 text-amber-300 shrink-0" aria-hidden="true" />
+                  <span>Импортирай чат от Gemini (.txt / текст)</span>
+                </button>
+              )}
             </div>
           ) : (
             <div className="mt-3 space-y-1.5">
@@ -833,18 +937,35 @@ export function DatingProfilesPanel({
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  data-testid="dating-paste-summary-toggle"
-                  onClick={() => void handleOpenPasteSummary()}
-                  className="inline-flex min-h-[36px] self-start sm:self-auto items-center gap-1.5 rounded-lg border border-white/15 bg-[#131924] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-emerald-400/60 hover:text-white whitespace-nowrap shrink-0"
-                >
-                  <ClipboardPaste
-                    className="h-3.5 w-3.5 text-emerald-400 shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span>Постави резюме от Gemini в паметта</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+                  {onOpenGeminiChatImport && (
+                    <button
+                      type="button"
+                      data-testid="dating-open-gemini-import-btn"
+                      onClick={() => onOpenGeminiChatImport(activeProfile.id)}
+                      className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-amber-400/40 bg-amber-500/15 px-3 py-1.5 text-xs font-semibold text-amber-100 transition-colors hover:border-amber-300/60 hover:bg-amber-500/25 hover:text-white whitespace-nowrap shrink-0"
+                    >
+                      <FileText
+                        className="h-3.5 w-3.5 text-amber-300 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>Импортирай чат от Gemini (.txt / текст)</span>
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    data-testid="dating-paste-summary-toggle"
+                    onClick={() => void handleOpenPasteSummary()}
+                    className="inline-flex min-h-[36px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#131924] px-3 py-1.5 text-xs font-semibold text-slate-200 transition-colors hover:border-emerald-400/60 hover:text-white whitespace-nowrap shrink-0"
+                  >
+                    <ClipboardPaste
+                      className="h-3.5 w-3.5 text-emerald-400 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>Постави резюме от Gemini в паметта</span>
+                  </button>
+                </div>
               </div>
 
               {/* Inline форма за поставяне на резюме от Gemini обратно в паметта */}
@@ -899,21 +1020,132 @@ export function DatingProfilesPanel({
                 </p>
               )}
 
-              {/* Поле за текуща ситуация / въпрос */}
-              <div className="mt-4 space-y-3">
+              {/* Поле за текуща ситуация / въпрос + снимки (📷 / Drag & Drop / Ctrl+V) */}
+              <div
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  setImageDragOver(true);
+                }}
+                onDragLeave={() => setImageDragOver(false)}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  setImageDragOver(false);
+                  if (e.dataTransfer?.files?.length) {
+                    void handleAttachImageFiles(e.dataTransfer.files);
+                  }
+                }}
+                className={`mt-4 space-y-3 rounded-xl transition-colors ${
+                  imageDragOver
+                    ? 'ring-2 ring-emerald-400/70 bg-emerald-950/20 p-2'
+                    : ''
+                }`}
+              >
+                <input
+                  ref={imageInputRef}
+                  type="file"
+                  accept="image/*"
+                  multiple
+                  className="hidden"
+                  data-testid="dating-image-file-input"
+                  onChange={(e) => {
+                    if (e.target.files?.length) {
+                      void handleAttachImageFiles(e.target.files);
+                    }
+                    e.target.value = '';
+                  }}
+                />
+
+                {attachedImages.length > 0 && (
+                  <div
+                    data-testid="dating-attached-thumbnails"
+                    className="flex flex-wrap items-center gap-2 rounded-xl border border-white/10 bg-[#131924] p-2.5"
+                  >
+                    {attachedImages.map((img, idx) => (
+                      <div
+                        key={img.imageId}
+                        className="relative h-16 w-16 overflow-hidden rounded-lg border border-white/15 bg-black/40"
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onOpenLightbox?.(
+                              img.dataUrl,
+                              `Скрийншот ${idx + 1} · ${activeProfile.name}`,
+                            )
+                          }
+                          aria-label={`Преглед на прикачена снимка ${idx + 1}`}
+                          className="h-full w-full"
+                        >
+                          <img
+                            src={img.dataUrl}
+                            alt={`Прикачена снимка ${idx + 1}`}
+                            className="h-full w-full object-cover"
+                          />
+                        </button>
+                        <button
+                          type="button"
+                          data-testid={`dating-remove-image-${idx}`}
+                          onClick={() =>
+                            setAttachedImages((prev) =>
+                              prev.filter((item) => item.imageId !== img.imageId),
+                            )
+                          }
+                          aria-label="Премахни снимката"
+                          className="absolute right-0.5 top-0.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-black/80 text-white hover:bg-rose-600"
+                        >
+                          <X className="h-3 w-3" aria-hidden="true" />
+                        </button>
+                      </div>
+                    ))}
+                    <div className="ml-auto flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] text-slate-400">
+                        {attachedImages.length}/4 снимки
+                      </span>
+                      {onSendImagesToCoach && (
+                        <button
+                          type="button"
+                          data-testid="dating-analyze-screenshot-coach-btn"
+                          onClick={handleSendAttachedToCoach}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/25 hover:text-white whitespace-nowrap"
+                        >
+                          <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Анализирай с AI Коуча</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {imageUploadError && (
+                  <p className="text-xs text-rose-300">{imageUploadError}</p>
+                )}
+
                 <textarea
                   rows={3}
                   data-testid="dating-situation-input"
                   value={situationDraft}
                   onChange={(e) => setSituationDraft(e.target.value)}
-                  placeholder={`Опиши ситуацията, полученото съобщение или въпроса за ${activeProfile.name}…`}
+                  onPaste={handleSituationPaste}
+                  placeholder={`Опиши ситуацията, полученото съобщение или постави скрийншот с Ctrl+V за ${activeProfile.name}…`}
                   aria-label="Ситуация или въпрос за профила"
                   className="w-full resize-y rounded-xl border border-white/12 bg-[#131924] px-3.5 py-2.5 text-sm text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
                 />
 
-                {/* Контроли за 0 API мост: превключвател + отметка + главен бутон */}
+                {/* Контроли за 0 API мост: снимка + превключвател + отметка + главен бутон */}
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      data-testid="dating-attach-image-btn"
+                      onClick={() => imageInputRef.current?.click()}
+                      disabled={attachedImages.length >= 4}
+                      title="Прикачи скрийншот или снимка (или Ctrl+V / Drag & Drop)"
+                      className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#131924] px-2.5 text-xs font-semibold text-slate-200 transition-colors hover:border-emerald-400/50 hover:text-white disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <Camera className="h-3.5 w-3.5 text-emerald-300 shrink-0" aria-hidden="true" />
+                      <span>Снимка ({attachedImages.length}/4)</span>
+                    </button>
+
                     <div
                       role="group"
                       aria-label="Обем на контекста за Gemini Pro"

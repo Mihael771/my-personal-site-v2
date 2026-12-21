@@ -45,9 +45,15 @@ import {
   sanitizeSavedCoachProtocols,
 } from './liveAiCoach';
 import { sanitizePersonalCodex } from './energyRoiAndCodex';
-import { sanitizeLocalBrainRules } from './localBrain';
+import {
+  sanitizeBrainTelemetry,
+  sanitizeLocalBrainRules,
+  sanitizeWebAutoLearnSettings,
+} from './localBrain';
+import { sanitizeMediaGallery } from './imageVault';
 import { sanitizePersonalWins } from './personalMomentumEngine';
 import { sanitizeUiAdaptation } from './adaptiveUiEngine';
+import { sanitizeBrainRetentionSettings } from './storageDiagnostics';
 
 export const MUSCLE_GROUPS: MuscleDefinition[] = [
   {
@@ -2232,6 +2238,12 @@ export function parseDiaryPayload(rawText: string): {
     const decisionLogs = sanitizeDecisionLogs(candidate.decisionLogs);
     const personalCodex = sanitizePersonalCodex(candidate.personalCodex);
     const localBrainRules = sanitizeLocalBrainRules(candidate.localBrainRules);
+    const brainTelemetry = sanitizeBrainTelemetry(candidate.brainTelemetry);
+    const mediaGallery = sanitizeMediaGallery(candidate.mediaGallery);
+    const webAutoLearnSettings = sanitizeWebAutoLearnSettings(candidate.webAutoLearnSettings);
+    const brainRetentionSettings = sanitizeBrainRetentionSettings(
+      candidate.brainRetentionSettings,
+    );
     const uiAdaptation = sanitizeUiAdaptation(candidate.uiAdaptation);
 
     return {
@@ -2263,6 +2275,10 @@ export function parseDiaryPayload(rawText: string): {
         ...(decisionLogs !== undefined ? { decisionLogs } : {}),
         ...(personalCodex !== undefined ? { personalCodex } : {}),
         ...(localBrainRules !== undefined ? { localBrainRules } : {}),
+        ...(brainTelemetry !== undefined ? { brainTelemetry } : {}),
+        ...(mediaGallery !== undefined ? { mediaGallery } : {}),
+        ...(webAutoLearnSettings !== undefined ? { webAutoLearnSettings } : {}),
+        ...(brainRetentionSettings !== undefined ? { brainRetentionSettings } : {}),
         ...(uiAdaptation !== undefined ? { uiAdaptation } : {}),
       },
     };

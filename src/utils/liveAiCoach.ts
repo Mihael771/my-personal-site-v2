@@ -6,11 +6,14 @@ import {
   DatingProfile,
   DatingProfileInteraction,
   DatingProfileNote,
+  ExpertDomain,
+  ExpertDomainSelection,
   HevyWorkout,
   LiveAiCoachMode,
   LiveAiCoachSource,
   LocalBrainRule,
   SavedCoachProtocol,
+  WebKnowledgeItem,
 } from '../types/fitness';
 import { computeReciprocitySummary } from './datingReciprocity';
 import { sanitizeFlagsTracker } from './datingFlags';
@@ -19,14 +22,34 @@ import {
   computeVascularPotentialToday,
 } from './prostateVascular';
 import {
+  extractLocalKeywords,
   formatLocalMemoryContextBlock,
   retrieveRelevantLocalMemory,
+  retrieveRelevantRules,
 } from './localBrain';
+import { buildExpertDomainSystemPrompt } from './expertDomains';
+import { formatWebKnowledgeContextBlock } from './freeWebResearcher';
 
 export interface LiveAiCoachHistoryMessage {
   role: 'user' | 'model' | 'assistant';
   text?: string;
   content?: string;
+}
+
+export interface LiveAiCoachInlineImage {
+  base64: string;
+  mimeType: string;
+}
+
+export interface GeminiMentorLesson {
+  domain: ExpertDomain;
+  topic: string;
+  title: string;
+  summary: string;
+  detailedNotes?: string;
+  keyTakeaways?: string[];
+  keywords: string[];
+  isPersonalRule: boolean;
 }
 
 export interface AskLiveAiCoachParams {
@@ -37,6 +60,11 @@ export interface AskLiveAiCoachParams {
   dailyLogs?: DailyBiometricLog[];
   hevyWorkouts?: HevyWorkout[];
   localBrainRules?: LocalBrainRule[];
+  webKnowledge?: WebKnowledgeItem[];
+  expertDomain?: ExpertDomainSelection;
+  images?: LiveAiCoachInlineImage[];
+  mentorMode?: boolean;
+  confidenceScore?: number;
   includeBiometricContext?: boolean;
   signal?: AbortSignal;
 }
@@ -47,6 +75,12 @@ export interface AskLiveAiCoachResult {
   contextSummary: string;
   searchQueries?: string[];
   usedRuleIds?: string[];
+  usedWebKnowledgeIds?: string[];
+  detectedDomain?: ExpertDomain;
+  mentorConsulted?: boolean;
+  confidenceScore?: number;
+  learnedLessons?: GeminiMentorLesson[];
+  modelUsed?: string;
 }
 
 interface GeminiGroundingChunk {
@@ -88,6 +122,7 @@ interface GeminiGenerateContentResponse {
 
 export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
+const GEMINI_SECONDARY_FALLBACK_MODEL = 'gemini-2.5-flash';
 const GEMINI_API_BASE_URL =
   'https://generativelanguage.googleapis.com/v1beta/models';
 
@@ -1103,11 +1138,140 @@ async function postGenerateContent(
   };
 }
 
+const GEMINI_MENTOR_OPEN_TAG = '[[GEMINI_LEARNED_JSON]]';
+const GEMINI_MENTOR_CLOSE_TAG = '[[/GEMINI_LEARNED_JSON]]';
+
+const GEMINI_MENTOR_DISTILLATION_INSTRUCTION = [
+  'РЕЖИМ „GEMINI МЕНТОР & ДИСТИЛАЦИЯ“:',
+  'Локалната база знания има ниска увереност за този въпрос. Дай максимално прецизен, практичен и научно обоснован отговор на български.',
+  'СЛЕД основния си отговор добави на нов ред следния машинно четим блок с 1 до 5 най-ценни, детайлни научни или лични урока (валиден JSON масив, без markdown ограждения):',
+  `${GEMINI_MENTOR_OPEN_TAG} [{"domain":"sport|health|sexology_love","topic":"кратка тема","title":"кратко заглавие","summary":"конкретен научен/практически извод с числа, механизми и дози до 600 знака","detailedNotes":"разширено обяснение с протокол до 1500 знака","keyTakeaways":["конкретна стъпка или доза 1","конкретен извод 2"],"keywords":["ключова1","ключова2"],"isPersonalRule":false}] ${GEMINI_MENTOR_CLOSE_TAG}`,
+  'Постави "isPersonalRule": true само ако урокът е специфично лично правило за потребителя; иначе false.',
+].join('\n');
+
+const VALID_MENTOR_DOMAINS = new Set<ExpertDomain>(['sport', 'health', 'sexology_love']);
+
 /**
- * Calls Gemini v1beta with chained fallback on HTTP 429/400:
- * 1) gemini-3.5-flash-lite with Google Search grounding (`tools: [{ google_search: {} }]`)
- * 2) gemini-3.5-flash-lite without `tools` (if Attempt 1 returns 429 or 400)
- * 3) gemini-2.5-flash-lite without `tools` (if Attempt 2 also returns 429)
+ * Safely parses & strips [[GEMINI_LEARNED_JSON]]...[[/GEMINI_LEARNED_JSON]] from a Gemini reply.
+ * Supports up to 5 detailed lessons per reply (summary up to 600 chars + detailedNotes + keyTakeaways).
+ */
+export function parseGeminiMentorResponse(
+  rawText: string,
+  fallbackDomain: ExpertDomain = 'health',
+): { cleanAnswer: string; learnedLessons: GeminiMentorLesson[] } {
+  const openIdx = rawText.indexOf(GEMINI_MENTOR_OPEN_TAG);
+  if (openIdx < 0) {
+    return { cleanAnswer: rawText.trim(), learnedLessons: [] };
+  }
+
+  const closeIdx = rawText.indexOf(GEMINI_MENTOR_CLOSE_TAG, openIdx + GEMINI_MENTOR_OPEN_TAG.length);
+  const jsonSlice =
+    closeIdx >= 0
+      ? rawText.slice(openIdx + GEMINI_MENTOR_OPEN_TAG.length, closeIdx).trim()
+      : rawText.slice(openIdx + GEMINI_MENTOR_OPEN_TAG.length).trim();
+
+  const beforeTag = rawText.slice(0, openIdx).trim();
+  const afterTag =
+    closeIdx >= 0 ? rawText.slice(closeIdx + GEMINI_MENTOR_CLOSE_TAG.length).trim() : '';
+  const cleanAnswer = [beforeTag, afterTag].filter(Boolean).join('\n\n').trim();
+
+  const learnedLessons: GeminiMentorLesson[] = [];
+  try {
+    const cleanedJson = jsonSlice
+      .replace(/^```(?:json)?/i, '')
+      .replace(/```$/i, '')
+      .trim();
+    const parsed = JSON.parse(cleanedJson) as unknown;
+    const arr = Array.isArray(parsed)
+      ? parsed
+      : parsed &&
+          typeof parsed === 'object' &&
+          Array.isArray((parsed as { lessons?: unknown }).lessons)
+        ? (parsed as { lessons: unknown[] }).lessons
+        : [parsed];
+
+    for (const item of arr) {
+      if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+      const obj = item as Record<string, unknown>;
+      const title = typeof obj.title === 'string' ? obj.title.trim().slice(0, 180) : '';
+      const summary = typeof obj.summary === 'string' ? obj.summary.trim().slice(0, 600) : '';
+      if (!title || !summary) continue;
+
+      const rawDomain = typeof obj.domain === 'string' ? obj.domain.trim() : '';
+      const domain: ExpertDomain = VALID_MENTOR_DOMAINS.has(rawDomain as ExpertDomain)
+        ? (rawDomain as ExpertDomain)
+        : fallbackDomain;
+      const topic =
+        typeof obj.topic === 'string' && obj.topic.trim()
+          ? obj.topic.trim().slice(0, 100)
+          : title.slice(0, 80);
+      const detailedNotes =
+        typeof obj.detailedNotes === 'string' && obj.detailedNotes.trim()
+          ? obj.detailedNotes.trim().slice(0, 1500)
+          : undefined;
+      const keyTakeaways = Array.isArray(obj.keyTakeaways)
+        ? Array.from(
+            new Set(
+              obj.keyTakeaways
+                .filter((t): t is string => typeof t === 'string')
+                .map((t) => t.trim().slice(0, 260))
+                .filter(Boolean),
+            ),
+          ).slice(0, 5)
+        : undefined;
+      const rawKeywords = Array.isArray(obj.keywords)
+        ? obj.keywords
+            .filter((k): k is string => typeof k === 'string')
+            .map((k) => k.trim().toLowerCase().slice(0, 32))
+            .filter(Boolean)
+        : [];
+      const keywords =
+        rawKeywords.length > 0
+          ? Array.from(new Set(rawKeywords)).slice(0, 14)
+          : extractLocalKeywords(`${topic} ${title} ${summary}`);
+      const isPersonalRule = obj.isPersonalRule === true || obj.isPersonal === true;
+
+      learnedLessons.push({
+        domain,
+        topic,
+        title,
+        summary,
+        ...(detailedNotes ? { detailedNotes } : {}),
+        ...(keyTakeaways && keyTakeaways.length > 0 ? { keyTakeaways } : {}),
+        keywords,
+        isPersonalRule,
+      });
+      if (learnedLessons.length >= 5) break;
+    }
+  } catch {
+    // Malformed JSON from model never breaks the chat response
+  }
+
+  return {
+    cleanAnswer: cleanAnswer || rawText.replace(GEMINI_MENTOR_OPEN_TAG, '').replace(GEMINI_MENTOR_CLOSE_TAG, '').trim(),
+    learnedLessons,
+  };
+}
+
+function isRetryableFallbackAttempt(attempt: GeminiHttpAttempt): boolean {
+  return (
+    isRateLimitAttempt(attempt) ||
+    attempt.status === 503 ||
+    attempt.status === 502 ||
+    attempt.status === 500 ||
+    attempt.status === 504 ||
+    (attempt.status === 400 && !isApiKeyErrorAttempt(attempt)) ||
+    attempt.status === 404
+  );
+}
+
+/**
+ * Calls Gemini v1beta (100% Free-Tier compatible — NO paid `google_search` tool)
+ * with resilient automatic fallback on HTTP 503/502/500/429/400 across:
+ * 1) gemini-3.5-flash-lite
+ * 2) gemini-2.5-flash-lite
+ * 3) gemini-2.5-flash
+ * Supports multimodal inline images, expert domains, IndexedDB scientific context, and Gemini Mentor distillation.
  */
 export async function askLiveAiCoach({
   apiKey,
@@ -1117,6 +1281,11 @@ export async function askLiveAiCoach({
   dailyLogs = [],
   hevyWorkouts = [],
   localBrainRules = [],
+  webKnowledge = [],
+  expertDomain = 'auto',
+  images = [],
+  mentorMode = false,
+  confidenceScore,
   includeBiometricContext = true,
   signal,
 }: AskLiveAiCoachParams): Promise<AskLiveAiCoachResult> {
@@ -1126,32 +1295,60 @@ export async function askLiveAiCoach({
   }
 
   const cleanQuestion = question.trim();
-  if (!cleanQuestion) {
-    throw new Error('Въведи въпрос за AI треньора.');
+  const validImages = (images ?? [])
+    .filter((img) => Boolean(img && typeof img.base64 === 'string' && img.base64.trim()))
+    .slice(0, 4);
+
+  if (!cleanQuestion && validImages.length === 0) {
+    throw new Error('Въведи въпрос или прикачи снимка за AI треньора.');
   }
+
+  const effectiveQuestion =
+    cleanQuestion ||
+    'Анализирай прикачената снимка обективно и дай конкретни, практични препоръки.';
 
   const contextSummary = includeBiometricContext
     ? buildUserBiometricContext(dailyLogs, hevyWorkouts)
     : '';
-  const relevantLocalRules = retrieveRelevantLocalMemory(
-    cleanQuestion,
+
+  const domainSpec = buildExpertDomainSystemPrompt(
+    expertDomain,
+    effectiveQuestion,
+    validImages.length > 0,
+  );
+
+  const relevantLocalRules = retrieveRelevantRules(
+    effectiveQuestion,
+    expertDomain === 'auto' ? domainSpec.primaryDomain : expertDomain,
     localBrainRules,
-    6,
-    mode
+    12,
   );
   const localMemoryBlock = formatLocalMemoryContextBlock(relevantLocalRules);
+  const webKnowledgeBlock = formatWebKnowledgeContextBlock(webKnowledge.slice(0, 10));
   const rolePrompt = MODE_SYSTEM_PROMPTS[mode] ?? MODE_SYSTEM_PROMPTS.training;
 
-  const systemPromptSections = [rolePrompt, '', SHARED_COACH_RULES];
+  const systemPromptSections = [
+    rolePrompt,
+    '',
+    domainSpec.promptBlock,
+    '',
+    SHARED_COACH_RULES,
+  ];
   if (localMemoryBlock) {
     systemPromptSections.push('', localMemoryBlock);
+  }
+  if (webKnowledgeBlock) {
+    systemPromptSections.push('', webKnowledgeBlock);
   }
   if (includeBiometricContext && contextSummary) {
     systemPromptSections.push(
       '',
       'РЕАЛНИ ДАННИ НА ПОТРЕБИТЕЛЯ (използвай ги автоматично, когато са релевантни):',
-      contextSummary
+      contextSummary,
     );
+  }
+  if (mentorMode) {
+    systemPromptSections.push('', GEMINI_MENTOR_DISTILLATION_INSTRUCTION);
   }
   const fullSystemPrompt = systemPromptSections.join('\n');
 
@@ -1164,6 +1361,19 @@ export async function askLiveAiCoach({
     })
     .filter((msg) => msg.text.length > 0);
 
+  const userParts: Array<
+    { text: string } | { inlineData: { mimeType: string; data: string } }
+  > = [{ text: effectiveQuestion }];
+
+  for (const img of validImages) {
+    userParts.push({
+      inlineData: {
+        mimeType: img.mimeType || 'image/jpeg',
+        data: img.base64,
+      },
+    });
+  }
+
   const contents = [
     ...sanitizedHistory.map((msg) => ({
       role: msg.role,
@@ -1171,10 +1381,11 @@ export async function askLiveAiCoach({
     })),
     {
       role: 'user' as const,
-      parts: [{ text: cleanQuestion }],
+      parts: userParts,
     },
   ];
 
+  // Free-tier compatible payload (strictly NO `tools: [{ google_search: {} }]`)
   const baseRequestBody = {
     system_instruction: {
       parts: [{ text: fullSystemPrompt }],
@@ -1182,48 +1393,27 @@ export async function askLiveAiCoach({
     contents,
   };
 
-  const attempts: GeminiHttpAttempt[] = [];
-
-  // Attempt 1: gemini-3.5-flash-lite with Google Search grounding
-  let attempt = await postGenerateContent(
+  const fallbackModels = [
     GEMINI_MODEL,
-    cleanApiKey,
-    {
-      ...baseRequestBody,
-      tools: [{ google_search: {} }],
-    },
-    signal
-  );
-  attempts.push(attempt);
+    GEMINI_FALLBACK_MODEL,
+    GEMINI_SECONDARY_FALLBACK_MODEL,
+  ];
+  const attempts: GeminiHttpAttempt[] = [];
+  let attempt: GeminiHttpAttempt | null = null;
+  let modelUsed = GEMINI_MODEL;
 
-  // Attempt 2: if Attempt 1 returns 429 or 400 (excluding invalid API key),
-  // retry gemini-3.5-flash-lite WITHOUT `tools`.
-  if (
-    !attempt.ok &&
-    (isRateLimitAttempt(attempt) ||
-      (attempt.status === 400 && !isApiKeyErrorAttempt(attempt)))
-  ) {
-    attempt = await postGenerateContent(
-      GEMINI_MODEL,
-      cleanApiKey,
-      baseRequestBody,
-      signal
-    );
+  for (let i = 0; i < fallbackModels.length; i += 1) {
+    const modelName = fallbackModels[i];
+    modelUsed = modelName;
+    attempt = await postGenerateContent(modelName, cleanApiKey, baseRequestBody, signal);
     attempts.push(attempt);
 
-    // Attempt 3: if Attempt 2 also returns 429, fallback to gemini-2.5-flash-lite WITHOUT `tools`.
-    if (!attempt.ok && isRateLimitAttempt(attempt)) {
-      attempt = await postGenerateContent(
-        GEMINI_FALLBACK_MODEL,
-        cleanApiKey,
-        baseRequestBody,
-        signal
-      );
-      attempts.push(attempt);
-    }
+    if (attempt.ok) break;
+    if (!isRetryableFallbackAttempt(attempt)) break;
   }
 
-  if (!attempt.ok) {
+  if (!attempt || !attempt.ok) {
+    const lastAttempt = attempt ?? attempts[attempts.length - 1];
     const allAttemptsRateLimited =
       attempts.length > 0 && attempts.every((item) => isRateLimitAttempt(item));
 
@@ -1241,19 +1431,21 @@ export async function askLiveAiCoach({
     }
 
     const apiStatus =
-      attempt.data?.error?.status?.trim() ||
-      attempt.statusText?.trim() ||
+      lastAttempt?.data?.error?.status?.trim() ||
+      lastAttempt?.statusText?.trim() ||
       undefined;
-    const serverMessage = extractServerErrorMessage(
-      attempt.data,
-      attempt.rawText,
-      attempt.statusText
-    );
+    const serverMessage = lastAttempt
+      ? extractServerErrorMessage(
+          lastAttempt.data,
+          lastAttempt.rawText,
+          lastAttempt.statusText,
+        )
+      : 'Няма отговор от Gemini API.';
     throw new GeminiApiError({
-      httpStatus: attempt.status,
+      httpStatus: lastAttempt?.status,
       apiStatus,
       serverMessage,
-      retryAfterSeconds: attempt.retryAfterSeconds,
+      retryAfterSeconds: lastAttempt?.retryAfterSeconds,
     });
   }
 
@@ -1268,37 +1460,59 @@ export async function askLiveAiCoach({
   }
 
   const data = attempt.data;
-
   const candidate = data?.candidates?.[0];
-  const answerText = (candidate?.content?.parts ?? [])
+  const rawAnswerText = (candidate?.content?.parts ?? [])
     .map((part) => (typeof part.text === 'string' ? part.text : ''))
     .join('')
     .trim();
 
-  if (!answerText) {
+  if (!rawAnswerText) {
     const blockReason = data?.promptFeedback?.blockReason ?? candidate?.finishReason;
     if (blockReason) {
       throw new Error(
-        `Gemini не върна отговор (причина: ${blockReason}). Преформулирай въпроса по-конкретно.`
+        `Gemini не върна отговор (причина: ${blockReason}). Преформулирай въпроса по-конкретно.`,
       );
     }
     throw new Error('Gemini върна празен отговор. Опитай отново.');
   }
 
-  const sources = extractGroundingSources(candidate);
-  const searchQueries = Array.isArray(candidate?.groundingMetadata?.webSearchQueries)
-    ? candidate.groundingMetadata.webSearchQueries.filter(
-        (q): q is string => typeof q === 'string' && q.trim().length > 0
-      )
-    : undefined;
+  const parsedMentor = parseGeminiMentorResponse(rawAnswerText, domainSpec.primaryDomain);
+  const sources: LiveAiCoachSource[] = [
+    ...extractGroundingSources(candidate),
+    ...webKnowledge
+      .filter((wk) => Boolean(wk.url))
+      .slice(0, 5)
+      .map((wk) => ({
+        title: `[${wk.sourceName}${wk.year ? ` ${wk.year}` : ''}] ${wk.title}`,
+        uri: wk.url,
+      })),
+  ];
 
   return {
-    answer: answerText,
+    answer: parsedMentor.cleanAnswer,
     sources,
     contextSummary,
-    searchQueries,
     usedRuleIds: relevantLocalRules.map((r) => r.id),
+    usedWebKnowledgeIds: webKnowledge.map((w) => w.id),
+    detectedDomain: domainSpec.primaryDomain,
+    mentorConsulted: mentorMode,
+    confidenceScore,
+    learnedLessons: parsedMentor.learnedLessons,
+    modelUsed,
   };
+}
+
+/**
+ * Part 5 dedicated helper: invokes single-call Gemini Mentor distillation when confidence < 60%
+ * or when the user explicitly requests "Питай Gemini директно".
+ */
+export async function consultGeminiOnUncertainty(
+  params: Omit<AskLiveAiCoachParams, 'mentorMode'>,
+): Promise<AskLiveAiCoachResult> {
+  return askLiveAiCoach({
+    ...params,
+    mentorMode: true,
+  });
 }
 
 export const DEFAULT_GEMINI_APP_URL = 'https://gemini.google.com/app';
