@@ -54,10 +54,13 @@ import { sanitizeMediaGallery } from './imageVault';
 import { sanitizePersonalWins } from './personalMomentumEngine';
 import { sanitizeUiAdaptation } from './adaptiveUiEngine';
 import { sanitizeIllnessEpisodes } from './vitalsTriageEngine';
+import { sanitizeIntradayHealthCheckins } from './vitalsChatSync';
 import {
   sanitizeAiToneMode,
   sanitizeResourceControlSettings,
 } from './resourceGuard';
+import { sanitizeAiModelSelection } from './aiModelRegistry';
+import { sanitizeApiQuotaState } from './quotaTracker';
 import { sanitizeBrainRetentionSettings } from './storageDiagnostics';
 
 export const MUSCLE_GROUPS: MuscleDefinition[] = [
@@ -2259,6 +2262,11 @@ export function parseDiaryPayload(rawText: string): {
       candidate.resourceControlSettings,
     );
     const illnessEpisodes = sanitizeIllnessEpisodes(candidate.illnessEpisodes);
+    const intradayHealthCheckins = sanitizeIntradayHealthCheckins(
+      candidate.intradayHealthCheckins,
+    );
+    const aiModelSelection = sanitizeAiModelSelection(candidate.aiModelSelection);
+    const apiQuotaState = sanitizeApiQuotaState(candidate.apiQuotaState);
 
     return {
       ok: true,
@@ -2298,6 +2306,9 @@ export function parseDiaryPayload(rawText: string): {
         ...(autopilotEnabled !== undefined ? { autopilotEnabled } : {}),
         ...(resourceControlSettings !== undefined ? { resourceControlSettings } : {}),
         ...(illnessEpisodes !== undefined ? { illnessEpisodes } : {}),
+        ...(intradayHealthCheckins !== undefined ? { intradayHealthCheckins } : {}),
+        ...(aiModelSelection !== undefined ? { aiModelSelection } : {}),
+        ...(apiQuotaState !== undefined ? { apiQuotaState } : {}),
       },
     };
   } catch {

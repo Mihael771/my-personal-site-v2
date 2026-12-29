@@ -626,6 +626,8 @@ export interface AiRoutingTrace {
 export interface AiMessageMeta {
   usedGemini: boolean;
   modelName?: string;
+  requestedModelId?: string;
+  switchedFromModel?: string;
   fallbackUsed?: boolean;
   toneUsed?: AiToneMode;
   routingTrace?: AiRoutingTrace;
@@ -802,6 +804,62 @@ export interface UiAdaptationState {
   stats: Record<string, UiModuleUsageStat>;
 }
 
+export type AiModelTier = 'pro' | 'flash' | 'lite';
+
+export interface DiscoveredAiModel {
+  id: string;
+  displayName: string;
+  tier: AiModelTier;
+  description?: string;
+}
+
+export interface AiModelSelection {
+  mode: 'auto' | 'manual';
+  selectedModelId: string;
+  allowFallbackOnLimit: boolean;
+  discoveredModels?: DiscoveredAiModel[];
+  lastDiscoveredAt?: string;
+}
+
+export interface ModelQuotaCustomLimit {
+  rpd: number;
+  rpm: number;
+}
+
+export interface ModelQuotaUsage {
+  usedToday: number;
+  recentTimestampsMs: number[];
+  tokensEstToday: number;
+  exhaustedUntilReset?: boolean;
+  cooldownUntilMs?: number;
+  lastError?: string;
+}
+
+export interface ApiQuotaState {
+  lastPacificResetDate: string; // YYYY-MM-DD в часова зона America/Los_Angeles
+  customLimits?: Record<string, ModelQuotaCustomLimit>;
+  usageByModel: Record<string, ModelQuotaUsage>;
+}
+
+export type IntradayHealthTrend = 'better' | 'same' | 'worse';
+
+export type IntradayHealthSource = 'quick_bar' | 'chat_auto' | 'triage';
+
+export interface IntradayHealthCheckin {
+  id: string;
+  timestampIso: string; // точният час през деня
+  date: string; // YYYY-MM-DD
+  trend?: IntradayHealthTrend;
+  feelingScore1to10?: number; // 1 = много зле, 10 = напълно добре
+  tempC?: number;
+  rhr?: number;
+  spo2Percent?: number;
+  symptoms: string[]; // напр. ['гърло', 'втрисане', 'главоболие']
+  takenActionsOrMeds: string[]; // напр. ['Парацетамол 500мг', 'Вода + електролити', 'Гаргара']
+  note?: string; // свободен текст как се чувства
+  source: IntradayHealthSource;
+}
+
 export interface DiaryState {
   profile: UserProfile;
   themeAccent: ThemeAccent;
@@ -839,6 +897,9 @@ export interface DiaryState {
   autopilotEnabled?: boolean;
   resourceControlSettings?: ResourceControlSettings;
   illnessEpisodes?: IllnessEpisode[];
+  intradayHealthCheckins?: IntradayHealthCheckin[];
+  aiModelSelection?: AiModelSelection;
+  apiQuotaState?: ApiQuotaState;
 }
 
 export interface MuscleDefinition {

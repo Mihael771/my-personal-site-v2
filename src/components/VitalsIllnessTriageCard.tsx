@@ -19,11 +19,16 @@ import {
   Thermometer,
 } from 'lucide-react';
 import type {
+  AiModelSelection,
+  ApiQuotaState,
   DailyBiometricLog,
   HevyWorkout,
   IllnessEpisode,
+  IntradayHealthCheckin,
+  LocalBrainRule,
 } from '../types/fitness';
 import { resolveExternalGeminiTargetUrl } from '../utils/liveAiCoach';
+import { AiModelSelectorBar } from './AiModelSelectorBar';
 import {
   askVitalsFollowUpChat,
   fetchAdaptiveFollowUpQuestions,
@@ -47,7 +52,15 @@ interface VitalsIllnessTriageCardProps {
   todayKey: string;
   geminiApiKey?: string;
   externalGeminiFitnessUrl?: string;
+  aiModelSelection?: AiModelSelection;
+  apiQuotaState?: ApiQuotaState;
+  intradayHealthCheckins?: IntradayHealthCheckin[];
+  illnessEpisodes?: IllnessEpisode[];
+  localBrainRules?: LocalBrainRule[];
+  onSaveAiModelSelection?: (next: AiModelSelection) => Promise<void> | void;
+  onSaveApiQuotaState?: (next: ApiQuotaState) => Promise<void> | void;
   onSaveIllnessEpisode: (episode: IllnessEpisode) => Promise<void>;
+  onAddIntradayCheckin?: (entry: IntradayHealthCheckin) => Promise<void>;
   onOpenVitalsMonitor?: () => void;
 }
 
@@ -85,7 +98,15 @@ export function VitalsIllnessTriageCard({
   todayKey,
   geminiApiKey,
   externalGeminiFitnessUrl,
+  aiModelSelection,
+  apiQuotaState,
+  intradayHealthCheckins = [],
+  illnessEpisodes = [],
+  localBrainRules = [],
+  onSaveAiModelSelection,
+  onSaveApiQuotaState,
   onSaveIllnessEpisode,
+  onAddIntradayCheckin,
   onOpenVitalsMonitor,
 }: VitalsIllnessTriageCardProps) {
   const latestSnapshot = useMemo(
@@ -227,7 +248,17 @@ export function VitalsIllnessTriageCard({
         baselines,
         selectedSymptoms,
         freeNote,
-        { apiKey: geminiApiKey },
+        {
+          apiKey: geminiApiKey,
+          modelSelection: aiModelSelection,
+          apiQuotaState,
+          intradayHealthCheckins,
+          illnessEpisodes,
+          localBrainRules,
+          onQuotaStateChange: (next) => {
+            void onSaveApiQuotaState?.(next);
+          },
+        },
       );
       setQuestionsData(response);
       setSelectedAnswers({});
@@ -250,7 +281,17 @@ export function VitalsIllnessTriageCard({
         selectedSymptoms,
         freeNote,
         currentQaAnswers,
-        { apiKey: geminiApiKey },
+        {
+          apiKey: geminiApiKey,
+          modelSelection: aiModelSelection,
+          apiQuotaState,
+          intradayHealthCheckins,
+          illnessEpisodes,
+          localBrainRules,
+          onQuotaStateChange: (next) => {
+            void onSaveApiQuotaState?.(next);
+          },
+        },
       );
       setAssessment(result);
       setEpisodeSavedId(null);
@@ -288,13 +329,25 @@ export function VitalsIllnessTriageCard({
         },
         chatHistory,
         textToSend,
-        { apiKey: geminiApiKey },
+        {
+          apiKey: geminiApiKey,
+          modelSelection: aiModelSelection,
+          apiQuotaState,
+          intradayHealthCheckins,
+          illnessEpisodes,
+          localBrainRules,
+          onQuotaStateChange: (next) => {
+            void onSaveApiQuotaState?.(next);
+          },
+        },
       );
       setChatHistory([
         ...nextHistory,
         {
           role: 'assistant',
-          text: reply.answerBg,
+          text: reply.fallbackNoticeBg
+            ? `${reply.answerBg}\n\n_(${reply.fallbackNoticeBg})_`
+            : reply.answerBg,
           modelName: reply.modelName,
           createdAt: new Date().toISOString(),
         },
@@ -354,6 +407,28 @@ export function VitalsIllnessTriageCard({
         ),
       };
       await onSaveIllnessEpisode(episode);
+      if (onAddIntradayCheckin) {
+        const feelingGuess = Math.max(1, Math.min(10, 11 - severityGuess));
+        await onAddIntradayCheckin({
+          id: `ihc_triage_${todayKey}_${Date.now().toString(36)}`,
+          timestampIso: new Date().toISOString(),
+          date: todayKey,
+          feelingScore1to10: feelingGuess,
+          ...(currentVitalsSnapshot.bodyTempC !== undefined
+            ? { tempC: currentVitalsSnapshot.bodyTempC }
+            : {}),
+          ...(currentVitalsSnapshot.restingHr !== undefined
+            ? { rhr: Math.round(currentVitalsSnapshot.restingHr) }
+            : {}),
+          ...(currentVitalsSnapshot.spo2Percent !== undefined
+            ? { spo2Percent: Math.round(currentVitalsSnapshot.spo2Percent) }
+            : {}),
+          symptoms: selectedSymptoms,
+          takenActionsOrMeds: [],
+          note: `Vitals триаж: ${assessment.verdictTitleBg.slice(0, 220)}`,
+          source: 'triage',
+        });
+      }
       setEpisodeSavedId(episode.id);
     } finally {
       setSavingEpisode(false);
@@ -473,6 +548,20 @@ export function VitalsIllnessTriageCard({
           )}
         </div>
       </div>
+
+      {/* Избор на Gemini AI модел + оставаща квота за Vitals прегледа */}
+      {onSaveAiModelSelection && (
+        <div className="mb-5">
+          <AiModelSelectorBar
+            modelSelection={aiModelSelection}
+            apiQuotaState={apiQuotaState}
+            geminiApiKey={geminiApiKey}
+            compact
+            testIdPrefix="vitals-ai-model"
+            onSaveModelSelection={onSaveAiModelSelection}
+          />
+        </div>
+      )}
 
       {/* SCREEN 1: Vitals + Initial Symptoms */}
       {step === 'input' && (

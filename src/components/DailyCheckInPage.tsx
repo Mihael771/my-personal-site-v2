@@ -84,6 +84,7 @@ import {
 import { AntiSpiralResetBanner } from './AntiSpiralResetBanner';
 import { DailyActivityEnergyCharts } from './DailyActivityEnergyCharts';
 import { VitalsIllnessTriageCard } from './VitalsIllnessTriageCard';
+import { IntradayHealthTrackerCard } from './IntradayHealthTrackerCard';
 import { detectEarlyIllnessWarning } from '../utils/vitalsTriageEngine';
 
 interface DailyCheckInPageProps {
@@ -97,6 +98,15 @@ interface DailyCheckInPageProps {
   intervalsApiKey?: string;
   geminiApiKey?: string;
   externalGeminiFitnessUrl?: string;
+  aiModelSelection?: import('../types/fitness').AiModelSelection;
+  apiQuotaState?: import('../types/fitness').ApiQuotaState;
+  illnessEpisodes?: IllnessEpisode[];
+  intradayHealthCheckins?: import('../types/fitness').IntradayHealthCheckin[];
+  localBrainRules?: import('../types/fitness').LocalBrainRule[];
+  onSaveAiModelSelection?: (next: import('../types/fitness').AiModelSelection) => Promise<void>;
+  onSaveApiQuotaState?: (next: import('../types/fitness').ApiQuotaState) => Promise<void>;
+  onSaveIntradayHealthCheckins?: (next: import('../types/fitness').IntradayHealthCheckin[]) => Promise<void>;
+  onHandoffToLiveCoach?: (promptText: string) => void;
   onSaveIntervalsApiKey?: (nextKey: string) => Promise<void>;
   onSaveDailyLog: (entry: DailyBiometricLog) => Promise<void>;
   onDeleteDailyLog: (dateKey: string) => Promise<void>;
@@ -147,6 +157,15 @@ export function DailyCheckInPage({
   intervalsApiKey = '',
   geminiApiKey = '',
   externalGeminiFitnessUrl = '',
+  aiModelSelection,
+  apiQuotaState,
+  illnessEpisodes = [],
+  intradayHealthCheckins = [],
+  localBrainRules = [],
+  onSaveAiModelSelection,
+  onSaveApiQuotaState,
+  onSaveIntradayHealthCheckins,
+  onHandoffToLiveCoach,
   onSaveIntervalsApiKey,
   onSaveDailyLog,
   onDeleteDailyLog,
@@ -3545,10 +3564,48 @@ export function DailyCheckInPage({
           todayKey={todayKey}
           geminiApiKey={geminiApiKey}
           externalGeminiFitnessUrl={externalGeminiFitnessUrl}
+          aiModelSelection={aiModelSelection}
+          apiQuotaState={apiQuotaState}
+          intradayHealthCheckins={intradayHealthCheckins}
+          illnessEpisodes={illnessEpisodes}
+          localBrainRules={localBrainRules}
+          onSaveAiModelSelection={onSaveAiModelSelection}
+          onSaveApiQuotaState={onSaveApiQuotaState}
           onSaveIllnessEpisode={
             onSaveIllnessEpisode ?? (async () => undefined)
           }
+          onAddIntradayCheckin={
+            onSaveIntradayHealthCheckins
+              ? async (entry) => {
+                  await onSaveIntradayHealthCheckins([
+                    ...intradayHealthCheckins,
+                    entry,
+                  ]);
+                }
+              : undefined
+          }
           onOpenVitalsMonitor={onOpenVitalsMonitor}
+        />
+      </div>
+
+      {/* Почасов здравен чекин & Интерактивен чат за лечение (100% локално + Gemini API) */}
+      <div className="mt-6">
+        <IntradayHealthTrackerCard
+          todayKey={todayKey}
+          dailyLogs={dailyLogs}
+          hevyWorkouts={hevyWorkouts}
+          illnessEpisodes={illnessEpisodes}
+          intradayHealthCheckins={intradayHealthCheckins}
+          localBrainRules={localBrainRules}
+          geminiApiKey={geminiApiKey}
+          aiModelSelection={aiModelSelection}
+          apiQuotaState={apiQuotaState}
+          onSaveIntradayHealthCheckins={
+            onSaveIntradayHealthCheckins ?? (async () => undefined)
+          }
+          onSaveAiModelSelection={onSaveAiModelSelection}
+          onSaveApiQuotaState={onSaveApiQuotaState}
+          onHandoffToLiveCoach={onHandoffToLiveCoach}
         />
       </div>
 

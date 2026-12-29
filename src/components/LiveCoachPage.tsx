@@ -34,7 +34,9 @@ import {
 } from 'lucide-react';
 import type {
   AiMessageMeta,
+  AiModelSelection,
   AiToneMode,
+  ApiQuotaState,
   BrainRetentionSettings,
   BrainTelemetry,
   DailyBiometricLog,
@@ -43,6 +45,7 @@ import type {
   ExpertDomain,
   ExpertDomainSelection,
   HevyWorkout,
+  IntradayHealthCheckin,
   LiveAiCoachMode,
   LiveAiCoachSource,
   LocalBrainRule,
@@ -76,6 +79,9 @@ import {
   type LiveCoachQuotaState,
 } from '../utils/liveAiCoach';
 import { AiMessageMetaBar } from './AiMessageMetaBar';
+import { AiModelSelectorBar } from './AiModelSelectorBar';
+import { ApiQuotaTrackerPanel } from './ApiQuotaTrackerPanel';
+import { GeminiExportPanel } from './GeminiExportPanel';
 import { DateBlueprintPlannerCard } from './DateBlueprintPlannerCard';
 import { DatingProfilesPanel } from './DatingProfilesPanel';
 import {
@@ -89,6 +95,7 @@ import { ResourceGuardStrip } from './ResourceGuardStrip';
 import { UiAdaptationPanel } from './UiAdaptationPanel';
 import { AdaptiveModuleStack } from './AdaptiveModuleStack';
 import { VisualMediaVaultCard } from './VisualMediaVaultCard';
+import { DEFAULT_AI_MODEL_SELECTION } from '../utils/aiModelRegistry';
 import type { ModuleFocusRequest } from '../utils/moduleSearchIndex';
 import { DEFAULT_PROSTATE_ERECTION_QUESTION } from '../utils/prostateVascular';
 import {
@@ -132,6 +139,7 @@ import {
   type ResourceGuardSnapshot,
 } from '../utils/resourceGuard';
 import { decideExecutionPlan } from '../utils/smartRouter';
+import { extractCheckinFromChatMessage } from '../utils/vitalsChatSync';
 
 export interface LiveCoachPendingPrompt {
   mode: LiveAiCoachMode;
@@ -162,6 +170,9 @@ interface LiveCoachPageProps {
   aiToneMode?: AiToneMode;
   autopilotEnabled?: boolean;
   resourceControlSettings?: ResourceControlSettings;
+  aiModelSelection?: AiModelSelection;
+  apiQuotaState?: ApiQuotaState;
+  intradayHealthCheckins?: IntradayHealthCheckin[];
   diaryState?: DiaryState;
   actualStartupLoadMs?: number | null;
   onSaveGeminiApiKey: (nextKey: string) => Promise<void>;
@@ -178,6 +189,9 @@ interface LiveCoachPageProps {
   onSaveAiToneMode?: (nextTone: AiToneMode) => Promise<void>;
   onSaveAutopilotEnabled?: (enabled: boolean) => Promise<void>;
   onSaveResourceControlSettings?: (next: ResourceControlSettings) => Promise<void>;
+  onSaveAiModelSelection?: (next: AiModelSelection) => Promise<void>;
+  onSaveApiQuotaState?: (next: ApiQuotaState) => Promise<void>;
+  onSaveIntradayHealthCheckins?: (next: IntradayHealthCheckin[]) => Promise<void>;
   uiAdaptation: UiAdaptationState;
   onUpdateUiAdaptation: (next: UiAdaptationState) => void;
   onResetUiAdaptation: () => void;
@@ -458,8 +472,14 @@ export function LiveCoachPage({
   onResetUiAdaptation,
   aiToneMode,
   autopilotEnabled,
+  aiModelSelection,
+  apiQuotaState,
+  intradayHealthCheckins = [],
   onSaveAiToneMode,
   onSaveAutopilotEnabled,
+  onSaveAiModelSelection,
+  onSaveApiQuotaState,
+  onSaveIntradayHealthCheckins,
   onJumpToModule,
   moduleFocusRequest,
   pendingPrompt,
@@ -1365,6 +1385,16 @@ export function LiveCoachPage({
               : 'Подготвям директен отговор…',
       );
 
+      // Bidirectionally sync health/symptom updates written in Live AI Coach chat with Vitals intraday timeline
+      let effectiveIntradayCheckins = intradayHealthCheckins;
+      if (onSaveIntradayHealthCheckins) {
+        const extractedHealth = extractCheckinFromChatMessage(effectiveQuestion);
+        if (extractedHealth.shouldLog) {
+          effectiveIntradayCheckins = [...intradayHealthCheckins, extractedHealth.checkin];
+          void onSaveIntradayHealthCheckins(effectiveIntradayCheckins);
+        }
+      }
+
       const apiParams = {
         apiKey: geminiApiKey.trim(),
         mode: targetMode,
@@ -1373,6 +1403,7 @@ export function LiveCoachPage({
         dailyLogs: includeBiometrics ? dailyLogs : [],
         hevyWorkouts: includeBiometrics ? hevyWorkouts : [],
         illnessEpisodes: includeBiometrics ? (diaryState?.illnessEpisodes ?? []) : [],
+        intradayHealthCheckins: includeBiometrics ? effectiveIntradayCheckins : [],
         localBrainRules: effectiveBrainRules,
         webKnowledge: matchedWebStudies,
         expertDomain,
@@ -1385,6 +1416,11 @@ export function LiveCoachPage({
         toneMode: effectiveToneMode,
         deepMode: plan.usedDeepMode,
         preferProModel: plan.preferProModel,
+        modelSelection: aiModelSelection,
+        apiQuotaState,
+        onQuotaStateChange: (nextQuota: ApiQuotaState) => {
+          void onSaveApiQuotaState?.(nextQuota);
+        },
         signal: controller.signal,
       };
 
@@ -1513,6 +1549,8 @@ export function LiveCoachPage({
         aiMeta: {
           usedGemini: true,
           modelName: result.modelUsed,
+          ...(result.requestedModelId ? { requestedModelId: result.requestedModelId } : {}),
+          ...(result.switchedFromModel ? { switchedFromModel: result.switchedFromModel } : {}),
           fallbackUsed: result.fallbackUsed,
           toneUsed: result.toneUsed,
           routingTrace: {
@@ -1861,6 +1899,15 @@ export function LiveCoachPage({
               el.scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
           }}
+        />
+
+        {/* Видим селектор за свободен избор на AI модели + квота + 429/503 превключване */}
+        <AiModelSelectorBar
+          modelSelection={aiModelSelection}
+          apiQuotaState={apiQuotaState}
+          geminiApiKey={geminiApiKey}
+          testIdPrefix="live-coach-ai-model"
+          onSaveModelSelection={(next) => onSaveAiModelSelection?.(next)}
         />
 
         {/* Горна контролна лента: Автопилот, Дълбок режим, Стил на говорене (3 режима) и Експертна сфера */}
@@ -3522,11 +3569,33 @@ export function LiveCoachPage({
         </div>
       )}
 
-      {/* Самообучаващ се мозък + Визуален дневник / Галерия + Адаптация на интерфейса */}
+      {/* Тракер на квотата + Експорт за Gemini + Самообучаващ се мозък + Галерия + Адаптация */}
       <AdaptiveModuleStack
         adaptation={uiAdaptation}
         className="mt-6 space-y-6"
         items={[
+          {
+            id: 'ai-quota-tracker',
+            node: (
+              <ApiQuotaTrackerPanel
+                apiQuotaState={apiQuotaState}
+                modelSelection={aiModelSelection}
+                onSaveApiQuotaState={(next) => onSaveApiQuotaState?.(next)}
+                onSelectModel={(modelId) => {
+                  const base = aiModelSelection ?? DEFAULT_AI_MODEL_SELECTION;
+                  void onSaveAiModelSelection?.({
+                    ...base,
+                    mode: 'manual',
+                    selectedModelId: modelId,
+                  });
+                }}
+              />
+            ),
+          },
+          {
+            id: 'gemini-file-export',
+            node: <GeminiExportPanel diaryState={diaryState} />,
+          },
           {
             id: 'local-self-learning-brain',
             node: (

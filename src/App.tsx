@@ -97,13 +97,16 @@ import type {
   FitnessGoal,
   HevyWorkout,
   IllnessEpisode,
+  IntradayHealthCheckin,
   MaleHealthDatePrepPlan,
   MuscleAllocationConfig,
   MuscleGainMode,
   MuscleId,
   NutritionGoal,
   PersonalWinEntry,
+  AiModelSelection,
   AiToneMode,
+  ApiQuotaState,
   RecoveryMode,
   ResourceControlSettings,
   SavedCoachProtocol,
@@ -113,7 +116,10 @@ import type {
   UiAdaptationState,
   UserProfile,
 } from './types/fitness';
+import { sanitizeAiModelSelection } from './utils/aiModelRegistry';
+import { sanitizeApiQuotaState, saveLocalApiQuotaState } from './utils/quotaTracker';
 import { sanitizeIllnessEpisodes } from './utils/vitalsTriageEngine';
+import { sanitizeIntradayHealthCheckins } from './utils/vitalsChatSync';
 import {
   resourceGuard,
   sanitizeAiToneMode,
@@ -2020,6 +2026,50 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSaveAiModelSelection(nextSelection: AiModelSelection) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeAiModelSelection(nextSelection);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { aiModelSelection: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.aiModelSelection;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveApiQuotaState(nextQuota: ApiQuotaState) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeApiQuotaState(nextQuota);
+    if (cleaned) {
+      saveLocalApiQuotaState(cleaned);
+    }
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { apiQuotaState: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.apiQuotaState;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveIntradayHealthCheckins(
+    nextCheckins: IntradayHealthCheckin[],
+  ) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeIntradayHealthCheckins(nextCheckins) ?? [];
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned.length > 0 ? { intradayHealthCheckins: cleaned } : {}),
+    };
+    if (cleaned.length === 0) {
+      delete nextState.intradayHealthCheckins;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
   useEffect(() => {
     resourceGuard.syncSettingsFromState(state.resourceControlSettings);
   }, [state.resourceControlSettings]);
@@ -2510,6 +2560,22 @@ export default function App() {
                 state.userSettings?.externalGeminiFitnessUrl ??
                 ''
               }
+              aiModelSelection={state.aiModelSelection}
+              apiQuotaState={state.apiQuotaState}
+              illnessEpisodes={state.illnessEpisodes ?? []}
+              intradayHealthCheckins={state.intradayHealthCheckins ?? []}
+              localBrainRules={state.localBrainRules ?? []}
+              onSaveAiModelSelection={handleSaveAiModelSelection}
+              onSaveApiQuotaState={handleSaveApiQuotaState}
+              onSaveIntradayHealthCheckins={handleSaveIntradayHealthCheckins}
+              onHandoffToLiveCoach={(promptText) => {
+                setPendingCoachPrompt({
+                  mode: 'recovery',
+                  question: promptText,
+                  seq: Date.now(),
+                });
+                navigateToLocation({ page: 'live-coach' });
+              }}
               onSaveIntervalsApiKey={handleUpdateIntervalsApiKey}
               onSaveDailyLog={handleSaveDailyBiometricLog}
               onDeleteDailyLog={handleDeleteDailyBiometricLog}
@@ -2644,6 +2710,9 @@ export default function App() {
               aiToneMode={state.aiToneMode}
               autopilotEnabled={state.autopilotEnabled}
               resourceControlSettings={state.resourceControlSettings}
+              aiModelSelection={state.aiModelSelection}
+              apiQuotaState={state.apiQuotaState}
+              intradayHealthCheckins={state.intradayHealthCheckins ?? []}
               diaryState={state}
               actualStartupLoadMs={actualStartupLoadMs}
               onSaveGeminiApiKey={handleSaveGeminiApiKey}
@@ -2660,6 +2729,9 @@ export default function App() {
               onSaveAiToneMode={handleSaveAiToneMode}
               onSaveAutopilotEnabled={handleSaveAutopilotEnabled}
               onSaveResourceControlSettings={handleSaveResourceControlSettings}
+              onSaveAiModelSelection={handleSaveAiModelSelection}
+              onSaveApiQuotaState={handleSaveApiQuotaState}
+              onSaveIntradayHealthCheckins={handleSaveIntradayHealthCheckins}
               uiAdaptation={uiAdaptation}
               onUpdateUiAdaptation={handleUpdateUiAdaptation}
               onResetUiAdaptation={handleResetUiAdaptation}

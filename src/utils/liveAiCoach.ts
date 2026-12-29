@@ -1,7 +1,9 @@
 import {
   AiMessageMeta,
+  AiModelSelection,
   AiRoutingTrace,
   AiToneMode,
+  ApiQuotaState,
   ChatMessage,
   DailyBiometricLog,
   DatingInteractionEffortLevel,
@@ -14,6 +16,7 @@ import {
   ExpertDomainSelection,
   HevyWorkout,
   IllnessEpisode,
+  IntradayHealthCheckin,
   LiveAiCoachMode,
   LiveAiCoachSource,
   LocalBrainRule,
@@ -38,6 +41,15 @@ import {
   buildToneSystemInstruction,
 } from './expertDomains';
 import { formatWebKnowledgeContextBlock } from './freeWebResearcher';
+import { formatIntradayHealthContextBlock } from './vitalsChatSync';
+import { resolveModelExecutionOrder } from './aiModelRegistry';
+import {
+  estimateTokensFromText,
+  loadLocalApiQuotaState,
+  recordModelError,
+  recordModelSuccess,
+  saveLocalApiQuotaState,
+} from './quotaTracker';
 
 export interface LiveAiCoachHistoryMessage {
   role: 'user' | 'model' | 'assistant';
@@ -69,6 +81,7 @@ export interface AskLiveAiCoachParams {
   dailyLogs?: DailyBiometricLog[];
   hevyWorkouts?: HevyWorkout[];
   illnessEpisodes?: IllnessEpisode[];
+  intradayHealthCheckins?: IntradayHealthCheckin[];
   localBrainRules?: LocalBrainRule[];
   webKnowledge?: WebKnowledgeItem[];
   expertDomain?: ExpertDomainSelection;
@@ -79,6 +92,9 @@ export interface AskLiveAiCoachParams {
   toneMode?: AiToneMode;
   deepMode?: boolean;
   preferProModel?: boolean;
+  modelSelection?: AiModelSelection;
+  apiQuotaState?: ApiQuotaState;
+  onQuotaStateChange?: (next: ApiQuotaState) => void;
   extraContextBlock?: string;
   signal?: AbortSignal;
 }
@@ -95,6 +111,8 @@ export interface AskLiveAiCoachResult {
   confidenceScore?: number;
   learnedLessons?: GeminiMentorLesson[];
   modelUsed: string;
+  requestedModelId?: string;
+  switchedFromModel?: string;
   fallbackUsed: boolean;
   attemptedModels?: string[];
   toneUsed: AiToneMode;
@@ -678,7 +696,8 @@ function capBiometricContext(lines: string[], maxChars: number): string {
 export function buildUserBiometricContext(
   dailyLogs: DailyBiometricLog[] = [],
   hevyWorkouts: HevyWorkout[] = [],
-  illnessEpisodes: IllnessEpisode[] = []
+  illnessEpisodes: IllnessEpisode[] = [],
+  intradayHealthCheckins: IntradayHealthCheckin[] = []
 ): string {
   const sortedLogsAsc = [...dailyLogs]
     .filter((log) => Boolean(log?.date))
@@ -805,6 +824,15 @@ export function buildUserBiometricContext(
     lines.push(
       `- Активен здравен епизод (${epStatusBg} от ${activeEpisode.startDate}, ${activeEpisode.primaryClassification}): симптоми [${activeEpisode.symptoms.slice(0, 5).join(', ') || 'обща умора'}]${activeEpisode.peakTempC ? `, пик ${activeEpisode.peakTempC.toFixed(1)}°C` : ''}${lastCi ? `, посл. тежест ${lastCi.severity1to10}/10` : ''}, прогноза ~${activeEpisode.estimatedRecoveryDays}д.`
     );
+  }
+
+  const intradayBlock = formatIntradayHealthContextBlock(
+    intradayHealthCheckins,
+    anchorDate,
+    460
+  );
+  if (intradayBlock) {
+    lines.push(...intradayBlock.split('\n'));
   }
 
   // 3. Steps, Weight, Calories & Protein (merged compact line)
@@ -1347,6 +1375,9 @@ export interface CallGeminiWaterfallTextParams {
     parts: Array<{ text: string }>;
   }>;
   preferProModel?: boolean;
+  modelSelection?: AiModelSelection;
+  apiQuotaState?: ApiQuotaState;
+  onQuotaStateChange?: (next: ApiQuotaState) => void;
   generationConfig?: {
     temperature?: number;
     maxOutputTokens?: number;
@@ -1358,19 +1389,24 @@ export interface CallGeminiWaterfallTextParams {
 export interface CallGeminiWaterfallTextResult {
   text: string;
   modelName: string;
+  requestedModelId?: string;
+  switchedFromModel?: string;
   fallbackUsed: boolean;
   attemptedModels: string[];
 }
 
 /**
  * Shared free-tier Gemini REST waterfall helper (strictly NO paid `google_search` tool).
- * Reuses the exact 503/502/500/429/400/404 fallback chain and error taxonomy of `liveAiCoach.ts`.
+ * Respects manual/auto model selection, fallback toggle, and records per-model quota usage.
  */
 export async function callGeminiWaterfallText({
   apiKey,
   systemInstruction,
   contents,
   preferProModel = false,
+  modelSelection,
+  apiQuotaState,
+  onQuotaStateChange,
   generationConfig,
   signal,
 }: CallGeminiWaterfallTextParams): Promise<CallGeminiWaterfallTextResult> {
@@ -1387,12 +1423,25 @@ export async function callGeminiWaterfallText({
     ...(generationConfig ? { generationConfig } : {}),
   };
 
-  const fallbackModels = getModelWaterfallOrder(preferProModel);
+  let workingQuotaState: ApiQuotaState = apiQuotaState ?? loadLocalApiQuotaState();
+  const executionPlan = resolveModelExecutionOrder({
+    selection: modelSelection,
+    quotaState: workingQuotaState,
+    preferProModel,
+  });
+  const fallbackModels = executionPlan.modelsToTry;
   const attempts: GeminiHttpAttempt[] = [];
   const attemptedModels: string[] = [];
   let attempt: GeminiHttpAttempt | null = null;
   let modelUsed = fallbackModels[0];
   let successfulAttemptIndex = 0;
+
+  const inputChars =
+    systemInstruction.length +
+    contents.reduce(
+      (sum, c) => sum + c.parts.reduce((ps, p) => ps + (p.text?.length ?? 0), 0),
+      0,
+    );
 
   for (let i = 0; i < fallbackModels.length; i += 1) {
     const modelName = fallbackModels[i];
@@ -1405,7 +1454,23 @@ export async function callGeminiWaterfallText({
       successfulAttemptIndex = i;
       break;
     }
+
+    const errMsg = extractServerErrorMessage(
+      attempt.data,
+      attempt.rawText,
+      attempt.statusText,
+    );
+    workingQuotaState = saveLocalApiQuotaState(
+      recordModelError(workingQuotaState, modelName, {
+        httpStatus: attempt.status,
+        retryAfterSeconds: attempt.retryAfterSeconds,
+        errorMessage: errMsg,
+      }),
+    );
+    onQuotaStateChange?.(workingQuotaState);
+
     if (!isRetryableFallbackAttempt(attempt)) break;
+    if (!executionPlan.allowFallbackOnLimit) break;
   }
 
   if (!attempt || !attempt.ok) {
@@ -1416,6 +1481,26 @@ export async function callGeminiWaterfallText({
     const parsedRetrySeconds = [...attempts]
       .reverse()
       .find((item) => item.retryAfterSeconds !== undefined)?.retryAfterSeconds;
+
+    if (executionPlan.mode === 'manual' && !executionPlan.allowFallbackOnLimit) {
+      const apiStatus =
+        lastAttempt?.data?.error?.status?.trim() ||
+        lastAttempt?.statusText?.trim() ||
+        undefined;
+      const serverMessage = lastAttempt
+        ? extractServerErrorMessage(
+            lastAttempt.data,
+            lastAttempt.rawText,
+            lastAttempt.statusText,
+          )
+        : 'Няма отговор от Gemini API.';
+      throw new GeminiApiError({
+        httpStatus: lastAttempt?.status,
+        apiStatus,
+        serverMessage: `Избраният модел (${executionPlan.requestedModelId}) върна грешка/лимит (автоматичното превключване е изключено): ${serverMessage}`,
+        retryAfterSeconds: lastAttempt?.retryAfterSeconds,
+      });
+    }
 
     if (allAttemptsRateLimited) {
       throw new GeminiApiError({
@@ -1470,9 +1555,22 @@ export async function callGeminiWaterfallText({
     );
   }
 
+  const tokensEst = estimateTokensFromText(rawText) + Math.max(1, Math.ceil(inputChars / 3));
+  workingQuotaState = saveLocalApiQuotaState(
+    recordModelSuccess(workingQuotaState, modelUsed, tokensEst),
+  );
+  onQuotaStateChange?.(workingQuotaState);
+
+  const switchedFromModel =
+    successfulAttemptIndex > 0 && executionPlan.requestedModelId !== modelUsed
+      ? executionPlan.requestedModelId
+      : undefined;
+
   return {
     text: rawText,
     modelName: modelUsed,
+    requestedModelId: executionPlan.requestedModelId,
+    ...(switchedFromModel ? { switchedFromModel } : {}),
     fallbackUsed: successfulAttemptIndex > 0,
     attemptedModels,
   };
@@ -1494,6 +1592,7 @@ export async function askLiveAiCoach({
   dailyLogs = [],
   hevyWorkouts = [],
   illnessEpisodes = [],
+  intradayHealthCheckins = [],
   localBrainRules = [],
   webKnowledge = [],
   expertDomain = 'auto',
@@ -1504,6 +1603,9 @@ export async function askLiveAiCoach({
   toneMode = 'human',
   deepMode = false,
   preferProModel = false,
+  modelSelection,
+  apiQuotaState,
+  onQuotaStateChange,
   extraContextBlock,
   signal,
 }: AskLiveAiCoachParams): Promise<AskLiveAiCoachResult> {
@@ -1526,7 +1628,12 @@ export async function askLiveAiCoach({
     'Анализирай прикачената снимка обективно и дай конкретни, практични препоръки.';
 
   const contextSummary = includeBiometricContext
-    ? buildUserBiometricContext(dailyLogs, hevyWorkouts, illnessEpisodes)
+    ? buildUserBiometricContext(
+        dailyLogs,
+        hevyWorkouts,
+        illnessEpisodes,
+        intradayHealthCheckins
+      )
     : '';
 
   const domainSpec = buildExpertDomainSystemPrompt(
@@ -1622,7 +1729,13 @@ export async function askLiveAiCoach({
     contents,
   };
 
-  const fallbackModels = getModelWaterfallOrder(preferProModel);
+  let workingQuotaState: ApiQuotaState = apiQuotaState ?? loadLocalApiQuotaState();
+  const executionPlan = resolveModelExecutionOrder({
+    selection: modelSelection,
+    quotaState: workingQuotaState,
+    preferProModel,
+  });
+  const fallbackModels = executionPlan.modelsToTry;
   const attempts: GeminiHttpAttempt[] = [];
   const attemptedModels: string[] = [];
   let attempt: GeminiHttpAttempt | null = null;
@@ -1640,7 +1753,23 @@ export async function askLiveAiCoach({
       successfulAttemptIndex = i;
       break;
     }
+
+    const errMsg = extractServerErrorMessage(
+      attempt.data,
+      attempt.rawText,
+      attempt.statusText,
+    );
+    workingQuotaState = saveLocalApiQuotaState(
+      recordModelError(workingQuotaState, modelName, {
+        httpStatus: attempt.status,
+        retryAfterSeconds: attempt.retryAfterSeconds,
+        errorMessage: errMsg,
+      }),
+    );
+    onQuotaStateChange?.(workingQuotaState);
+
     if (!isRetryableFallbackAttempt(attempt)) break;
+    if (!executionPlan.allowFallbackOnLimit) break;
   }
 
   if (!attempt || !attempt.ok) {
@@ -1651,6 +1780,26 @@ export async function askLiveAiCoach({
     const parsedRetrySeconds = [...attempts]
       .reverse()
       .find((item) => item.retryAfterSeconds !== undefined)?.retryAfterSeconds;
+
+    if (executionPlan.mode === 'manual' && !executionPlan.allowFallbackOnLimit) {
+      const apiStatus =
+        lastAttempt?.data?.error?.status?.trim() ||
+        lastAttempt?.statusText?.trim() ||
+        undefined;
+      const serverMessage = lastAttempt
+        ? extractServerErrorMessage(
+            lastAttempt.data,
+            lastAttempt.rawText,
+            lastAttempt.statusText,
+          )
+        : 'Няма отговор от Gemini API.';
+      throw new GeminiApiError({
+        httpStatus: lastAttempt?.status,
+        apiStatus,
+        serverMessage: `Избраният модел (${executionPlan.requestedModelId}) върна грешка/лимит (автоматичното превключване е изключено): ${serverMessage}`,
+        retryAfterSeconds: lastAttempt?.retryAfterSeconds,
+      });
+    }
 
     if (allAttemptsRateLimited) {
       throw new GeminiApiError({
@@ -1707,6 +1856,16 @@ export async function askLiveAiCoach({
     throw new Error('Gemini върна празен отговор. Опитай отново.');
   }
 
+  const estTokens =
+    estimateTokensFromText(fullSystemPrompt) +
+    estimateTokensFromText(effectiveQuestion) +
+    estimateTokensFromText(rawAnswerText) +
+    validImages.length * 260;
+  workingQuotaState = saveLocalApiQuotaState(
+    recordModelSuccess(workingQuotaState, modelUsed, estTokens),
+  );
+  onQuotaStateChange?.(workingQuotaState);
+
   const parsedMentor = parseGeminiMentorResponse(rawAnswerText, domainSpec.primaryDomain);
   const sources: LiveAiCoachSource[] = [
     ...extractGroundingSources(candidate),
@@ -1719,6 +1878,11 @@ export async function askLiveAiCoach({
       })),
   ];
 
+  const switchedFromModel =
+    successfulAttemptIndex > 0 && executionPlan.requestedModelId !== modelUsed
+      ? executionPlan.requestedModelId
+      : undefined;
+
   return {
     answer: parsedMentor.cleanAnswer,
     sources,
@@ -1730,6 +1894,8 @@ export async function askLiveAiCoach({
     confidenceScore,
     learnedLessons: parsedMentor.learnedLessons,
     modelUsed,
+    requestedModelId: executionPlan.requestedModelId,
+    ...(switchedFromModel ? { switchedFromModel } : {}),
     fallbackUsed: successfulAttemptIndex > 0,
     attemptedModels,
     toneUsed: effectiveTone,

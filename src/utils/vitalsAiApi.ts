@@ -1,10 +1,21 @@
-import type { VitalsClassification } from '../types/fitness';
+import type {
+  AiModelSelection,
+  ApiQuotaState,
+  IllnessEpisode,
+  IntradayHealthCheckin,
+  LocalBrainRule,
+  VitalsClassification,
+} from '../types/fitness';
 import {
   GeminiApiError,
   callGeminiWaterfallText,
   recordCoachQuotaRequest,
   setCoachQuotaCooldown,
 } from './liveAiCoach';
+import {
+  formatIntradayHealthContextBlock,
+  generateLocalBrowserHealthReply,
+} from './vitalsChatSync';
 import {
   type AdaptiveFollowUpQuestion,
   type AdaptiveFollowUpResponse,
@@ -23,6 +34,12 @@ import {
 export interface VitalsAiApiOptions {
   apiKey?: string;
   preferProModel?: boolean;
+  modelSelection?: AiModelSelection;
+  apiQuotaState?: ApiQuotaState;
+  onQuotaStateChange?: (next: ApiQuotaState) => void;
+  intradayHealthCheckins?: IntradayHealthCheckin[];
+  illnessEpisodes?: IllnessEpisode[];
+  localBrainRules?: LocalBrainRule[];
   signal?: AbortSignal;
 }
 
@@ -343,6 +360,7 @@ function formatVitalsContextForPrompt(
   baselines: VitalsBaselinesReport,
   initialSymptoms: string[],
   freeNote: string,
+  intradayHealthCheckins: IntradayHealthCheckin[] = [],
 ): string {
   const lines: string[] = [
     `Дата: ${vitals.date}`,
@@ -360,6 +378,14 @@ function formatVitalsContextForPrompt(
     `НАЧАЛНИ СИМПТОМИ: ${initialSymptoms.length > 0 ? initialSymptoms.join(', ') : 'не са маркирани конкретни симптоми'}`,
     `БЕЛЕЖКА ОТ ПОТРЕБИТЕЛЯ: ${freeNote.trim() || vitals.vitalFeelingNote?.trim() || 'няма'}`,
   ];
+  const intradayBlock = formatIntradayHealthContextBlock(
+    intradayHealthCheckins,
+    vitals.date,
+    650,
+  );
+  if (intradayBlock) {
+    lines.push('', intradayBlock);
+  }
   return lines.join('\n');
 }
 
@@ -419,6 +445,7 @@ export async function fetchAdaptiveFollowUpQuestions(
     baselines,
     initialSymptoms,
     freeNote,
+    options.intradayHealthCheckins,
   );
 
   try {
@@ -427,6 +454,9 @@ export async function fetchAdaptiveFollowUpQuestions(
       systemInstruction,
       contents: [{ role: 'user', parts: [{ text: promptText }] }],
       preferProModel: options.preferProModel,
+      modelSelection: options.modelSelection,
+      apiQuotaState: options.apiQuotaState,
+      onQuotaStateChange: options.onQuotaStateChange,
       generationConfig: {
         temperature: 0.35,
         responseMimeType: 'application/json',
@@ -437,6 +467,9 @@ export async function fetchAdaptiveFollowUpQuestions(
 
     const parsed = parseAdaptiveQuestionsJson(result.text, result.modelName);
     if (parsed) {
+      if (result.switchedFromModel) {
+        parsed.fallbackNoticeBg = `Превключен модел при лимит: избран ${result.switchedFromModel} → превключен на ${result.modelName}.`;
+      }
       return parsed;
     }
 
@@ -506,7 +539,13 @@ export async function fetchFinalVitalsAssessment(
   });
 
   const userPrompt = [
-    formatVitalsContextForPrompt(vitalsSnapshot, baselines, initialSymptoms, freeNote),
+    formatVitalsContextForPrompt(
+      vitalsSnapshot,
+      baselines,
+      initialSymptoms,
+      freeNote,
+      options.intradayHealthCheckins,
+    ),
     '',
     'ОТГОВОРИ НА ДОУТОЧНЯВАЩИТЕ ВЪПРОСИ:',
     qaLines.length > 0 ? qaLines.join('\n') : 'Няма допълнителни отговори.',
@@ -518,6 +557,9 @@ export async function fetchFinalVitalsAssessment(
       systemInstruction,
       contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
       preferProModel: options.preferProModel,
+      modelSelection: options.modelSelection,
+      apiQuotaState: options.apiQuotaState,
+      onQuotaStateChange: options.onQuotaStateChange,
       generationConfig: {
         temperature: 0.3,
         responseMimeType: 'application/json',
@@ -528,6 +570,9 @@ export async function fetchFinalVitalsAssessment(
 
     const parsed = parseFinalAssessmentJson(result.text, result.modelName);
     if (parsed) {
+      if (result.switchedFromModel) {
+        parsed.fallbackNoticeBg = `Превключен модел при лимит: избран ${result.switchedFromModel} → превключен на ${result.modelName}.`;
+      }
       // Hard client-side safety guardrail reinforcement (never let red flags slip through)
       const localSafetyCheck = runLocalFallbackTriage(
         vitalsSnapshot,
@@ -591,21 +636,31 @@ export async function askVitalsFollowUpChat(
 
   const cleanKey = (options.apiKey ?? '').trim();
   if (!cleanKey) {
-    const fallbackAnswer = buildOfflineFollowUpReply(assessmentContext, cleanMsg);
+    const fallbackAnswer = buildOfflineFollowUpReply(
+      assessmentContext,
+      cleanMsg,
+      options,
+    );
     return {
       answerBg: fallbackAnswer,
-      modelName: 'Локален резервен режим',
+      modelName: 'Локален браузърен мозък (0 API)',
       source: 'local_fallback',
-      fallbackNoticeBg: 'Няма въведен Gemini API ключ — отговорът е генериран локално.',
+      fallbackNoticeBg: 'Няма въведен Gemini API ключ — отговорът е генериран 100% локално в браузъра.',
     };
   }
 
   const { vitalsSnapshot, baselines, initialSymptoms, freeNote, assessment } = assessmentContext;
   const systemInstruction = [
     'Ти си спортен лекар и здравен асистент. Отговаряй кратко (3–6 ясни изречения или кратки точки), директно и на естествен човешки български.',
-    'НИКОГА не изписвай антибиотици или рецептурни лекарства. При червени флагове (задух, SpO2 < 94%, температура >= 39°C, болка в гърдите) насочвай към лекар.',
+    'НИКОГА не изписвай антибиотици или рецептурни лекарства. Внимателно проверявай дали потребителят вече не е приемал лекарство със същата активна съставка днес (напр. парацетамол + Тайлол Хот / Фервекс / Колдрекс). При червени флагове (задух, SpO2 < 94%, температура >= 39°C, болка в гърдите) насочвай към лекар.',
     'КОНТЕКСТ НА ТЕКУЩИЯ ПРЕГЛЕД:',
-    formatVitalsContextForPrompt(vitalsSnapshot, baselines, initialSymptoms, freeNote),
+    formatVitalsContextForPrompt(
+      vitalsSnapshot,
+      baselines,
+      initialSymptoms,
+      freeNote,
+      options.intradayHealthCheckins,
+    ),
     `ЗАКЛЮЧЕНИЕ: ${assessment.verdictTitleBg} (Болест ${assessment.probabilities.illnessPct}%, Недоспиване ${assessment.probabilities.sleepDebtPct}%, Претренираност ${assessment.probabilities.overtrainingPct}%)`,
     `ЗАЛА: ${assessment.gymRecommendation.headline}`,
     `ПРОГНОЗА: ${assessment.recoveryTimeline.estimatedDaysMin}-${assessment.recoveryTimeline.estimatedDaysMax} дни`,
@@ -625,6 +680,9 @@ export async function askVitalsFollowUpChat(
       systemInstruction,
       contents,
       preferProModel: options.preferProModel,
+      modelSelection: options.modelSelection,
+      apiQuotaState: options.apiQuotaState,
+      onQuotaStateChange: options.onQuotaStateChange,
       generationConfig: { temperature: 0.4 },
       signal: options.signal,
     });
@@ -633,14 +691,19 @@ export async function askVitalsFollowUpChat(
       answerBg: result.text,
       modelName: result.modelName,
       source: 'gemini',
+      ...(result.switchedFromModel
+        ? {
+            fallbackNoticeBg: `Превключен модел при лимит: избран ${result.switchedFromModel} → превключен на ${result.modelName}.`,
+          }
+        : {}),
     };
   } catch (err) {
     if (err instanceof GeminiApiError && isRateLimitError(err)) {
       setCoachQuotaCooldown(err.retryAfterSeconds ?? 60);
     }
     return {
-      answerBg: buildOfflineFollowUpReply(assessmentContext, cleanMsg),
-      modelName: 'Локален резервен режим',
+      answerBg: buildOfflineFollowUpReply(assessmentContext, cleanMsg, options),
+      modelName: 'Локален браузърен мозък (0 API)',
       source: 'local_fallback',
       fallbackNoticeBg: buildApiErrorNoticeBg(err),
     };
@@ -650,7 +713,25 @@ export async function askVitalsFollowUpChat(
 function buildOfflineFollowUpReply(
   ctx: VitalsFollowUpChatContext,
   question: string,
+  options: VitalsAiApiOptions = {},
 ): string {
+  const localReply = generateLocalBrowserHealthReply({
+    userMessage: question,
+    vitalsSnapshot: ctx.vitalsSnapshot,
+    baselines: ctx.baselines,
+    intradayCheckins: options.intradayHealthCheckins ?? [],
+    illnessEpisodes: options.illnessEpisodes ?? [],
+    localBrainRules: options.localBrainRules ?? [],
+    todayKey: ctx.vitalsSnapshot.date,
+  });
+
+  if (
+    localReply.safetyReport.alerts.length > 0 ||
+    (options.intradayHealthCheckins && options.intradayHealthCheckins.length > 0)
+  ) {
+    return localReply.answerBg;
+  }
+
   const q = question.toLowerCase();
   const { assessment } = ctx;
   if (q.includes('тренир') || q.includes('зала') || q.includes('бокс') || q.includes('тичан')) {

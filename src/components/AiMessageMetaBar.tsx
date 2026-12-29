@@ -43,14 +43,20 @@ export function AiMessageMetaBar({ aiMeta, messageId }: AiMessageMetaBarProps) {
             <span
               data-testid="ai-meta-model-badge"
               title={
-                aiMeta.fallbackUsed
-                  ? 'Превключен автоматично след 503/429 към резервен наличен модел'
-                  : `Отговорът е генериран от ${aiMeta.modelName}`
+                aiMeta.switchedFromModel
+                  ? `Превключен автоматично при лимит: избран ${aiMeta.switchedFromModel} → превключен на ${aiMeta.modelName}`
+                  : aiMeta.fallbackUsed
+                    ? 'Превключен автоматично след 503/429 към резервен наличен модел'
+                    : `Отговорът е генериран от ${aiMeta.modelName}`
               }
               className="inline-flex items-center gap-1 rounded-md border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-100"
             >
-              <span>✨ Gemini: {aiMeta.modelName}</span>
-              {aiMeta.fallbackUsed && (
+              <span>
+                {aiMeta.switchedFromModel
+                  ? `✨ избран ${aiMeta.switchedFromModel} → превключен на ${aiMeta.modelName}`
+                  : `✨ Gemini: ${aiMeta.modelName}`}
+              </span>
+              {aiMeta.fallbackUsed && !aiMeta.switchedFromModel && (
                 <span
                   data-testid="ai-meta-fallback-indicator"
                   className="inline-flex items-center gap-0.5 text-[10px] font-sans font-medium text-amber-200"
@@ -110,7 +116,9 @@ export function AiMessageMetaBar({ aiMeta, messageId }: AiMessageMetaBarProps) {
             <span>Локална увереност: {trace.confidenceScore}%</span>
             {aiMeta.fallbackUsed && (
               <span className="text-amber-300">
-                · Превключен автоматично след 503/429 към {aiMeta.modelName}
+                {aiMeta.switchedFromModel
+                  ? `· избран ${aiMeta.switchedFromModel} → превключен на ${aiMeta.modelName}`
+                  : `· Превключен автоматично след 503/429 към ${aiMeta.modelName}`}
               </span>
             )}
           </div>
