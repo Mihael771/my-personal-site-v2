@@ -2,13 +2,16 @@ import type {
   BrainPruneHistoryEntry,
   BrainRetentionSettings,
   DiaryState,
+  SiteLimitsConfig,
   WebKnowledgeItem,
 } from '../types/fitness';
 import {
   deleteWebKnowledgeItemsBulk,
+  getAllWebKnowledge,
   getVaultStorageRawMetrics,
   type VaultStorageRawMetrics,
 } from './imageVault';
+import { resolveSiteLimitsConfig } from './resourceGuard';
 
 const STARTUP_LOAD_SESSION_KEY = 'site_actual_startup_load_ms_v1';
 let inMemoryStartupLoadMs: number | null = null;
@@ -614,5 +617,200 @@ export async function executeBrainPrune(
     remainingCount: Math.max(0, webItems.length - removedIds.length),
     nextSettings,
     entry,
+  };
+}
+
+// ============================================================================
+// Site File Storage Volume Limits (database.json + IndexedDB Knowledge + Images)
+// ============================================================================
+
+export interface StorageBucketStatus {
+  usedBytes: number;
+  usedMb: number;
+  limitMb: number;
+  limitBytes: number;
+  percent: number;
+  level: 'good' | 'warning' | 'over';
+}
+
+export interface SiteStorageLimitsReport {
+  limits: SiteLimitsConfig;
+  databaseJson: StorageBucketStatus;
+  knowledgeDb: StorageBucketStatus;
+  imagesVault: StorageBucketStatus;
+  total: StorageBucketStatus;
+  anyOverLimit: boolean;
+  learningPausedByLimit: boolean;
+  warningMessage: string | null;
+}
+
+function buildBucket(usedBytes: number, limitMb: number): StorageBucketStatus {
+  const safeBytes = Math.max(0, Number.isFinite(usedBytes) ? usedBytes : 0);
+  const safeLimitMb = Math.max(1, limitMb);
+  const limitBytes = safeLimitMb * 1024 * 1024;
+  const usedMb = Math.round((safeBytes / (1024 * 1024)) * 100) / 100;
+  const percent = Math.min(999, Math.round((safeBytes / limitBytes) * 100));
+  const level: StorageBucketStatus['level'] =
+    safeBytes >= limitBytes ? 'over' : percent >= 80 ? 'warning' : 'good';
+  return {
+    usedBytes: safeBytes,
+    usedMb,
+    limitMb: safeLimitMb,
+    limitBytes,
+    percent,
+    level,
+  };
+}
+
+export function computeSiteStorageLimitsReport(
+  diagnostics: Pick<
+    StorageDiagnosticsReport,
+    'databaseJsonBytes' | 'webKnowledgeBytes' | 'imagesBytes' | 'totalBrainBytes'
+  >,
+  limitsInput?: Partial<SiteLimitsConfig> | null,
+): SiteStorageLimitsReport {
+  const limits = resolveSiteLimitsConfig(limitsInput);
+  const databaseJson = buildBucket(diagnostics.databaseJsonBytes, limits.maxDatabaseJsonMb);
+  const knowledgeDb = buildBucket(diagnostics.webKnowledgeBytes, limits.maxKnowledgeDbMb);
+  const imagesVault = buildBucket(diagnostics.imagesBytes, limits.maxImagesVaultMb);
+  const total = buildBucket(diagnostics.totalBrainBytes, limits.maxTotalStorageMb);
+
+  const anyOverLimit =
+    databaseJson.level === 'over' ||
+    knowledgeDb.level === 'over' ||
+    imagesVault.level === 'over' ||
+    total.level === 'over';
+
+  const knowledgeOrTotalOver = knowledgeDb.level === 'over' || total.level === 'over';
+  const learningPausedByLimit =
+    knowledgeOrTotalOver && limits.onStorageFullPolicy === 'pause_learning';
+
+  let warningMessage: string | null = null;
+  if (learningPausedByLimit) {
+    warningMessage = `Достигнат е лимитът за знания/файлове (${total.usedMb.toFixed(2)} / ${limits.maxTotalStorageMb} MB) — самообучението е на пауза според политиката.`;
+  } else if (knowledgeOrTotalOver) {
+    warningMessage = `Надвишен е файловият лимит (${knowledgeDb.usedMb.toFixed(2)} / ${limits.maxKnowledgeDbMb} MB знания) — най-рядко ползваните незакачени записи ще бъдат почистени автоматично.`;
+  } else if (databaseJson.level === 'over') {
+    warningMessage = `Внимание: database.json (${databaseJson.usedMb.toFixed(2)} MB) надвишава препоръчителния таван от ${limits.maxDatabaseJsonMb} MB. Тежките знания и снимки остават само в IndexedDB.`;
+  } else if (imagesVault.level === 'over') {
+    warningMessage = `Снимките в IndexedDB (${imagesVault.usedMb.toFixed(2)} MB) надвишават лимита от ${limits.maxImagesVaultMb} MB.`;
+  }
+
+  return {
+    limits,
+    databaseJson,
+    knowledgeDb,
+    imagesVault,
+    total,
+    anyOverLimit,
+    learningPausedByLimit,
+    warningMessage,
+  };
+}
+
+export interface StorageLimitEnforcementResult {
+  allowed: boolean;
+  prunedCount: number;
+  prunedIds: string[];
+  freedBytes: number;
+  reason?: string;
+}
+
+/**
+ * Enforces `siteLimitsConfig` before saving newly learned knowledge into IndexedDB (`SiteBrainVault`).
+ * - Under limits: immediately allowed.
+ * - Over `maxKnowledgeDbMb` or `maxTotalStorageMb`:
+ *   - `'pause_learning'`: refuses write with clear Bulgarian reason.
+ *   - `'auto_prune_least_used'`: removes oldest & least-used (`usedCount` lowest, `pinned !== true`)
+ *     records from IndexedDB until comfortably below limits (target 92% headroom). Never deletes pinned items.
+ */
+export async function enforceKnowledgeStorageLimit(options?: {
+  limits?: Partial<SiteLimitsConfig> | null;
+  incomingBytes?: number;
+  databaseJsonBytes?: number;
+}): Promise<StorageLimitEnforcementResult> {
+  const limits = resolveSiteLimitsConfig(options?.limits);
+  const incomingBytes = Math.max(0, options?.incomingBytes ?? 0);
+  const dbBytes = Math.max(0, options?.databaseJsonBytes ?? 0);
+
+  const metrics = await getVaultStorageRawMetrics();
+  const maxKnowledgeBytes = limits.maxKnowledgeDbMb * 1024 * 1024;
+  const maxTotalBytes = limits.maxTotalStorageMb * 1024 * 1024;
+
+  const projectedKnowledgeBytes = metrics.webKnowledgeBytes + incomingBytes;
+  const projectedTotalBytes = dbBytes + metrics.imagesBytes + projectedKnowledgeBytes;
+
+  const overKnowledge = projectedKnowledgeBytes > maxKnowledgeBytes;
+  const overTotal = projectedTotalBytes > maxTotalBytes;
+
+  if (!overKnowledge && !overTotal) {
+    return {
+      allowed: true,
+      prunedCount: 0,
+      prunedIds: [],
+      freedBytes: 0,
+    };
+  }
+
+  if (limits.onStorageFullPolicy === 'pause_learning') {
+    return {
+      allowed: false,
+      prunedCount: 0,
+      prunedIds: [],
+      freedBytes: 0,
+      reason: overKnowledge
+        ? `Лимитът за знания (${limits.maxKnowledgeDbMb} MB) е запълнен — самообучението е на пауза.`
+        : `Общият файлов лимит (${limits.maxTotalStorageMb} MB) е запълнен — самообучението е на пауза.`,
+    };
+  }
+
+  // auto_prune_least_used: free enough space to reach 92% headroom under both limits
+  const targetKnowledgeBytes = Math.floor(maxKnowledgeBytes * 0.92);
+  const targetKnowledgeByTotal = Math.max(
+    0,
+    Math.floor(maxTotalBytes * 0.92) - dbBytes - metrics.imagesBytes,
+  );
+  const effectiveTargetKnowledgeBytes = Math.min(targetKnowledgeBytes, targetKnowledgeByTotal);
+  const bytesToFree = Math.max(0, projectedKnowledgeBytes - effectiveTargetKnowledgeBytes);
+
+  const allItems = await getAllWebKnowledge();
+  const unpinned = allItems
+    .filter((item) => item.pinned !== true)
+    .sort(compareLeastUsefulFirst);
+
+  const prunedIds: string[] = [];
+  let freedBytes = 0;
+
+  for (const item of unpinned) {
+    if (freedBytes >= bytesToFree) break;
+    prunedIds.push(item.id);
+    freedBytes += Math.max(256, measureJsonBytes(item));
+  }
+
+  if (prunedIds.length > 0) {
+    await deleteWebKnowledgeItemsBulk(prunedIds);
+  }
+
+  const remainingKnowledgeBytes = Math.max(0, projectedKnowledgeBytes - freedBytes);
+  const stillOver =
+    remainingKnowledgeBytes > maxKnowledgeBytes ||
+    dbBytes + metrics.imagesBytes + remainingKnowledgeBytes > maxTotalBytes;
+
+  if (stillOver) {
+    return {
+      allowed: false,
+      prunedCount: prunedIds.length,
+      prunedIds,
+      freedBytes,
+      reason:
+        'Лимитът за файлове е достигнат и останалите знания са закачени (📌). Увеличи лимита или откачи стари записи.',
+    };
+  }
+
+  return {
+    allowed: true,
+    prunedCount: prunedIds.length,
+    prunedIds,
+    freedBytes,
   };
 }

@@ -37,7 +37,8 @@ export interface VaultImageMeta {
 export interface WebKnowledgeStats {
   total: number;
   byDomain: Record<ExpertDomain, number>;
-  bySource: Record<WebKnowledgeSourceName, number>;
+  bySource: Record<'OpenAlex' | 'EuropePMC' | 'Wikipedia' | 'GeminiMentor', number> &
+    Partial<Record<'YouTube' | 'Reddit' | 'StackExchange', number>>;
   lastLearnedAt: string | null;
 }
 
@@ -322,6 +323,9 @@ const VALID_KNOWLEDGE_SOURCES = new Set<WebKnowledgeSourceName>([
   'OpenAlex',
   'EuropePMC',
   'Wikipedia',
+  'YouTube',
+  'Reddit',
+  'StackExchange',
   'GeminiMentor',
 ]);
 
@@ -710,17 +714,22 @@ export function computeWebKnowledgeStats(items: WebKnowledgeItem[]): WebKnowledg
     health: 0,
     sexology_love: 0,
   };
-  const bySource: Record<WebKnowledgeSourceName, number> = {
+  const bySource: WebKnowledgeStats['bySource'] = {
     OpenAlex: 0,
     EuropePMC: 0,
     Wikipedia: 0,
+    YouTube: 0,
+    Reddit: 0,
+    StackExchange: 0,
     GeminiMentor: 0,
   };
   let lastLearnedAt: string | null = null;
 
   for (const item of items) {
     if (item.domain in byDomain) byDomain[item.domain] += 1;
-    if (item.sourceName in bySource) bySource[item.sourceName] += 1;
+    if (item.sourceName in bySource) {
+      bySource[item.sourceName] = (bySource[item.sourceName] ?? 0) + 1;
+    }
     if (!lastLearnedAt || item.learnedAt > lastLearnedAt) {
       lastLearnedAt = item.learnedAt;
     }

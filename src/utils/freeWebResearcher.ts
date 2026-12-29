@@ -1,6 +1,8 @@
 import type {
   ExpertDomain,
   ExpertDomainSelection,
+  FitnessHealthDomain,
+  SiteLimitsConfig,
   WebKnowledgeItem,
 } from '../types/fitness';
 import {
@@ -10,6 +12,10 @@ import {
 } from './imageVault';
 import { extractLocalKeywords } from './localBrain';
 import { resourceGuard } from './resourceGuard';
+import {
+  enforceKnowledgeStorageLimit,
+  measureJsonBytes,
+} from './storageDiagnostics';
 
 const REQUEST_TIMEOUT_MS = 6000;
 
@@ -547,30 +553,57 @@ export interface ResearchTopicResult {
   totalLibraryCount: number;
   addedItems: WebKnowledgeItem[];
   enQuery: string;
+  prunedCount?: number;
+  skippedReason?: string;
 }
 
 /**
  * Mode 1: On-demand free scientific research across OpenAlex, Europe PMC, and Wikipedia (0 API keys, 0 €).
+ * Enforces siteLimitsConfig before persisting to IndexedDB (`SiteBrainVault`).
  */
 export async function researchTopicAndLearn(
   query: string,
   domain: ExpertDomain,
   signal?: AbortSignal,
+  options?: {
+    limits?: Partial<SiteLimitsConfig> | null;
+    databaseJsonBytes?: number;
+  },
 ): Promise<ResearchTopicResult> {
+  const safeDomain: FitnessHealthDomain = domain === 'sport' ? 'sport' : 'health';
   const cleanQuery = query.trim();
   if (!cleanQuery || signal?.aborted) {
     const all = await getAllWebKnowledge();
     return { addedCount: 0, fetchedCount: 0, totalLibraryCount: all.length, addedItems: [], enQuery: '' };
   }
 
+  const activeLimits = options?.limits ?? resourceGuard.getSiteLimitsConfig();
+  const preCheck = await enforceKnowledgeStorageLimit({
+    limits: activeLimits,
+    incomingBytes: 0,
+    databaseJsonBytes: options?.databaseJsonBytes,
+  });
+  if (!preCheck.allowed) {
+    const all = await getAllWebKnowledge();
+    return {
+      addedCount: 0,
+      fetchedCount: 0,
+      totalLibraryCount: all.length,
+      addedItems: [],
+      enQuery: '',
+      prunedCount: preCheck.prunedCount,
+      skippedReason: preCheck.reason,
+    };
+  }
+
   const enQuery = translateBulgarianQueryToEnglish(cleanQuery);
   const [oaItems, epmcItems, bgWiki, enWiki] = await Promise.all([
-    fetchOpenAlexStudies(enQuery, cleanQuery, domain, signal),
-    fetchEuropePmcStudies(enQuery, cleanQuery, domain, signal),
+    fetchOpenAlexStudies(enQuery, cleanQuery, safeDomain, signal),
+    fetchEuropePmcStudies(enQuery, cleanQuery, safeDomain, signal),
     /[а-яё]/i.test(cleanQuery)
-      ? fetchWikipediaSummary('bg', cleanQuery, cleanQuery, domain, signal)
+      ? fetchWikipediaSummary('bg', cleanQuery, cleanQuery, safeDomain, signal)
       : Promise.resolve(null),
-    fetchWikipediaSummary('en', enQuery, cleanQuery, domain, signal),
+    fetchWikipediaSummary('en', enQuery, cleanQuery, safeDomain, signal),
   ]);
 
   if (signal?.aborted) {
@@ -585,6 +618,24 @@ export async function researchTopicAndLearn(
     ...(enWiki ? [enWiki] : []),
   ];
 
+  const writeCheck = await enforceKnowledgeStorageLimit({
+    limits: activeLimits,
+    incomingBytes: measureJsonBytes(combined),
+    databaseJsonBytes: options?.databaseJsonBytes,
+  });
+  if (!writeCheck.allowed) {
+    const all = await getAllWebKnowledge();
+    return {
+      addedCount: 0,
+      fetchedCount: combined.length,
+      totalLibraryCount: all.length,
+      addedItems: [],
+      enQuery,
+      prunedCount: preCheck.prunedCount + writeCheck.prunedCount,
+      skippedReason: writeCheck.reason,
+    };
+  }
+
   const saved = await saveWebKnowledgeItems(combined);
   return {
     addedCount: saved.added.length,
@@ -592,6 +643,9 @@ export async function researchTopicAndLearn(
     totalLibraryCount: saved.totalCount,
     addedItems: saved.added,
     enQuery,
+    ...(preCheck.prunedCount + writeCheck.prunedCount > 0
+      ? { prunedCount: preCheck.prunedCount + writeCheck.prunedCount }
+      : {}),
   };
 }
 
@@ -610,7 +664,7 @@ function pickRotatingTopic(
 }
 
 /**
- * Mode 2: Daily autonomous study across all 3 domains (0 API keys, 0 €).
+ * Mode 2: Daily autonomous study strictly across Fitness & Health (`sport`, `health`) (0 API keys, 0 €).
  */
 export async function runDailyAutonomousStudy(
   customTopics?: string[],
@@ -629,15 +683,28 @@ export async function runDailyAutonomousStudy(
     };
   }
 
+  const storageCheck = await enforceKnowledgeStorageLimit({
+    limits: resourceGuard.getSiteLimitsConfig(),
+  });
+  if (!storageCheck.allowed) {
+    const existing = await getAllWebKnowledge();
+    return {
+      addedCount: 0,
+      totalLibraryCount: existing.length,
+      topicsStudied: [],
+      skippedReason: storageCheck.reason,
+    };
+  }
+
   const controller = new AbortController();
   const onExternalAbort = () => controller.abort();
   options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
-  const unregister = resourceGuard.registerTask(controller, 'Дневно научно самообучение');
+  const unregister = resourceGuard.registerTask(controller, 'Дневно Фитнес & Здраве обучение');
 
   try {
     const existing = await getAllWebKnowledge();
     const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
-    const domains: ExpertDomain[] = ['sport', 'health', 'sexology_love'];
+    const domains: FitnessHealthDomain[] = ['sport', 'health'];
 
     let addedCount = 0;
     let totalLibraryCount = existing.length;
@@ -649,6 +716,14 @@ export async function runDailyAutonomousStudy(
       const topic = pickRotatingTopic(domain, seenTopics, domain === 'sport' ? customTopics : undefined);
       topicsStudied.push(topic);
       const res = await researchTopicAndLearn(topic, domain, controller.signal);
+      if (res.skippedReason) {
+        return {
+          addedCount,
+          totalLibraryCount: res.totalLibraryCount,
+          topicsStudied,
+          skippedReason: res.skippedReason,
+        };
+      }
       addedCount += res.addedCount;
       totalLibraryCount = res.totalLibraryCount;
       seenTopics.add(topic.toLowerCase());
@@ -666,7 +741,7 @@ export async function runDailyAutonomousStudy(
 }
 
 /**
- * Mode 3: Quiet background study while the browser tab stays open (interval governed by ResourceGuard, 0 Gemini calls).
+ * Mode 3: Quiet background study strictly for Fitness & Health (`sport`, `health`), governed by ResourceGuard + SiteLimitsConfig.
  */
 export async function runBackgroundQuietStudy(
   customTopics?: string[],
@@ -683,21 +758,35 @@ export async function runBackgroundQuietStudy(
     };
   }
 
+  const storagePre = await enforceKnowledgeStorageLimit({
+    limits: resourceGuard.getSiteLimitsConfig(),
+  });
+  if (!storagePre.allowed) {
+    const existing = await getAllWebKnowledge();
+    return {
+      addedCount: 0,
+      totalLibraryCount: existing.length,
+      domain: 'health',
+      topic: '',
+      skippedReason: storagePre.reason,
+    };
+  }
+
   const controller = new AbortController();
-  const unregister = resourceGuard.registerTask(controller, 'Тихо фоново обучение');
+  const unregister = resourceGuard.registerTask(controller, 'Тихо фоново обучение (Фитнес & Здраве)');
 
   try {
     const existing = await getAllWebKnowledge();
     const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
 
-    // Pick the domain with the fewest studies to naturally balance knowledge
-    const counts: Record<ExpertDomain, number> = { sport: 0, health: 0, sexology_love: 0 };
+    // Pick between sport & health ONLY (strictly no dating/sexology)
+    const counts: Record<FitnessHealthDomain, number> = { sport: 0, health: 0 };
     for (const item of existing) {
-      if (item.domain in counts) counts[item.domain] += 1;
+      if (item.domain === 'sport' || item.domain === 'health') {
+        counts[item.domain] += 1;
+      }
     }
-    const domain = (['sport', 'health', 'sexology_love'] as ExpertDomain[]).sort(
-      (a, b) => counts[a] - counts[b],
-    )[0];
+    const domain: FitnessHealthDomain = counts.sport <= counts.health ? 'sport' : 'health';
 
     const topic = pickRotatingTopic(domain, seenTopics, customTopics);
     const enQuery = translateBulgarianQueryToEnglish(topic);
@@ -717,6 +806,20 @@ export async function runBackgroundQuietStudy(
       };
     }
     const batch = [...oa.slice(0, 1), ...epmc.slice(0, 1)];
+    const writeCheck = await enforceKnowledgeStorageLimit({
+      limits: resourceGuard.getSiteLimitsConfig(),
+      incomingBytes: measureJsonBytes(batch),
+    });
+    if (!writeCheck.allowed) {
+      return {
+        addedCount: 0,
+        totalLibraryCount: existing.length,
+        domain,
+        topic,
+        skippedReason: writeCheck.reason,
+      };
+    }
+
     const saved = await saveWebKnowledgeItems(batch);
 
     return {
@@ -777,8 +880,12 @@ export async function runDeepStudyBatch(
     const existing = await getAllWebKnowledge();
     const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
 
-    const targetDomains: ExpertDomain[] =
-      domain === 'all' ? ['sport', 'health', 'sexology_love'] : [domain];
+    const targetDomains: FitnessHealthDomain[] =
+      domain === 'sport'
+        ? ['sport']
+        : domain === 'health'
+          ? ['health']
+          : ['sport', 'health'];
 
     const queue: Array<{ domain: ExpertDomain; topic: string }> = [];
     const addedTopicSet = new Set<string>();

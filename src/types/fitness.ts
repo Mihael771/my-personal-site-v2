@@ -736,6 +736,10 @@ export interface MediaGalleryItem {
   imageId: string;
 }
 
+export type LearningSourceId = 'science' | 'youtube' | 'reddit' | 'stackexchange';
+
+export type FitnessHealthDomain = 'sport' | 'health';
+
 export interface WebAutoLearnSettings {
   enabled: boolean;
   backgroundIntervalHours?: number;
@@ -743,13 +747,33 @@ export interface WebAutoLearnSettings {
   autoAskGeminiWhenUnsure: boolean;
   lastAutoSyncDate?: string;
   customTopics?: string[];
+  enabledLearningSources?: LearningSourceId[];
 }
 
 export type WebKnowledgeSourceName =
   | 'OpenAlex'
   | 'EuropePMC'
   | 'Wikipedia'
+  | 'YouTube'
+  | 'Reddit'
+  | 'StackExchange'
   | 'GeminiMentor';
+
+export type StorageFullPolicy = 'auto_prune_least_used' | 'pause_learning';
+
+export interface SiteLimitsConfig {
+  // 1. Лимит на оперативната памет (RAM) на сайта в браузъра
+  maxSiteRamMb: number; // 128 MB .. 2048 MB (по подразбиране 512 MB)
+  ramSoftWarningPercent: number; // по подразбиране 80 (%)
+  autoRamBrakeEnabled: boolean; // по подразбиране true
+
+  // 2. Лимит на дисковата памет за файловете с информация (database.json + IndexedDB знания + снимки)
+  maxTotalStorageMb: number; // 10 MB .. 1024 MB (по подразбиране 50 MB)
+  maxKnowledgeDbMb: number; // под-лимит за научени знания, по подразбиране 30 MB
+  maxImagesVaultMb: number; // под-лимит за снимки в IndexedDB, по подразбиране 15 MB
+  maxDatabaseJsonMb: number; // предупредителен таван за database.json, по подразбиране 5 MB
+  onStorageFullPolicy: StorageFullPolicy; // по подразбиране 'auto_prune_least_used'
+}
 
 export interface BrainPruneHistoryEntry {
   date: string;
@@ -896,6 +920,7 @@ export interface DiaryState {
   aiToneMode?: AiToneMode;
   autopilotEnabled?: boolean;
   resourceControlSettings?: ResourceControlSettings;
+  siteLimitsConfig?: SiteLimitsConfig;
   illnessEpisodes?: IllnessEpisode[];
   intradayHealthCheckins?: IntradayHealthCheckin[];
   aiModelSelection?: AiModelSelection;

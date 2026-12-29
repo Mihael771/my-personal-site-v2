@@ -440,6 +440,18 @@ export function sanitizeWebAutoLearnSettings(raw: unknown): WebAutoLearnSettings
       ? obj.lastAutoSyncDate.trim()
       : undefined;
 
+  const validLearningSources = new Set(['science', 'youtube', 'reddit', 'stackexchange']);
+  const enabledLearningSources = Array.isArray(obj.enabledLearningSources)
+    ? Array.from(
+        new Set(
+          obj.enabledLearningSources.filter(
+            (s): s is 'science' | 'youtube' | 'reddit' | 'stackexchange' =>
+              typeof s === 'string' && validLearningSources.has(s),
+          ),
+        ),
+      )
+    : undefined;
+
   return {
     enabled: obj.enabled !== false,
     backgroundIntervalHours: intervalRaw,
@@ -447,6 +459,9 @@ export function sanitizeWebAutoLearnSettings(raw: unknown): WebAutoLearnSettings
     autoAskGeminiWhenUnsure: obj.autoAskGeminiWhenUnsure !== false,
     ...(lastAutoSyncDate ? { lastAutoSyncDate } : {}),
     ...(customTopics && customTopics.length > 0 ? { customTopics } : {}),
+    ...(enabledLearningSources && enabledLearningSources.length > 0
+      ? { enabledLearningSources }
+      : {}),
   };
 }
 

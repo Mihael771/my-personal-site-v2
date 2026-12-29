@@ -58,6 +58,7 @@ import { sanitizeIntradayHealthCheckins } from './vitalsChatSync';
 import {
   sanitizeAiToneMode,
   sanitizeResourceControlSettings,
+  sanitizeSiteLimitsConfig,
 } from './resourceGuard';
 import { sanitizeAiModelSelection } from './aiModelRegistry';
 import { sanitizeApiQuotaState } from './quotaTracker';
@@ -2261,6 +2262,7 @@ export function parseDiaryPayload(rawText: string): {
     const resourceControlSettings = sanitizeResourceControlSettings(
       candidate.resourceControlSettings,
     );
+    const siteLimitsConfig = sanitizeSiteLimitsConfig(candidate.siteLimitsConfig);
     const illnessEpisodes = sanitizeIllnessEpisodes(candidate.illnessEpisodes);
     const intradayHealthCheckins = sanitizeIntradayHealthCheckins(
       candidate.intradayHealthCheckins,
@@ -2305,6 +2307,7 @@ export function parseDiaryPayload(rawText: string): {
         ...(aiToneMode !== undefined ? { aiToneMode } : {}),
         ...(autopilotEnabled !== undefined ? { autopilotEnabled } : {}),
         ...(resourceControlSettings !== undefined ? { resourceControlSettings } : {}),
+        ...(siteLimitsConfig !== undefined ? { siteLimitsConfig } : {}),
         ...(illnessEpisodes !== undefined ? { illnessEpisodes } : {}),
         ...(intradayHealthCheckins !== undefined ? { intradayHealthCheckins } : {}),
         ...(aiModelSelection !== undefined ? { aiModelSelection } : {}),

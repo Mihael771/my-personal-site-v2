@@ -24,20 +24,25 @@ import {
   Trash2,
   TrendingUp,
   Upload,
+  Video,
   X,
   Zap,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
+  AiModelSelection,
+  ApiQuotaState,
   BrainRetentionSettings,
   BrainTelemetry,
   DailyBiometricLog,
   DiaryState,
-  ExpertDomain,
+  FitnessHealthDomain,
   HevyWorkout,
+  LearningSourceId,
   LocalBrainDomain,
   LocalBrainRule,
   LocalBrainSource,
+  SiteLimitsConfig,
   WebAutoLearnSettings,
   WebKnowledgeItem,
   WebKnowledgeSourceName,
@@ -47,11 +52,15 @@ import {
   exportWebKnowledgeJson,
   extractLessonsFromPastedGeminiText,
   importWebKnowledgeJson,
-  researchTopicAndLearn,
-  runDailyAutonomousStudy,
-  runDeepStudyBatch,
   type DeepStudyProgress,
 } from '../utils/freeWebResearcher';
+import {
+  CURATED_YOUTUBE_CHANNELS,
+  DEFAULT_LEARNING_SOURCES,
+  learnFromYouTubeUrl,
+  researchMultiSourceFitnessHealth,
+  runMultiSourceStudySession,
+} from '../utils/youtubeLearner';
 import {
   deleteWebKnowledgeItem,
   saveWebKnowledgeItems,
@@ -75,6 +84,7 @@ import {
   formatBytesCompact,
   formatBytesMb,
   getDaysUntilNextPrune,
+  measureJsonBytes,
   resolveBrainRetentionSettings,
   type StorageDiagnosticsReport,
 } from '../utils/storageDiagnostics';
@@ -89,12 +99,17 @@ interface LocalBrainCardProps {
   botIq: BotIqResult;
   webAutoLearnSettings?: WebAutoLearnSettings;
   brainRetentionSettings?: BrainRetentionSettings;
+  siteLimitsConfig?: SiteLimitsConfig;
+  geminiApiKey?: string;
+  aiModelSelection?: AiModelSelection;
+  apiQuotaState?: ApiQuotaState;
   diaryState?: DiaryState;
   actualStartupLoadMs?: number | null;
   onSaveRules: (nextRules: LocalBrainRule[]) => Promise<void> | void;
   onSaveBrainTelemetry: (next: BrainTelemetry) => Promise<void> | void;
   onSaveWebAutoLearnSettings: (next: WebAutoLearnSettings) => Promise<void> | void;
   onSaveBrainRetentionSettings?: (next: BrainRetentionSettings) => Promise<void> | void;
+  onSaveApiQuotaState?: (next: ApiQuotaState) => Promise<void> | void;
   onRefreshWebKnowledge: () => Promise<void> | void;
   onOpenGeminiChatImport?: () => void;
 }
@@ -143,11 +158,34 @@ const WEB_SOURCE_META: Record<
     label: 'Wikipedia',
     badgeClass: 'border-slate-400/35 bg-slate-500/15 text-slate-200',
   },
+  YouTube: {
+    label: 'YouTube',
+    badgeClass: 'border-rose-400/40 bg-rose-500/15 text-rose-200',
+  },
+  Reddit: {
+    label: 'Reddit',
+    badgeClass: 'border-orange-400/40 bg-orange-500/15 text-orange-200',
+  },
+  StackExchange: {
+    label: 'Stack Exchange',
+    badgeClass: 'border-cyan-400/40 bg-cyan-500/15 text-cyan-200',
+  },
   GeminiMentor: {
     label: 'Gemini Ментор',
     badgeClass: 'border-amber-400/40 bg-amber-500/15 text-amber-200',
   },
 };
+
+const LEARNING_SOURCE_OPTIONS: Array<{
+  id: LearningSourceId;
+  label: string;
+  hint: string;
+}> = [
+  { id: 'science', label: 'Научни бази', hint: 'OpenAlex · EuropePMC · Wiki' },
+  { id: 'youtube', label: 'YouTube', hint: 'Фитнес & Здраве канали' },
+  { id: 'reddit', label: 'Reddit', hint: 'r/Fitness · r/sleep · r/nutrition' },
+  { id: 'stackexchange', label: 'Stack Exchange', hint: 'Fitness · MedSci · Biology' },
+];
 
 export function LocalBrainCard({
   rules,
@@ -159,12 +197,17 @@ export function LocalBrainCard({
   botIq,
   webAutoLearnSettings,
   brainRetentionSettings,
+  siteLimitsConfig,
+  geminiApiKey,
+  aiModelSelection,
+  apiQuotaState,
   diaryState,
   actualStartupLoadMs,
   onSaveRules,
   onSaveBrainTelemetry,
   onSaveWebAutoLearnSettings,
   onSaveBrainRetentionSettings,
+  onSaveApiQuotaState,
   onRefreshWebKnowledge,
   onOpenGeminiChatImport,
 }: LocalBrainCardProps) {
@@ -175,6 +218,11 @@ export function LocalBrainCard({
     }),
     [webAutoLearnSettings],
   );
+  const enabledSources = useMemo<LearningSourceId[]>(() => {
+    const raw = settings.enabledLearningSources;
+    return Array.isArray(raw) && raw.length > 0 ? raw : DEFAULT_LEARNING_SOURCES;
+  }, [settings.enabledLearningSources]);
+
   const telemetry = useMemo<BrainTelemetry>(
     () => ({
       ...DEFAULT_BRAIN_TELEMETRY,
@@ -198,19 +246,26 @@ export function LocalBrainCard({
   const [editingText, setEditingText] = useState('');
   const [editingDomain, setEditingDomain] = useState<LocalBrainDomain>('sport');
 
-  // Tab 2: Unlimited Scientific Library state
+  // Tab 2: Fitness & Health Multi-Source Library state
   const [libSearch, setLibSearch] = useState('');
   const [libSourceFilter, setLibSourceFilter] = useState<WebKnowledgeSourceName | 'all'>('all');
-  const [libDomainFilter, setLibDomainFilter] = useState<ExpertDomain | 'all'>('all');
-  const [deepStudyDomain, setDeepStudyDomain] = useState<ExpertDomain | 'all'>('all');
+  const [libDomainFilter, setLibDomainFilter] = useState<FitnessHealthDomain | 'all'>('all');
+  const [deepStudyDomain, setDeepStudyDomain] = useState<FitnessHealthDomain | 'all'>('all');
   const [deepStudyCount, setDeepStudyCount] = useState<15 | 30 | 50>(15);
   const [isStudying, setIsStudying] = useState(false);
   const [deepProgress, setDeepProgress] = useState<DeepStudyProgress | null>(null);
   const deepStudyAbortRef = useRef<AbortController | null>(null);
   const [customTopicInput, setCustomTopicInput] = useState('');
   const [pasteGeminiText, setPasteGeminiText] = useState('');
-  const [pasteGeminiDomain, setPasteGeminiDomain] = useState<ExpertDomain>('health');
+  const [pasteGeminiDomain, setPasteGeminiDomain] = useState<FitnessHealthDomain>('health');
   const importFileRef = useRef<HTMLInputElement | null>(null);
+
+  // YouTube URL learner state
+  const [ytUrlInput, setYtUrlInput] = useState('');
+  const [ytDomain, setYtDomain] = useState<FitnessHealthDomain>('sport');
+  const [ytNotesInput, setYtNotesInput] = useState('');
+  const [ytUseGemini, setYtUseGemini] = useState(false);
+  const [ytLoading, setYtLoading] = useState(false);
 
   // Tab 3: Storage Diagnostics & 30-Day Pruning state
   const [diagnostics, setDiagnostics] = useState<StorageDiagnosticsReport | null>(null);
@@ -374,15 +429,37 @@ export function LocalBrainCard({
     await onSaveRules(rules.filter((r) => r.id !== ruleId));
   }
 
-  // Handlers — Unlimited Scientific Library
+  // Handlers — Multi-Source Fitness & Health Library (YouTube, Reddit, Stack Exchange, Science)
+  async function handleToggleLearningSource(sourceId: LearningSourceId) {
+    const exists = enabledSources.includes(sourceId);
+    const next = exists
+      ? enabledSources.filter((s) => s !== sourceId)
+      : [...enabledSources, sourceId];
+    if (next.length === 0) {
+      setStatusMessage('Остави поне 1 активен източник за самообучение.');
+      return;
+    }
+    await onSaveWebAutoLearnSettings({
+      ...settings,
+      enabledLearningSources: next,
+    });
+  }
+
   async function handleDailyAutonomousStudy() {
     if (isStudying) return;
     setIsStudying(true);
     setDeepProgress(null);
-    setStatusMessage('Търсене в OpenAlex, Europe PMC и Wikipedia (0 €)...');
+    setStatusMessage(
+      'Търсене за Фитнес & Здраве в активните източници (Научни бази, YouTube, Reddit, Stack Exchange · 0 €)...',
+    );
     try {
-      const res = await runDailyAutonomousStudy(settings.customTopics, {
-        isManualUserTriggered: true,
+      const res = await runMultiSourceStudySession({
+        domain: 'all',
+        targetCount: 8,
+        sources: enabledSources,
+        customTopics: settings.customTopics,
+        limits: siteLimitsConfig,
+        databaseJsonBytes: measureJsonBytes(effectiveDbForSize),
       });
       if (res.skippedReason) {
         setStatusMessage(`🛡️ ${res.skippedReason}`);
@@ -394,10 +471,10 @@ export function LocalBrainCard({
         lastAutoSyncDate: new Date().toISOString().slice(0, 10),
       });
       setStatusMessage(
-        `Самообучението завърши: +${res.addedCount} нови научни резюмета (общо ${res.totalLibraryCount} в IndexedDB).`,
+        `Самообучението завърши: +${res.addedCount} нови Фитнес & Здраве знания${res.prunedCount ? ` (авто-почистени ${res.prunedCount} стари)` : ''} — общо ${res.totalLibraryCount} в IndexedDB.`,
       );
     } catch {
-      setStatusMessage('Временна мрежова грешка при безплатните научни API-та.');
+      setStatusMessage('Временна мрежова грешка при безплатните източници.');
     } finally {
       setIsStudying(false);
     }
@@ -410,13 +487,16 @@ export function LocalBrainCard({
     setIsStudying(true);
     setStatusMessage(null);
     try {
-      const res = await runDeepStudyBatch(
-        deepStudyDomain,
-        deepStudyCount,
-        (prog) => setDeepProgress(prog),
-        settings.customTopics,
-        controller.signal,
-      );
+      const res = await runMultiSourceStudySession({
+        domain: deepStudyDomain,
+        targetCount: deepStudyCount,
+        sources: enabledSources,
+        customTopics: settings.customTopics,
+        limits: siteLimitsConfig,
+        databaseJsonBytes: measureJsonBytes(effectiveDbForSize),
+        onProgress: (prog) => setDeepProgress(prog),
+        signal: controller.signal,
+      });
       if (res.skippedReason) {
         setStatusMessage(`🛡️ ${res.skippedReason}`);
         return;
@@ -428,8 +508,8 @@ export function LocalBrainCard({
       });
       setStatusMessage(
         res.aborted
-          ? `Учебната сесия беше спряна: запазени +${res.addedCount} нови проучвания (общо ${res.totalLibraryCount} в библиотеката).`
-          : `Интензивната учебна сесия (+${deepStudyCount}) завърши: +${res.addedCount} нови научни източника (общо ${res.totalLibraryCount} в библиотеката, 0 €).`,
+          ? `Учебната сесия беше спряна: запазени +${res.addedCount} нови източника (общо ${res.totalLibraryCount} в библиотеката).`
+          : `Интензивната сесия (+${deepStudyCount}) завърши: +${res.addedCount} нови Фитнес & Здраве източника${res.prunedCount ? ` · почистени ${res.prunedCount} стари` : ''} (общо ${res.totalLibraryCount}, 0 €).`,
       );
     } catch {
       setStatusMessage('Сесията беше прекъсната поради мрежова грешка.');
@@ -457,16 +537,56 @@ export function LocalBrainCard({
     if (alsoResearchNow) {
       setIsStudying(true);
       try {
-        const targetDom: ExpertDomain =
-          deepStudyDomain === 'all' ? 'health' : deepStudyDomain;
-        const res = await researchTopicAndLearn(clean, targetDom);
+        const targetDom: FitnessHealthDomain =
+          deepStudyDomain === 'sport' ? 'sport' : 'health';
+        const res = await researchMultiSourceFitnessHealth({
+          query: clean,
+          domain: targetDom,
+          sources: enabledSources,
+          limits: siteLimitsConfig,
+          databaseJsonBytes: measureJsonBytes(effectiveDbForSize),
+        });
         await onRefreshWebKnowledge();
-        setStatusMessage(
-          `Проучена тема „${clean}“ (${res.enQuery}): +${res.addedCount} нови научни записа.`,
-        );
+        if (res.skippedReason) {
+          setStatusMessage(`🛡️ ${res.skippedReason}`);
+        } else {
+          setStatusMessage(
+            `Проучена тема „${clean}“ (${res.enQuery}): +${res.addedCount} нови знания от активните източници.`,
+          );
+        }
       } finally {
         setIsStudying(false);
       }
+    }
+  }
+
+  async function handleLearnYouTubeVideo() {
+    if (ytLoading || !ytUrlInput.trim()) return;
+    setYtLoading(true);
+    setStatusMessage(null);
+    try {
+      const res = await learnFromYouTubeUrl({
+        url: ytUrlInput,
+        domain: ytDomain,
+        manualNotes: ytNotesInput,
+        useGeminiSummary: ytUseGemini && Boolean(geminiApiKey?.trim()),
+        geminiApiKey,
+        modelSelection: aiModelSelection,
+        apiQuotaState,
+        onQuotaStateChange: (next) => {
+          void onSaveApiQuotaState?.(next);
+        },
+        limits: siteLimitsConfig,
+        databaseJsonBytes: measureJsonBytes(effectiveDbForSize),
+      });
+      await onRefreshWebKnowledge();
+      setStatusMessage(res.message);
+      if (res.ok) {
+        setYtUrlInput('');
+        setYtNotesInput('');
+      }
+    } finally {
+      setYtLoading(false);
     }
   }
 
@@ -584,11 +704,11 @@ export function LocalBrainCard({
               <Brain className="h-4 w-4" />
             </span>
             <h2 className="text-base font-bold text-white">
-              Самообучаващ се мозък (Локален + Интернет + Gemini Ментор)
+              Самообучаващ се мозък — Фитнес &amp; Здраве (100% локално)
             </h2>
           </div>
           <p className="text-xs text-slate-400">
-            Неограничени лични правила в database.json + неограничена научна библиотека (OpenAlex, Europe PMC, Wikipedia, Gemini Ментор) в IndexedDB.
+            Самообучение от YouTube, Reddit, Stack Exchange, OpenAlex, Europe PMC и Wikipedia — заключено строго в Фитнес &amp; Здраве, съхранявано само в IndexedDB (без Ollama).
           </p>
         </div>
 
@@ -598,12 +718,12 @@ export function LocalBrainCard({
           </div>
           <div className="text-2xl font-black leading-tight">{botIq.totalIq}</div>
           <div className="text-[10px] opacity-80">
-            {rules.length} правила · {webKnowledgeStats.total} научни записа
+            {rules.length} правила · {webKnowledgeStats.total} знания
           </div>
         </div>
       </div>
 
-      {/* IQ Breakdown + 3 Domain Progress Bars + History */}
+      {/* IQ Breakdown + 2 Fitness/Health Domain Progress Bars + History */}
       <div className="mt-4 grid grid-cols-1 gap-3 lg:grid-cols-12">
         {/* Breakdown */}
         <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-3.5 lg:col-span-5">
@@ -641,27 +761,25 @@ export function LocalBrainCard({
           </p>
         </div>
 
-        {/* 3 Domain Progress Bars */}
+        {/* 2 Strict Fitness & Health Domain Progress Bars */}
         <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-3.5 lg:col-span-4">
           <div className="mb-2.5 flex items-center justify-between text-xs font-semibold text-slate-200">
-            <span>Покритие по експертни сфери</span>
-            <span className="text-[10px] text-slate-400">Правила + Наука</span>
+            <span>Покритие: Фитнес &amp; Здраве</span>
+            <span className="text-[10px] text-slate-400">2 заключени сфери</span>
           </div>
-          <div className="space-y-3">
-            {(['sport', 'health', 'sexology_love'] as ExpertDomain[]).map((dom) => {
+          <div className="space-y-3.5">
+            {(['sport', 'health'] as FitnessHealthDomain[]).map((dom) => {
               const count = botIq.domainCounts[dom];
               const pct = Math.min(100, Math.round((count / 25) * 100));
-              const meta = EXPERT_DOMAIN_META[dom];
-              const barColor =
+              const barColor = dom === 'sport' ? 'bg-emerald-400' : 'bg-sky-400';
+              const label =
                 dom === 'sport'
-                  ? 'bg-emerald-400'
-                  : dom === 'health'
-                    ? 'bg-sky-400'
-                    : 'bg-rose-400';
+                  ? 'Фитнес, Сила, Хипертрофия & Хранене'
+                  : 'Здраве, Vitals, Сън & Възстановяване';
               return (
                 <div key={dom}>
                   <div className="mb-1 flex items-center justify-between text-[11px]">
-                    <span className="font-medium text-slate-200">{meta.shortLabel}</span>
+                    <span className="font-medium text-slate-200">{label}</span>
                     <span className="font-semibold text-slate-300">{count} знания</span>
                   </div>
                   <div className="h-2 w-full overflow-hidden rounded-full bg-slate-800">
@@ -673,6 +791,9 @@ export function LocalBrainCard({
                 </div>
               );
             })}
+            <p className="text-[10px] leading-snug text-slate-400">
+              Обхватът на самообучението е заключен строго за спорт, хранене, биометрия, сън и здраве.
+            </p>
           </div>
         </div>
 
@@ -738,6 +859,7 @@ export function LocalBrainCard({
 
           <button
             type="button"
+            data-testid="brain-library-tab-btn"
             onClick={() => setActiveTab('library')}
             className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold transition ${
               activeTab === 'library'
@@ -746,7 +868,7 @@ export function LocalBrainCard({
             }`}
           >
             <BookOpen className="h-3.5 w-3.5" />
-            <span>Научна библиотека ({webKnowledgeStats.total} · ∞ без лимит)</span>
+            <span>Библиотека знания ({webKnowledgeStats.total})</span>
           </button>
 
           <button
@@ -777,11 +899,18 @@ export function LocalBrainCard({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums text-slate-400">
-          <span>OpenAlex: {webKnowledgeStats.bySource.OpenAlex}</span>
+          <span className="text-rose-300">YT: {webKnowledgeStats.bySource.YouTube ?? 0}</span>
           <span>·</span>
-          <span>EuropePMC: {webKnowledgeStats.bySource.EuropePMC}</span>
+          <span className="text-orange-300">Reddit: {webKnowledgeStats.bySource.Reddit ?? 0}</span>
           <span>·</span>
-          <span>Wiki: {webKnowledgeStats.bySource.Wikipedia}</span>
+          <span className="text-cyan-300">SE: {webKnowledgeStats.bySource.StackExchange ?? 0}</span>
+          <span>·</span>
+          <span>
+            Наука:{' '}
+            {webKnowledgeStats.bySource.OpenAlex +
+              webKnowledgeStats.bySource.EuropePMC +
+              webKnowledgeStats.bySource.Wikipedia}
+          </span>
           <span>·</span>
           <span className="text-amber-300">
             Ментор: {webKnowledgeStats.bySource.GeminiMentor}
@@ -811,7 +940,7 @@ export function LocalBrainCard({
               >
                 Всички ({rules.length})
               </button>
-              {(['sport', 'health', 'sexology_love', 'style'] as LocalBrainDomain[]).map((dom) => {
+              {(['sport', 'health', 'style'] as LocalBrainDomain[]).map((dom) => {
                 const count = rules.filter((r) => resolveRuleDomain(r) === dom).length;
                 return (
                   <button
@@ -848,9 +977,8 @@ export function LocalBrainCard({
               aria-label="Сфера на правилото"
               className="rounded-xl border border-white/10 bg-slate-950/80 px-3 py-2 text-xs text-white outline-none focus:border-emerald-400/50 sm:col-span-3"
             >
-              <option value="sport">Спорт</option>
-              <option value="health">Здраве</option>
-              <option value="sexology_love">Сексология & Любов</option>
+              <option value="sport">Спорт &amp; Фитнес</option>
+              <option value="health">Здраве &amp; Vitals</option>
               <option value="style">Стил на отговори</option>
             </select>
             <input
@@ -900,9 +1028,8 @@ export function LocalBrainCard({
                             onChange={(e) => setEditingDomain(e.target.value as LocalBrainDomain)}
                             className="rounded-lg border border-white/10 bg-slate-900 px-2.5 py-1.5 text-xs text-white"
                           >
-                            <option value="sport">Спорт</option>
-                            <option value="health">Здраве</option>
-                            <option value="sexology_love">Сексология & Любов</option>
+                            <option value="sport">Спорт &amp; Фитнес</option>
+                            <option value="health">Здраве &amp; Vitals</option>
                             <option value="style">Стил</option>
                           </select>
                           <input
@@ -1036,14 +1163,13 @@ export function LocalBrainCard({
               <div className="flex flex-wrap items-center gap-1.5">
                 <select
                   value={deepStudyDomain}
-                  onChange={(e) => setDeepStudyDomain(e.target.value as ExpertDomain | 'all')}
+                  onChange={(e) => setDeepStudyDomain(e.target.value as FitnessHealthDomain | 'all')}
                   aria-label="Сфера за интензивна сесия"
                   className="rounded-xl border border-white/10 bg-slate-900 px-2.5 py-2 text-xs text-white"
                 >
-                  <option value="all">Всички 3 сфери</option>
-                  <option value="sport">Спорт</option>
-                  <option value="health">Здраве</option>
-                  <option value="sexology_love">Сексология & Любов</option>
+                  <option value="all">Фитнес &amp; Здраве (и двете)</option>
+                  <option value="sport">Фитнес, Сила &amp; Хранене</option>
+                  <option value="health">Здраве, Vitals &amp; Сън</option>
                 </select>
 
                 <div
@@ -1156,6 +1282,132 @@ export function LocalBrainCard({
             </div>
           )}
 
+          {/* Multi-Source Selector (Strictly Fitness & Health, 0 Ollama) */}
+          <div
+            data-testid="learning-sources-panel"
+            className="rounded-2xl border border-sky-400/20 bg-slate-950/65 p-3.5 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white">
+                Активни безплатни източници (Фитнес &amp; Здраве · 100% в браузъра)
+              </span>
+              {siteLimitsConfig && (
+                <span className="font-mono text-[10px] text-violet-200">
+                  Лимит знания: {siteLimitsConfig.maxKnowledgeDbMb} MB ·{' '}
+                  {siteLimitsConfig.onStorageFullPolicy === 'pause_learning'
+                    ? 'Пауза при лимит'
+                    : 'Авто-почистване'}
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label="Източници за самообучение">
+              {LEARNING_SOURCE_OPTIONS.map((src) => {
+                const active = enabledSources.includes(src.id);
+                return (
+                  <button
+                    key={src.id}
+                    type="button"
+                    data-testid={`source-toggle-${src.id}`}
+                    aria-pressed={active}
+                    onClick={() => void handleToggleLearningSource(src.id)}
+                    className={`rounded-xl border px-3 py-2 text-left transition ${
+                      active
+                        ? 'border-sky-400/50 bg-sky-500/15 text-white'
+                        : 'border-white/10 bg-slate-900/70 text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between text-xs font-semibold">
+                      <span>{src.label}</span>
+                      <span className="text-[10px]">{active ? '✓' : '○'}</span>
+                    </div>
+                    <div className="mt-0.5 text-[10px] opacity-80">{src.hint}</div>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* YouTube Video & Channels Learner (Fitness & Health Only) */}
+          <div
+            data-testid="youtube-learner-card"
+            className="rounded-2xl border border-rose-400/25 bg-rose-500/[0.04] p-3.5 space-y-2.5"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-xs font-semibold text-rose-100">
+                <Video className="h-4 w-4 text-rose-300" aria-hidden="true" />
+                <span>Усвои знание от YouTube видео (Фитнес &amp; Здраве)</span>
+              </div>
+              <select
+                value={ytDomain}
+                onChange={(e) => setYtDomain(e.target.value as FitnessHealthDomain)}
+                aria-label="Сфера на YouTube видеото"
+                className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-[11px] text-white"
+              >
+                <option value="sport">Фитнес &amp; Сила</option>
+                <option value="health">Здраве, Vitals &amp; Сън</option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-12">
+              <input
+                type="url"
+                data-testid="youtube-url-input"
+                value={ytUrlInput}
+                onChange={(e) => setYtUrlInput(e.target.value)}
+                placeholder="Постави YouTube линк (youtube.com/watch?v=... или youtu.be/...)..."
+                className="rounded-xl border border-white/10 bg-slate-950/80 px-3 py-2 text-xs text-white placeholder-slate-500 outline-none focus:border-rose-400/50 sm:col-span-9"
+              />
+              <button
+                type="button"
+                data-testid="youtube-learn-btn"
+                disabled={ytLoading || ytUrlInput.trim().length < 6}
+                onClick={() => void handleLearnYouTubeVideo()}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-rose-400/45 bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30 disabled:opacity-45 sm:col-span-3"
+              >
+                {ytLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Video className="h-3.5 w-3.5" />
+                )}
+                <span>Усвои YouTube видео</span>
+              </button>
+            </div>
+
+            <textarea
+              rows={2}
+              data-testid="youtube-notes-input"
+              value={ytNotesInput}
+              onChange={(e) => setYtNotesInput(e.target.value)}
+              placeholder="По избор: постави транскрипт, описание или ключови изводи от видеото за по-дълбоки точки..."
+              className="w-full rounded-xl border border-white/10 bg-slate-950/80 p-2 text-xs text-white placeholder-slate-500 outline-none focus:border-rose-400/50"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+              <div className="flex flex-wrap items-center gap-1.5 text-slate-400">
+                <span>Научни канали в пула:</span>
+                {CURATED_YOUTUBE_CHANNELS.map((ch) => (
+                  <span
+                    key={ch.id}
+                    className="rounded-md border border-white/10 bg-slate-900/70 px-1.5 py-0.5 text-[10px] text-slate-300"
+                  >
+                    {ch.name}
+                  </span>
+                ))}
+              </div>
+              {Boolean(geminiApiKey?.trim()) && (
+                <label className="inline-flex cursor-pointer items-center gap-1.5 text-amber-200 select-none">
+                  <input
+                    type="checkbox"
+                    checked={ytUseGemini}
+                    onChange={(e) => setYtUseGemini(e.target.checked)}
+                    className="h-3.5 w-3.5 accent-amber-400"
+                  />
+                  <span>Обобщи с Gemini (по избор)</span>
+                </label>
+              )}
+            </div>
+          </div>
+
           {/* Automation Toggles */}
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
             <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-white/10 bg-slate-950/60 p-3 text-xs">
@@ -1194,7 +1446,7 @@ export function LocalBrainCard({
                   Интернет наука при въпрос (0 €)
                 </div>
                 <div className="text-[11px] text-slate-400">
-                  Търси в OpenAlex/EuropePMC/Wikipedia и записва знанията в IndexedDB.
+                  Търси в YouTube, Reddit, Stack Exchange и научни бази (Фитнес &amp; Здраве) и записва в IndexedDB.
                 </div>
               </div>
             </label>
@@ -1240,7 +1492,7 @@ export function LocalBrainCard({
                       void handleAddCustomTopic(false);
                     }
                   }}
-                  placeholder="Напр. креатин и сън, L-цитрулин, attachment style..."
+                  placeholder="Напр. креатин и сън, HRV при претрениране, RIR хипертрофия..."
                   className="flex-1 rounded-xl border border-white/10 bg-slate-900 px-3 py-1.5 text-xs text-white placeholder-slate-500"
                 />
                 <button
@@ -1289,13 +1541,12 @@ export function LocalBrainCard({
                 </span>
                 <select
                   value={pasteGeminiDomain}
-                  onChange={(e) => setPasteGeminiDomain(e.target.value as ExpertDomain)}
+                  onChange={(e) => setPasteGeminiDomain(e.target.value as FitnessHealthDomain)}
                   aria-label="Сфера на поставения отговор"
                   className="rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-[11px] text-white"
                 >
-                  <option value="sport">Спорт</option>
-                  <option value="health">Здраве</option>
-                  <option value="sexology_love">Сексология & Любов</option>
+                  <option value="sport">Фитнес &amp; Сила</option>
+                  <option value="health">Здраве &amp; Vitals</option>
                 </select>
               </div>
               <textarea
@@ -1327,44 +1578,55 @@ export function LocalBrainCard({
                 type="text"
                 value={libSearch}
                 onChange={(e) => setLibSearch(e.target.value)}
-                placeholder="Търси в научната библиотека (заглавие, извод, ключови думи)..."
+                placeholder="Търси в библиотеката (заглавие, извод, ключови думи)..."
                 className="w-full rounded-xl border border-white/10 bg-slate-950/80 py-2 pl-9 pr-3 text-xs text-white placeholder-slate-500 outline-none focus:border-sky-400/50"
               />
             </div>
 
             <div className="flex flex-wrap items-center gap-1">
-              {(['all', 'OpenAlex', 'EuropePMC', 'Wikipedia', 'GeminiMentor'] as const).map(
-                (src) => (
-                  <button
-                    key={src}
-                    type="button"
-                    onClick={() => setLibSourceFilter(src)}
-                    className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
-                      libSourceFilter === src
-                        ? 'border-sky-400/45 bg-sky-500/20 text-sky-100'
-                        : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-slate-200'
-                    }`}
-                  >
-                    {src === 'all'
-                      ? 'Всички'
-                      : src === 'GeminiMentor'
-                        ? 'Gemini Ментор'
+              {(
+                [
+                  'all',
+                  'YouTube',
+                  'Reddit',
+                  'StackExchange',
+                  'OpenAlex',
+                  'EuropePMC',
+                  'Wikipedia',
+                  'GeminiMentor',
+                ] as const
+              ).map((src) => (
+                <button
+                  key={src}
+                  type="button"
+                  data-testid={`lib-source-filter-${src}`}
+                  onClick={() => setLibSourceFilter(src)}
+                  className={`rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition ${
+                    libSourceFilter === src
+                      ? 'border-sky-400/45 bg-sky-500/20 text-sky-100'
+                      : 'border-white/10 bg-slate-950/60 text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {src === 'all'
+                    ? 'Всички'
+                    : src === 'GeminiMentor'
+                      ? 'Ментор'
+                      : src === 'StackExchange'
+                        ? 'StackEx'
                         : src}
-                  </button>
-                ),
-              )}
+                </button>
+              ))}
             </div>
 
             <select
               value={libDomainFilter}
-              onChange={(e) => setLibDomainFilter(e.target.value as ExpertDomain | 'all')}
+              onChange={(e) => setLibDomainFilter(e.target.value as FitnessHealthDomain | 'all')}
               aria-label="Филтър по сфера"
               className="rounded-xl border border-white/10 bg-slate-950/80 px-2.5 py-1.5 text-xs text-white"
             >
-              <option value="all">Всички сфери</option>
-              <option value="sport">Спорт</option>
-              <option value="health">Здраве</option>
-              <option value="sexology_love">Сексология & Любов</option>
+              <option value="all">Фитнес &amp; Здраве</option>
+              <option value="sport">Фитнес &amp; Сила</option>
+              <option value="health">Здраве &amp; Vitals</option>
             </select>
           </div>
 

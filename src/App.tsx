@@ -110,6 +110,7 @@ import type {
   RecoveryMode,
   ResourceControlSettings,
   SavedCoachProtocol,
+  SiteLimitsConfig,
   SupplementCycleConfig,
   ThemeAccent,
   TrainingGoalPhase,
@@ -124,6 +125,7 @@ import {
   resourceGuard,
   sanitizeAiToneMode,
   sanitizeResourceControlSettings,
+  sanitizeSiteLimitsConfig,
 } from './utils/resourceGuard';
 import { sanitizeDecisionLogs } from './utils/decisionJournal';
 import { sanitizePersonalCodex } from './utils/energyRoiAndCodex';
@@ -2026,6 +2028,19 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSaveSiteLimitsConfig(nextLimits: SiteLimitsConfig) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeSiteLimitsConfig(nextLimits);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { siteLimitsConfig: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.siteLimitsConfig;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
   async function handleSaveAiModelSelection(nextSelection: AiModelSelection) {
     const prevState = stateRef.current;
     const cleaned = sanitizeAiModelSelection(nextSelection);
@@ -2075,6 +2090,10 @@ export default function App() {
   }, [state.resourceControlSettings]);
 
   useEffect(() => {
+    resourceGuard.syncSiteLimitsFromState(state.siteLimitsConfig);
+  }, [state.siteLimitsConfig]);
+
+  useEffect(() => {
     resourceGuard.setMemoryEstimatorCallback(() => {
       try {
         return JSON.stringify(stateRef.current).length;
@@ -2085,9 +2104,13 @@ export default function App() {
     resourceGuard.setPersistenceCallback((nextSettings) => {
       void handleSaveResourceControlSettings(nextSettings);
     });
+    resourceGuard.setSiteLimitsPersistenceCallback((nextLimits) => {
+      void handleSaveSiteLimitsConfig(nextLimits);
+    });
     return () => {
       resourceGuard.setMemoryEstimatorCallback(null);
       resourceGuard.setPersistenceCallback(null);
+      resourceGuard.setSiteLimitsPersistenceCallback(null);
     };
   }, []);
 
@@ -2710,6 +2733,7 @@ export default function App() {
               aiToneMode={state.aiToneMode}
               autopilotEnabled={state.autopilotEnabled}
               resourceControlSettings={state.resourceControlSettings}
+              siteLimitsConfig={state.siteLimitsConfig}
               aiModelSelection={state.aiModelSelection}
               apiQuotaState={state.apiQuotaState}
               intradayHealthCheckins={state.intradayHealthCheckins ?? []}
@@ -2729,6 +2753,7 @@ export default function App() {
               onSaveAiToneMode={handleSaveAiToneMode}
               onSaveAutopilotEnabled={handleSaveAutopilotEnabled}
               onSaveResourceControlSettings={handleSaveResourceControlSettings}
+              onSaveSiteLimitsConfig={handleSaveSiteLimitsConfig}
               onSaveAiModelSelection={handleSaveAiModelSelection}
               onSaveApiQuotaState={handleSaveApiQuotaState}
               onSaveIntradayHealthCheckins={handleSaveIntradayHealthCheckins}

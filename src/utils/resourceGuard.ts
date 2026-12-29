@@ -2,6 +2,8 @@ import type {
   AiToneMode,
   BackgroundResourceMode,
   ResourceControlSettings,
+  SiteLimitsConfig,
+  StorageFullPolicy,
 } from '../types/fitness';
 import {
   clearImageVaultMemoryCaches,
@@ -9,12 +11,25 @@ import {
 } from './imageVault';
 
 export const RAM_LIMIT_PRESETS = [256, 512, 1024, 2048] as const;
+export const SITE_RAM_PRESETS_MB = [128, 256, 512, 1024, 2048] as const;
+export const SITE_STORAGE_PRESETS_MB = [10, 25, 50, 100, 250, 512, 1024] as const;
 
 export const DEFAULT_RESOURCE_CONTROL_SETTINGS: ResourceControlSettings = {
   maxRamLimitMb: 512,
   backgroundMode: 'eco',
   autoEmergencyBrake: true,
   maxCpuLagMs: 250,
+};
+
+export const DEFAULT_SITE_LIMITS_CONFIG: SiteLimitsConfig = {
+  maxSiteRamMb: 512,
+  ramSoftWarningPercent: 80,
+  autoRamBrakeEnabled: true,
+  maxTotalStorageMb: 50,
+  maxKnowledgeDbMb: 30,
+  maxImagesVaultMb: 15,
+  maxDatabaseJsonMb: 5,
+  onStorageFullPolicy: 'auto_prune_least_used',
 };
 
 export interface BackgroundModeMeta {
@@ -88,6 +103,8 @@ export interface EmergencyBrakeState {
 export interface ResourceGuardSnapshot {
   ramUsedMb: number;
   ramLimitMb: number;
+  ramSoftWarningPercent: number;
+  ramSoftWarningActive: boolean;
   jsHeapLimitMb: number | null;
   ramPercentOfLimit: number;
   ramLevel: ResourceLevel;
@@ -100,6 +117,7 @@ export interface ResourceGuardSnapshot {
   activeTaskCount: number;
   activeTaskLabels: string[];
   settings: ResourceControlSettings;
+  siteLimits: SiteLimitsConfig;
   emergencyBrake: EmergencyBrakeState | null;
   lastSampledAt: string;
   recentEvents: ResourceGuardEvent[];
@@ -195,6 +213,100 @@ export function resolveResourceControlSettings(
   return sanitizeResourceControlSettings(raw) ?? { ...DEFAULT_RESOURCE_CONTROL_SETTINGS };
 }
 
+const VALID_STORAGE_POLICIES = new Set<StorageFullPolicy>([
+  'auto_prune_least_used',
+  'pause_learning',
+]);
+
+function clampNumber(raw: unknown, fallback: number, min: number, max: number): number {
+  const n = typeof raw === 'number' ? raw : Number(raw);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(min, Math.min(max, Math.round(n)));
+}
+
+export function sanitizeSiteLimitsConfig(raw: unknown): SiteLimitsConfig | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const obj = raw as Partial<SiteLimitsConfig>;
+
+  const maxSiteRamMb = clampNumber(
+    obj.maxSiteRamMb,
+    DEFAULT_SITE_LIMITS_CONFIG.maxSiteRamMb,
+    128,
+    2048,
+  );
+  const ramSoftWarningPercent = clampNumber(
+    obj.ramSoftWarningPercent,
+    DEFAULT_SITE_LIMITS_CONFIG.ramSoftWarningPercent,
+    50,
+    95,
+  );
+  const autoRamBrakeEnabled =
+    typeof obj.autoRamBrakeEnabled === 'boolean'
+      ? obj.autoRamBrakeEnabled
+      : DEFAULT_SITE_LIMITS_CONFIG.autoRamBrakeEnabled;
+
+  const maxTotalStorageMb = clampNumber(
+    obj.maxTotalStorageMb,
+    DEFAULT_SITE_LIMITS_CONFIG.maxTotalStorageMb,
+    10,
+    1024,
+  );
+  const maxKnowledgeDbMb = clampNumber(
+    obj.maxKnowledgeDbMb,
+    Math.min(DEFAULT_SITE_LIMITS_CONFIG.maxKnowledgeDbMb, maxTotalStorageMb),
+    2,
+    maxTotalStorageMb,
+  );
+  const maxImagesVaultMb = clampNumber(
+    obj.maxImagesVaultMb,
+    Math.min(DEFAULT_SITE_LIMITS_CONFIG.maxImagesVaultMb, maxTotalStorageMb),
+    2,
+    maxTotalStorageMb,
+  );
+  const maxDatabaseJsonMb = clampNumber(
+    obj.maxDatabaseJsonMb,
+    Math.min(DEFAULT_SITE_LIMITS_CONFIG.maxDatabaseJsonMb, maxTotalStorageMb),
+    1,
+    Math.min(100, maxTotalStorageMb),
+  );
+  const onStorageFullPolicy: StorageFullPolicy =
+    typeof obj.onStorageFullPolicy === 'string' &&
+    VALID_STORAGE_POLICIES.has(obj.onStorageFullPolicy as StorageFullPolicy)
+      ? (obj.onStorageFullPolicy as StorageFullPolicy)
+      : DEFAULT_SITE_LIMITS_CONFIG.onStorageFullPolicy;
+
+  return {
+    maxSiteRamMb,
+    ramSoftWarningPercent,
+    autoRamBrakeEnabled,
+    maxTotalStorageMb,
+    maxKnowledgeDbMb,
+    maxImagesVaultMb,
+    maxDatabaseJsonMb,
+    onStorageFullPolicy,
+  };
+}
+
+export function resolveSiteLimitsConfig(
+  raw?: Partial<SiteLimitsConfig> | null,
+  legacyResourceControl?: Partial<ResourceControlSettings> | null,
+): SiteLimitsConfig {
+  const sanitized = sanitizeSiteLimitsConfig(raw);
+  if (sanitized) return sanitized;
+  return {
+    ...DEFAULT_SITE_LIMITS_CONFIG,
+    ...(typeof legacyResourceControl?.maxRamLimitMb === 'number' &&
+    Number.isFinite(legacyResourceControl.maxRamLimitMb)
+      ? {
+          maxSiteRamMb: clampNumber(legacyResourceControl.maxRamLimitMb, 512, 128, 2048),
+        }
+      : {}),
+    ...(typeof legacyResourceControl?.autoEmergencyBrake === 'boolean'
+      ? { autoRamBrakeEnabled: legacyResourceControl.autoEmergencyBrake }
+      : {}),
+  };
+}
+
 function getCurrentHm(): string {
   const now = new Date();
   return `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
@@ -223,16 +335,20 @@ function classifyCpuStatus(lagMs: number, maxCpuLagMs: number): {
 
 export class ResourceGuardController {
   private settings: ResourceControlSettings;
+  private siteLimits: SiteLimitsConfig;
   private listeners = new Set<(snapshot: ResourceGuardSnapshot) => void>();
   private activeTasks = new Map<AbortController, string>();
   private cleanupCallbacks = new Set<() => void>();
   private trackedObjectUrls = new Set<string>();
   private persistenceCallback: ((next: ResourceControlSettings) => void) | null = null;
+  private siteLimitsPersistenceCallback: ((next: SiteLimitsConfig) => void) | null = null;
   private memoryEstimatorCallback: (() => number) | null = null;
 
   private ramUsedMb = 0;
   private jsHeapLimitMb: number | null = null;
   private ramIsEstimated = false;
+  private ramSoftWarningActive = false;
+  private lastSoftCleanupAtMs = 0;
   private cpuLagMs = 0;
   private consecutiveHighLagCount = 0;
   private emergencyBrake: EmergencyBrakeState | null = null;
@@ -243,8 +359,12 @@ export class ResourceGuardController {
   private lagProbeTimer: ReturnType<typeof setTimeout> | null = null;
   private cachedSnapshot: ResourceGuardSnapshot;
 
-  constructor(initialSettings?: Partial<ResourceControlSettings>) {
+  constructor(
+    initialSettings?: Partial<ResourceControlSettings>,
+    initialSiteLimits?: Partial<SiteLimitsConfig>,
+  ) {
     this.settings = resolveResourceControlSettings(initialSettings);
+    this.siteLimits = resolveSiteLimitsConfig(initialSiteLimits, this.settings);
     const initialMem = this.readMemoryMetrics();
     this.ramUsedMb = initialMem.ramUsedMb;
     this.jsHeapLimitMb = initialMem.jsHeapLimitMb;
@@ -317,6 +437,8 @@ export class ResourceGuardController {
     return {
       ramUsedMb: this.ramUsedMb,
       ramLimitMb: limitMb,
+      ramSoftWarningPercent: this.siteLimits.ramSoftWarningPercent,
+      ramSoftWarningActive: this.ramSoftWarningActive,
       jsHeapLimitMb: this.jsHeapLimitMb,
       ramPercentOfLimit,
       ramLevel,
@@ -329,6 +451,7 @@ export class ResourceGuardController {
       activeTaskCount: this.activeTasks.size,
       activeTaskLabels: Array.from(this.activeTasks.values()),
       settings: { ...this.settings },
+      siteLimits: { ...this.siteLimits },
       emergencyBrake: this.emergencyBrake ? { ...this.emergencyBrake } : null,
       lastSampledAt: this.lastSampledAt,
       recentEvents: [...this.recentEvents],
@@ -427,8 +550,16 @@ export class ResourceGuardController {
     };
   }
 
+  getSiteLimitsConfig(): SiteLimitsConfig {
+    return { ...this.siteLimits };
+  }
+
   setPersistenceCallback(cb: ((next: ResourceControlSettings) => void) | null) {
     this.persistenceCallback = cb;
+  }
+
+  setSiteLimitsPersistenceCallback(cb: ((next: SiteLimitsConfig) => void) | null) {
+    this.siteLimitsPersistenceCallback = cb;
   }
 
   setMemoryEstimatorCallback(cb: (() => number) | null) {
@@ -474,7 +605,81 @@ export class ResourceGuardController {
       resolved.maxCpuLagMs !== this.settings.maxCpuLagMs;
     if (!changed) return;
     this.settings = resolved;
+    this.siteLimits = {
+      ...this.siteLimits,
+      maxSiteRamMb: clampNumber(resolved.maxRamLimitMb, this.siteLimits.maxSiteRamMb, 128, 2048),
+      autoRamBrakeEnabled: resolved.autoEmergencyBrake,
+    };
     this.emit();
+  }
+
+  syncSiteLimitsFromState(raw?: Partial<SiteLimitsConfig> | null) {
+    const resolved = resolveSiteLimitsConfig(raw, this.settings);
+    const changed =
+      resolved.maxSiteRamMb !== this.siteLimits.maxSiteRamMb ||
+      resolved.ramSoftWarningPercent !== this.siteLimits.ramSoftWarningPercent ||
+      resolved.autoRamBrakeEnabled !== this.siteLimits.autoRamBrakeEnabled ||
+      resolved.maxTotalStorageMb !== this.siteLimits.maxTotalStorageMb ||
+      resolved.maxKnowledgeDbMb !== this.siteLimits.maxKnowledgeDbMb ||
+      resolved.maxImagesVaultMb !== this.siteLimits.maxImagesVaultMb ||
+      resolved.maxDatabaseJsonMb !== this.siteLimits.maxDatabaseJsonMb ||
+      resolved.onStorageFullPolicy !== this.siteLimits.onStorageFullPolicy;
+    if (!changed) return;
+    this.siteLimits = resolved;
+    this.settings = {
+      ...this.settings,
+      maxRamLimitMb: resolved.maxSiteRamMb,
+      autoEmergencyBrake: resolved.autoRamBrakeEnabled,
+    };
+    this.emit();
+  }
+
+  updateSiteLimits(
+    patch: Partial<SiteLimitsConfig>,
+    options?: { persist?: boolean; silent?: boolean },
+  ): SiteLimitsConfig {
+    const prev = this.siteLimits;
+    const next = resolveSiteLimitsConfig({
+      ...this.siteLimits,
+      ...patch,
+    });
+    this.siteLimits = next;
+    const ramSettingsChanged =
+      next.maxSiteRamMb !== this.settings.maxRamLimitMb ||
+      next.autoRamBrakeEnabled !== this.settings.autoEmergencyBrake;
+    if (ramSettingsChanged) {
+      this.settings = {
+        ...this.settings,
+        maxRamLimitMb: next.maxSiteRamMb,
+        autoEmergencyBrake: next.autoRamBrakeEnabled,
+      };
+    }
+
+    if (!options?.silent) {
+      if (next.maxSiteRamMb !== prev.maxSiteRamMb) {
+        this.pushEvent('mode', `RAM лимитът на сайта е зададен на ${next.maxSiteRamMb} MB.`);
+      } else if (next.maxTotalStorageMb !== prev.maxTotalStorageMb) {
+        this.pushEvent('mode', `Общият файлов лимит е зададен на ${next.maxTotalStorageMb} MB.`);
+      } else if (next.onStorageFullPolicy !== prev.onStorageFullPolicy) {
+        this.pushEvent(
+          'mode',
+          next.onStorageFullPolicy === 'pause_learning'
+            ? 'Политика при пълен лимит: Пауза на самообучението.'
+            : 'Политика при пълен лимит: Автоматично почистване на най-рядко ползваните знания.',
+        );
+      }
+    }
+
+    this.emit();
+    if (options?.persist !== false) {
+      if (this.siteLimitsPersistenceCallback) {
+        this.siteLimitsPersistenceCallback({ ...this.siteLimits });
+      }
+      if (ramSettingsChanged && this.persistenceCallback) {
+        this.persistenceCallback({ ...this.settings });
+      }
+    }
+    return { ...this.siteLimits };
   }
 
   updateSettings(
@@ -488,6 +693,16 @@ export class ResourceGuardController {
       ...patch,
     });
     this.settings = next;
+    const siteLimitsRamChanged =
+      next.maxRamLimitMb !== this.siteLimits.maxSiteRamMb ||
+      next.autoEmergencyBrake !== this.siteLimits.autoRamBrakeEnabled;
+    if (siteLimitsRamChanged) {
+      this.siteLimits = {
+        ...this.siteLimits,
+        maxSiteRamMb: clampNumber(next.maxRamLimitMb, this.siteLimits.maxSiteRamMb, 128, 2048),
+        autoRamBrakeEnabled: next.autoEmergencyBrake,
+      };
+    }
 
     if (next.backgroundMode === 'paused' && prevMode !== 'paused') {
       this.abortAllActiveTasks();
@@ -509,18 +724,25 @@ export class ResourceGuardController {
     }
 
     this.emit();
-    if (options?.persist !== false && this.persistenceCallback) {
-      this.persistenceCallback({ ...this.settings });
+    if (options?.persist !== false) {
+      if (this.persistenceCallback) {
+        this.persistenceCallback({ ...this.settings });
+      }
+      if (siteLimitsRamChanged && this.siteLimitsPersistenceCallback) {
+        this.siteLimitsPersistenceCallback({ ...this.siteLimits });
+      }
     }
     return { ...this.settings };
   }
 
   getPauseDelayMs(): number {
-    return BACKGROUND_MODE_META[this.settings.backgroundMode].pauseDelayMs;
+    const base = BACKGROUND_MODE_META[this.settings.backgroundMode].pauseDelayMs;
+    return this.ramSoftWarningActive ? Math.max(base * 2, 1200) : base;
   }
 
   getQuietStudyIntervalMs(): number {
-    return BACKGROUND_MODE_META[this.settings.backgroundMode].quietIntervalMs;
+    const base = BACKGROUND_MODE_META[this.settings.backgroundMode].quietIntervalMs;
+    return this.ramSoftWarningActive && base > 0 ? Math.round(base * 1.5) : base;
   }
 
   canRunBackgroundTask(options?: {
@@ -781,6 +1003,34 @@ export class ResourceGuardController {
 
     this.lastSampledAt = new Date().toISOString();
 
+    // Soft warning threshold (default 80%): free caches & slow down background tasks before hitting hard brake
+    const softThresholdMb =
+      this.settings.maxRamLimitMb * (this.siteLimits.ramSoftWarningPercent / 100);
+    const isSoftWarn =
+      this.settings.maxRamLimitMb > 0 && this.ramUsedMb >= softThresholdMb;
+    this.ramSoftWarningActive = isSoftWarn;
+
+    if (
+      isSoftWarn &&
+      this.ramUsedMb <= this.settings.maxRamLimitMb &&
+      Date.now() - this.lastSoftCleanupAtMs > 20_000
+    ) {
+      this.lastSoftCleanupAtMs = Date.now();
+      this.revokeTrackedObjectUrls();
+      clearImageVaultMemoryCaches();
+      for (const cb of this.cleanupCallbacks) {
+        try {
+          cb();
+        } catch {
+          // Ignore cleanup callback errors
+        }
+      }
+      this.pushEvent(
+        'release',
+        `⚠️ Мек RAM праг (${this.siteLimits.ramSoftWarningPercent}%): кешовете са освободени и фоновите задачи са забавени.`,
+      );
+    }
+
     if (this.settings.autoEmergencyBrake && !this.emergencyBrake?.active) {
       const ramOverLimit = this.ramUsedMb > this.settings.maxRamLimitMb;
       const heapOver75 =
@@ -813,8 +1063,9 @@ export class ResourceGuardController {
 
 export function createResourceGuard(
   initialSettings?: Partial<ResourceControlSettings>,
+  initialSiteLimits?: Partial<SiteLimitsConfig>,
 ): ResourceGuardController {
-  return new ResourceGuardController(initialSettings);
+  return new ResourceGuardController(initialSettings, initialSiteLimits);
 }
 
 export const resourceGuard = new ResourceGuardController();

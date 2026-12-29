@@ -52,6 +52,7 @@ import type {
   MediaGalleryItem,
   ResourceControlSettings,
   SavedCoachProtocol,
+  SiteLimitsConfig,
   UiAdaptationState,
   WebAutoLearnSettings,
   WebKnowledgeItem,
@@ -170,6 +171,7 @@ interface LiveCoachPageProps {
   aiToneMode?: AiToneMode;
   autopilotEnabled?: boolean;
   resourceControlSettings?: ResourceControlSettings;
+  siteLimitsConfig?: SiteLimitsConfig;
   aiModelSelection?: AiModelSelection;
   apiQuotaState?: ApiQuotaState;
   intradayHealthCheckins?: IntradayHealthCheckin[];
@@ -189,6 +191,7 @@ interface LiveCoachPageProps {
   onSaveAiToneMode?: (nextTone: AiToneMode) => Promise<void>;
   onSaveAutopilotEnabled?: (enabled: boolean) => Promise<void>;
   onSaveResourceControlSettings?: (next: ResourceControlSettings) => Promise<void>;
+  onSaveSiteLimitsConfig?: (next: SiteLimitsConfig) => Promise<void>;
   onSaveAiModelSelection?: (next: AiModelSelection) => Promise<void>;
   onSaveApiQuotaState?: (next: ApiQuotaState) => Promise<void>;
   onSaveIntradayHealthCheckins?: (next: IntradayHealthCheckin[]) => Promise<void>;
@@ -472,11 +475,13 @@ export function LiveCoachPage({
   onResetUiAdaptation,
   aiToneMode,
   autopilotEnabled,
+  siteLimitsConfig,
   aiModelSelection,
   apiQuotaState,
   intradayHealthCheckins = [],
   onSaveAiToneMode,
   onSaveAutopilotEnabled,
+  onSaveSiteLimitsConfig,
   onSaveAiModelSelection,
   onSaveApiQuotaState,
   onSaveIntradayHealthCheckins,
@@ -3609,12 +3614,17 @@ export function LiveCoachPage({
                 botIq={botIq}
                 webAutoLearnSettings={effectiveWebSettings}
                 brainRetentionSettings={brainRetentionSettings}
+                siteLimitsConfig={siteLimitsConfig}
+                geminiApiKey={geminiApiKey}
+                aiModelSelection={aiModelSelection}
+                apiQuotaState={apiQuotaState}
                 diaryState={diaryState}
                 actualStartupLoadMs={actualStartupLoadMs}
                 onSaveRules={onSaveLocalBrainRules}
                 onSaveBrainTelemetry={(next) => onSaveBrainTelemetry?.(next)}
                 onSaveWebAutoLearnSettings={(next) => onSaveWebAutoLearnSettings?.(next)}
                 onSaveBrainRetentionSettings={(next) => onSaveBrainRetentionSettings?.(next)}
+                onSaveApiQuotaState={(next) => onSaveApiQuotaState?.(next)}
                 onRefreshWebKnowledge={refreshWebKnowledge}
                 onOpenGeminiChatImport={() =>
                   setGeminiImportModal({
@@ -3644,7 +3654,10 @@ export function LiveCoachPage({
               <ResourceGuardPanel
                 snapshot={resourceSnapshot}
                 diaryState={diaryState}
+                siteLimitsConfig={siteLimitsConfig}
                 actualStartupLoadMs={actualStartupLoadMs}
+                onSaveSiteLimitsConfig={(next) => onSaveSiteLimitsConfig?.(next)}
+                onKnowledgePruned={refreshWebKnowledge}
               />
             ),
           },
