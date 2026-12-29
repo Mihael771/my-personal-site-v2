@@ -623,8 +623,12 @@ export interface AiRoutingTrace {
   autoDecisionReason?: string;
 }
 
+export type AiAnswerSourceKind = 'api' | 'local_db';
+
 export interface AiMessageMeta {
   usedGemini: boolean;
+  answerSource?: AiAnswerSourceKind;
+  localSourceDetail?: string;
   modelName?: string;
   requestedModelId?: string;
   switchedFromModel?: string;
@@ -748,6 +752,7 @@ export interface WebAutoLearnSettings {
   lastAutoSyncDate?: string;
   customTopics?: string[];
   enabledLearningSources?: LearningSourceId[];
+  crawlCursors?: Record<string, number>;
 }
 
 export type WebKnowledgeSourceName =
@@ -761,17 +766,22 @@ export type WebKnowledgeSourceName =
 
 export type StorageFullPolicy = 'auto_prune_least_used' | 'pause_learning';
 
+export type MemorySizeUnit = 'MB' | 'GB';
+
 export interface SiteLimitsConfig {
   // 1. Лимит на оперативната памет (RAM) на сайта в браузъра
-  maxSiteRamMb: number; // 128 MB .. 2048 MB (по подразбиране 512 MB)
-  ramSoftWarningPercent: number; // по подразбиране 80 (%)
+  maxSiteRamMb: number; // Свободно въвеждане от потребителя (минимум 64 MB, до 32768 MB / 32 GB)
+  ramInputUnit?: MemorySizeUnit; // Предпочитана мерна единица в полето за RAM
+  ramSoftWarningPercent?: number; // по подразбиране 80 (%)
   autoRamBrakeEnabled: boolean; // по подразбиране true
 
   // 2. Лимит на дисковата памет за файловете с информация (database.json + IndexedDB знания + снимки)
-  maxTotalStorageMb: number; // 10 MB .. 1024 MB (по подразбиране 50 MB)
-  maxKnowledgeDbMb: number; // под-лимит за научени знания, по подразбиране 30 MB
-  maxImagesVaultMb: number; // под-лимит за снимки в IndexedDB, по подразбиране 15 MB
-  maxDatabaseJsonMb: number; // предупредителен таван за database.json, по подразбиране 5 MB
+  maxTotalStorageMb: number; // Свободно въвеждане (минимум 5 MB, поддържа 10 GB = 10240 MB, 20 GB, 50 GB и др.)
+  storageInputUnit?: MemorySizeUnit; // Предпочитана мерна единица в полето за файлове
+  autoScaleSubLimits?: boolean; // по подразбиране true — автоматично разпределя общия лимит (80% Знания, 18% Снимки, 2% database.json)
+  maxKnowledgeDbMb: number; // Редактируемо ръчно, когато autoScaleSubLimits === false
+  maxImagesVaultMb: number; // Редактируемо ръчно, когато autoScaleSubLimits === false
+  maxDatabaseJsonMb: number; // Предупредителен праг за database.json
   onStorageFullPolicy: StorageFullPolicy; // по подразбиране 'auto_prune_least_used'
 }
 

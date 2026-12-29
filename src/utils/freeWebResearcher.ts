@@ -16,6 +16,13 @@ import {
   enforceKnowledgeStorageLimit,
   measureJsonBytes,
 } from './storageDiagnostics';
+import {
+  advanceCrawlCursor,
+  buildPrioritizedTopicQueue,
+  getCrawlCursor,
+  loadCrawlCursors,
+  type StudySessionDiagnostics,
+} from './crawlCursors';
 
 const REQUEST_TIMEOUT_MS = 6000;
 
@@ -123,57 +130,78 @@ const BG_TO_EN_SCIENTIFIC_DICT: Record<string, string> = {
   порнография: 'pornography neurobiology sexual function',
 };
 
-export const AUTONOMOUS_STUDY_TOPICS: Record<ExpertDomain, string[]> = {
+export const AUTONOMOUS_STUDY_TOPICS: Record<FitnessHealthDomain, string[]> = {
   sport: [
-    'resistance training volume mechanical tension muscle hypertrophy',
-    'RIR RPE autoregulation strength progression resistance training',
-    'protein intake distribution muscle protein synthesis hypertrophy',
-    'creatine monohydrate strength power cognitive performance',
-    'body recomposition resistance training caloric deficit protein',
-    'deload week periodization neuromuscular fatigue recovery',
-    'tendon adaptation isometric heavy slow resistance injury prevention',
-    'concurrent training strength endurance interference effect',
+    'mechanical tension muscle hypertrophy resistance training',
+    'stretch mediated hypertrophy lengthened partials resistance training',
+    'weekly set volume muscle growth hypertrophy dose response',
+    'proximity to failure RIR RPE autoregulation hypertrophy',
+    'deload week physiology neuromuscular fatigue recovery',
+    'tendon stiffness heavy slow resistance isometric loading',
+    'progressive overload plateaus strength periodization',
+    'protein intake distribution leucine threshold muscle protein synthesis',
+    'creatine monohydrate hydration strength cognitive performance',
+    'carbohydrate periodization glycogen strength training performance',
     'sleep deprivation maximal strength power athletic performance',
     'calisthenics weighted pullups dips upper body hypertrophy',
-    'stretch mediated hypertrophy lengthened partials resistance training',
+    'grip strength longevity neuromuscular health aging',
+    'central nervous system CNS fatigue recovery heavy lifting',
     'rest intervals between sets hypertrophy strength resistance training',
+    'eccentric overload tendon stiffness hamstring injury prevention',
+    'concurrent training strength endurance interference effect',
+    'body recomposition resistance training caloric deficit protein',
     'caffeine ergogenic aid strength power endurance dosing',
     'boxing punch force rotational power plyometric conditioning',
-    'eccentric overload tendon stiffness hamstring injury prevention',
+    'training frequency per muscle group myofibrillar hypertrophy',
+    'blood flow restriction BFR low load hypertrophy rehabilitation',
+    'cluster sets velocity based training power output fatigue',
+    'shoulder impingement rotator cuff scapular biomechanics rehabilitation',
+    'patellar tendinopathy knee pain isometric strength loading',
+    'lower back pain lumbar stability deadlift squat biomechanics',
+    'warm up post activation potentiation PAP maximal strength',
+    'beta alanine citrulline malate muscular endurance fatigue',
+    'mobility range of motion strength training flexibility recovery',
+    'VO2 max high intensity interval training HIIT aerobic capacity',
+    'lactate threshold tempo running pacing endurance adaptation',
+    'plyometric reactive strength index tendon elasticity power',
+    'electrolytes sweat rate sodium cramping exercise performance',
+    'skeletal muscle fiber type hypertrophy fast twitch slow twitch',
   ],
   health: [
+    'resting heart rate elevation early viral illness detection wearable',
     'heart rate variability HRV autonomic recovery training readiness',
-    'sleep architecture REM slow wave sleep athletic recovery',
-    'caffeine half-life afternoon timing sleep latency deep sleep',
-    'circadian rhythm morning sunlight melatonin sleep quality',
-    'nicotine endothelial dysfunction nitric oxide vasoconstriction',
-    'chronic stress cortisol sleep disruption immune metabolism',
+    'respiratory rate viral infection biomarker wearable sleep monitoring',
+    'sleep debt versus viral fatigue autonomic nervous system',
+    'deep sleep slow wave sleep REM optimization recovery',
+    'electrolyte balance sodium potassium hydration blood pressure',
+    'fever immune response antipyretics viral clearance physiology',
+    'upper respiratory infection exercise neck rule return to training',
+    'caffeine adenosine half life sleep latency deep sleep architecture',
+    'blood pressure aerobic endurance isometric resistance training',
+    'SpO2 blood oxygen saturation altitude sleep apnea monitoring',
+    'circadian rhythm morning sunlight melatonin cortisol awakening',
     'magnesium glycinate L-theanine sleep quality clinical trials',
+    'gut immune axis microbiome athletic recovery inflammation',
     'Zone 2 aerobic training mitochondrial density resting heart rate',
     'insulin sensitivity glycemic control resistance training walking',
-    'omega-3 EPA DHA vitamin D inflammation athletic recovery',
-    'electrolytes sodium potassium hydration cognitive performance',
+    'omega-3 EPA DHA vitamin D systemic inflammation recovery',
     'sauna heat exposure cardiovascular health heart rate variability',
-    'glycine taurine sleep quality body temperature regulation',
-    'gut microbiome athletic recovery inflammation polyphenols',
+    'glycine taurine sleep quality core body temperature regulation',
+    'chronic stress cortisol sleep disruption immune metabolism',
+    'nicotine endothelial dysfunction nitric oxide vasoconstriction',
+    'alcohol nocturnal heart rate HRV REM sleep suppression',
     'blood biomarkers ferritin vitamin B12 thyroid athletes',
-  ],
-  sexology_love: [
-    'exercise sleep testosterone nitric oxide male erectile function',
-    'sexual performance anxiety sympathetic nervous system arousal',
-    'pelvic floor muscle training erectile function ejaculatory control',
-    'L-citrulline endothelial nitric oxide vasodilation sexual health',
-    'adult attachment styles anxious avoidant secure romantic relationships',
-    'romantic relationship communication Gottman bids repair intimacy',
-    'dopamine oxytocin pair bonding romantic love neuroscience',
-    'healthy interpersonal boundaries self-respect relationship satisfaction',
-    'sleep deprivation cortisol stress libido sexual desire',
-    'emotional intimacy vulnerability sexual satisfaction long-term couples',
-    'prostate health physical activity pelvic blood flow men',
-    'zinc boron vitamin D testosterone male reproductive health',
-    'sexual refractory period prolactin dopamine neurobiology',
-    'nonverbal communication charisma eye contact interpersonal attraction',
-    'emotional regulation conflict de-escalation romantic couples',
+    'vagus nerve slow paced breathing HRV parasympathetic tone',
+    'cold water immersion contrast therapy inflammation recovery',
+    'nasal breathing nitric oxide CO2 tolerance sleep quality',
+    'vitamin C zinc common cold duration upper respiratory immunity',
+    'dehydration cognitive performance heart rate drift thermoregulation',
+    'afternoon nap non sleep deep rest NSDR alertness recovery',
+    'overtraining syndrome sympathetic parasympathetic imbalance biomarkers',
+    'evening blue light exposure melatonin suppression sleep latency',
+    'arterial stiffness pulse wave velocity aerobic fitness longevity',
+    'dietary protein immune function recovery acute viral illness',
+    'polyphenols tart cherry curcumin muscle soreness inflammation',
   ],
 };
 
@@ -231,12 +259,16 @@ export function translateBulgarianQueryToEnglish(query: string): string {
   return clean;
 }
 
-async function fetchJsonWithTimeout<T>(
+type FetchJsonOutcome<T> =
+  | { ok: true; data: T }
+  | { ok: false; aborted: boolean };
+
+async function fetchJsonWithOutcome<T>(
   url: string,
   timeoutMs = REQUEST_TIMEOUT_MS,
   externalSignal?: AbortSignal,
-): Promise<T | null> {
-  if (externalSignal?.aborted) return null;
+): Promise<FetchJsonOutcome<T>> {
+  if (externalSignal?.aborted) return { ok: false, aborted: true };
   const controller = new AbortController();
   const onExternalAbort = () => controller.abort();
   externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
@@ -249,10 +281,10 @@ async function fetchJsonWithTimeout<T>(
         Accept: 'application/json',
       },
     });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
+    if (!res.ok) return { ok: false, aborted: false };
+    return { ok: true, data: (await res.json()) as T };
   } catch {
-    return null;
+    return { ok: false, aborted: Boolean(externalSignal?.aborted) };
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
@@ -370,15 +402,32 @@ interface OpenAlexResponse {
   results?: OpenAlexWork[];
 }
 
+interface SourceFetchResult {
+  items: WebKnowledgeItem[];
+  failed: boolean;
+  aborted: boolean;
+  pageUsed: number;
+}
+
 async function fetchOpenAlexStudies(
   enQuery: string,
   originalTopic: string,
-  domain: ExpertDomain,
+  domain: FitnessHealthDomain,
   signal?: AbortSignal,
-): Promise<WebKnowledgeItem[]> {
-  const url = `https://api.openalex.org/works?search=${encodeURIComponent(enQuery)}&filter=publication_year:>2018&sort=cited_by_count:desc&per-page=8`;
-  const data = await fetchJsonWithTimeout<OpenAlexResponse>(url, REQUEST_TIMEOUT_MS, signal);
-  if (!data?.results || !Array.isArray(data.results)) return [];
+  page = 1,
+): Promise<SourceFetchResult> {
+  const safePage = Math.max(1, Math.floor(page));
+  // Alternate between most-cited (odd pages) and newest studies (even pages)
+  const sortMode = safePage % 2 === 1 ? 'cited_by_count:desc' : 'publication_year:desc';
+  const url = `https://api.openalex.org/works?search=${encodeURIComponent(enQuery)}&filter=publication_year:>2018&sort=${sortMode}&per-page=10&page=${safePage}&mailto=fitness-vitals-research@example.org`;
+  const outcome = await fetchJsonWithOutcome<OpenAlexResponse>(url, REQUEST_TIMEOUT_MS, signal);
+  if (!outcome.ok) {
+    return { items: [], failed: !outcome.aborted, aborted: outcome.aborted, pageUsed: safePage };
+  }
+  const data = outcome.data;
+  if (!data?.results || !Array.isArray(data.results)) {
+    return { items: [], failed: false, aborted: false, pageUsed: safePage };
+  }
 
   const nowIso = new Date().toISOString();
   const out: WebKnowledgeItem[] = [];
@@ -418,7 +467,7 @@ async function fetchOpenAlexStudies(
     });
   }
 
-  return out;
+  return { items: out, failed: false, aborted: false, pageUsed: safePage };
 }
 
 interface EuropePmcItem {
@@ -440,13 +489,24 @@ interface EuropePmcResponse {
 async function fetchEuropePmcStudies(
   enQuery: string,
   originalTopic: string,
-  domain: ExpertDomain,
+  domain: FitnessHealthDomain,
   signal?: AbortSignal,
-): Promise<WebKnowledgeItem[]> {
-  const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(enQuery)}&format=json&resultType=core&pageSize=8`;
-  const data = await fetchJsonWithTimeout<EuropePmcResponse>(url, REQUEST_TIMEOUT_MS, signal);
-  const results = data?.resultList?.result;
-  if (!Array.isArray(results)) return [];
+  page = 1,
+): Promise<SourceFetchResult> {
+  const safePage = Math.max(1, Math.floor(page));
+  const currentYear = new Date().getFullYear();
+  const minYear = Math.max(2019, currentYear - 7);
+  const yearFilteredQuery = `(${enQuery}) AND (PUB_YEAR:[${minYear} TO ${currentYear}])`;
+  const sortParam = safePage % 2 === 1 ? 'sort_cited=y' : 'sort_date=y';
+  const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(yearFilteredQuery)}&${sortParam}&format=json&resultType=core&pageSize=10&page=${safePage}`;
+  const outcome = await fetchJsonWithOutcome<EuropePmcResponse>(url, REQUEST_TIMEOUT_MS, signal);
+  if (!outcome.ok) {
+    return { items: [], failed: !outcome.aborted, aborted: outcome.aborted, pageUsed: safePage };
+  }
+  const results = outcome.data?.resultList?.result;
+  if (!Array.isArray(results)) {
+    return { items: [], failed: false, aborted: false, pageUsed: safePage };
+  }
 
   const nowIso = new Date().toISOString();
   const out: WebKnowledgeItem[] = [];
@@ -489,7 +549,7 @@ async function fetchEuropePmcStudies(
     });
   }
 
-  return out;
+  return { items: out, failed: false, aborted: false, pageUsed: safePage };
 }
 
 interface WikiSearchResponse {
@@ -508,18 +568,32 @@ async function fetchWikipediaSummary(
   lang: 'bg' | 'en',
   searchQuery: string,
   originalTopic: string,
-  domain: ExpertDomain,
+  domain: FitnessHealthDomain,
   signal?: AbortSignal,
-): Promise<WebKnowledgeItem | null> {
-  const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(searchQuery)}&srlimit=1&utf8=1&format=json&origin=*`;
-  const searchRes = await fetchJsonWithTimeout<WikiSearchResponse>(searchUrl, REQUEST_TIMEOUT_MS, signal);
-  const topTitle = searchRes?.query?.search?.[0]?.title?.trim();
-  if (!topTitle) return null;
+  page = 1,
+): Promise<SourceFetchResult> {
+  const safePage = Math.max(1, Math.floor(page));
+  const offset = (safePage - 1) * 2;
+  const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(searchQuery)}&srlimit=2&sroffset=${offset}&utf8=1&format=json&origin=*`;
+  const searchOutcome = await fetchJsonWithOutcome<WikiSearchResponse>(searchUrl, REQUEST_TIMEOUT_MS, signal);
+  if (!searchOutcome.ok) {
+    return { items: [], failed: !searchOutcome.aborted, aborted: searchOutcome.aborted, pageUsed: safePage };
+  }
+  const topTitle = searchOutcome.data?.query?.search?.[0]?.title?.trim();
+  if (!topTitle) {
+    return { items: [], failed: false, aborted: false, pageUsed: safePage };
+  }
 
   const summaryUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle.replace(/ /g, '_'))}`;
-  const summaryRes = await fetchJsonWithTimeout<WikiSummaryResponse>(summaryUrl, REQUEST_TIMEOUT_MS, signal);
+  const summaryOutcome = await fetchJsonWithOutcome<WikiSummaryResponse>(summaryUrl, REQUEST_TIMEOUT_MS, signal);
+  if (!summaryOutcome.ok) {
+    return { items: [], failed: !summaryOutcome.aborted, aborted: summaryOutcome.aborted, pageUsed: safePage };
+  }
+  const summaryRes = summaryOutcome.data;
   const extract = summaryRes?.extract?.trim() || '';
-  if (extract.length < 40) return null;
+  if (extract.length < 40) {
+    return { items: [], failed: false, aborted: false, pageUsed: safePage };
+  }
 
   const title = (summaryRes?.title || topTitle).trim();
   const pageUrl =
@@ -530,35 +604,48 @@ async function fetchWikipediaSummary(
   const keyTakeaways = extractKeyTakeaways(extract, 5);
 
   return {
-    id: `wiki_${lang}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-    domain,
-    topic: originalTopic.slice(0, 100),
-    title: `${title} (${lang.toUpperCase()})`,
-    summary,
-    detailedNotes,
-    ...(keyTakeaways.length > 0 ? { keyTakeaways } : {}),
-    usedCount: 0,
-    pinned: false,
-    sourceName: 'Wikipedia',
-    url: pageUrl,
-    keywords: extractLocalKeywords(`${originalTopic} ${searchQuery} ${title} ${summary}`),
-    confidence: 78,
-    learnedAt: new Date().toISOString(),
+    items: [
+      {
+        id: `wiki_${lang}_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        domain,
+        topic: originalTopic.slice(0, 100),
+        title: `${title} (${lang.toUpperCase()})`,
+        summary,
+        detailedNotes,
+        ...(keyTakeaways.length > 0 ? { keyTakeaways } : {}),
+        usedCount: 0,
+        pinned: false,
+        sourceName: 'Wikipedia',
+        url: pageUrl,
+        keywords: extractLocalKeywords(`${originalTopic} ${searchQuery} ${title} ${summary}`),
+        confidence: 78,
+        learnedAt: new Date().toISOString(),
+      },
+    ],
+    failed: false,
+    aborted: false,
+    pageUsed: safePage,
   };
 }
 
 export interface ResearchTopicResult {
   addedCount: number;
   fetchedCount: number;
+  duplicateCount: number;
+  failedOrTimeoutCount: number;
   totalLibraryCount: number;
   addedItems: WebKnowledgeItem[];
   enQuery: string;
+  pageUsed?: number;
+  cursorsAdvancedCount?: number;
   prunedCount?: number;
   skippedReason?: string;
+  blockedByLimitReason?: string;
 }
 
 /**
- * Mode 1: On-demand free scientific research across OpenAlex, Europe PMC, and Wikipedia (0 API keys, 0 €).
+ * Mode 1: On-demand free scientific research across OpenAlex, Europe PMC, and Wikipedia — Безплатно (0 API).
+ * Uses persistent pagination cursors so repeat calls explore page 2, 3, 4... instead of repeating page 1.
  * Enforces siteLimitsConfig before persisting to IndexedDB (`SiteBrainVault`).
  */
 export async function researchTopicAndLearn(
@@ -568,13 +655,22 @@ export async function researchTopicAndLearn(
   options?: {
     limits?: Partial<SiteLimitsConfig> | null;
     databaseJsonBytes?: number;
+    cursors?: Record<string, number>;
   },
 ): Promise<ResearchTopicResult> {
   const safeDomain: FitnessHealthDomain = domain === 'sport' ? 'sport' : 'health';
   const cleanQuery = query.trim();
   if (!cleanQuery || signal?.aborted) {
     const all = await getAllWebKnowledge();
-    return { addedCount: 0, fetchedCount: 0, totalLibraryCount: all.length, addedItems: [], enQuery: '' };
+    return {
+      addedCount: 0,
+      fetchedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
+      totalLibraryCount: all.length,
+      addedItems: [],
+      enQuery: '',
+    };
   }
 
   const activeLimits = options?.limits ?? resourceGuard.getSiteLimitsConfig();
@@ -588,35 +684,89 @@ export async function researchTopicAndLearn(
     return {
       addedCount: 0,
       fetchedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
       totalLibraryCount: all.length,
       addedItems: [],
       enQuery: '',
       prunedCount: preCheck.prunedCount,
       skippedReason: preCheck.reason,
+      blockedByLimitReason: preCheck.reason,
     };
   }
 
+  const cursors = options?.cursors ?? loadCrawlCursors();
+  const oaPage = getCrawlCursor('openalex', cleanQuery, cursors);
+  const epmcPage = getCrawlCursor('europepmc', cleanQuery, cursors);
+  const wikiPage = getCrawlCursor('wikipedia', cleanQuery, cursors);
+
   const enQuery = translateBulgarianQueryToEnglish(cleanQuery);
-  const [oaItems, epmcItems, bgWiki, enWiki] = await Promise.all([
-    fetchOpenAlexStudies(enQuery, cleanQuery, safeDomain, signal),
-    fetchEuropePmcStudies(enQuery, cleanQuery, safeDomain, signal),
-    /[а-яё]/i.test(cleanQuery)
-      ? fetchWikipediaSummary('bg', cleanQuery, cleanQuery, safeDomain, signal)
-      : Promise.resolve(null),
-    fetchWikipediaSummary('en', enQuery, cleanQuery, safeDomain, signal),
+  const hasCyrillic = /[а-яё]/i.test(cleanQuery);
+  const [oaRes, epmcRes, bgWikiRes, enWikiRes] = await Promise.all([
+    fetchOpenAlexStudies(enQuery, cleanQuery, safeDomain, signal, oaPage),
+    fetchEuropePmcStudies(enQuery, cleanQuery, safeDomain, signal, epmcPage),
+    hasCyrillic
+      ? fetchWikipediaSummary('bg', cleanQuery, cleanQuery, safeDomain, signal, wikiPage)
+      : Promise.resolve<SourceFetchResult>({ items: [], failed: false, aborted: false, pageUsed: wikiPage }),
+    fetchWikipediaSummary('en', enQuery, cleanQuery, safeDomain, signal, wikiPage),
   ]);
+
+  let failedOrTimeoutCount = 0;
+  if (oaRes.failed) failedOrTimeoutCount += 1;
+  if (epmcRes.failed) failedOrTimeoutCount += 1;
+  if (hasCyrillic && bgWikiRes.failed) failedOrTimeoutCount += 1;
+  if (enWikiRes.failed) failedOrTimeoutCount += 1;
 
   if (signal?.aborted) {
     const all = await getAllWebKnowledge();
-    return { addedCount: 0, fetchedCount: 0, totalLibraryCount: all.length, addedItems: [], enQuery };
+    return {
+      addedCount: 0,
+      fetchedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount,
+      totalLibraryCount: all.length,
+      addedItems: [],
+      enQuery,
+      pageUsed: Math.min(oaPage, epmcPage),
+    };
+  }
+
+  // Advance pagination cursors for every source that responded cleanly
+  let cursorsAdvancedCount = 0;
+  if (!oaRes.failed && !oaRes.aborted) {
+    advanceCrawlCursor('openalex', cleanQuery, 1, cursors);
+    cursorsAdvancedCount += 1;
+  }
+  if (!epmcRes.failed && !epmcRes.aborted) {
+    advanceCrawlCursor('europepmc', cleanQuery, 1, cursors);
+    cursorsAdvancedCount += 1;
+  }
+  if (!enWikiRes.failed && !enWikiRes.aborted) {
+    advanceCrawlCursor('wikipedia', cleanQuery, 1, cursors);
+    cursorsAdvancedCount += 1;
   }
 
   const combined: WebKnowledgeItem[] = [
-    ...oaItems.slice(0, 5),
-    ...epmcItems.slice(0, 5),
-    ...(bgWiki ? [bgWiki] : []),
-    ...(enWiki ? [enWiki] : []),
+    ...oaRes.items.slice(0, 6),
+    ...epmcRes.items.slice(0, 6),
+    ...bgWikiRes.items,
+    ...enWikiRes.items,
   ];
+
+  if (combined.length === 0) {
+    const all = await getAllWebKnowledge();
+    return {
+      addedCount: 0,
+      fetchedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount,
+      totalLibraryCount: all.length,
+      addedItems: [],
+      enQuery,
+      pageUsed: Math.min(oaPage, epmcPage),
+      cursorsAdvancedCount,
+    };
+  }
 
   const writeCheck = await enforceKnowledgeStorageLimit({
     limits: activeLimits,
@@ -628,21 +778,31 @@ export async function researchTopicAndLearn(
     return {
       addedCount: 0,
       fetchedCount: combined.length,
+      duplicateCount: 0,
+      failedOrTimeoutCount,
       totalLibraryCount: all.length,
       addedItems: [],
       enQuery,
+      pageUsed: Math.min(oaPage, epmcPage),
+      cursorsAdvancedCount,
       prunedCount: preCheck.prunedCount + writeCheck.prunedCount,
       skippedReason: writeCheck.reason,
+      blockedByLimitReason: writeCheck.reason,
     };
   }
 
   const saved = await saveWebKnowledgeItems(combined);
+  const duplicateCount = Math.max(0, combined.length - saved.added.length);
   return {
     addedCount: saved.added.length,
     fetchedCount: combined.length,
+    duplicateCount,
+    failedOrTimeoutCount,
     totalLibraryCount: saved.totalCount,
     addedItems: saved.added,
     enQuery,
+    pageUsed: Math.min(oaPage, epmcPage),
+    cursorsAdvancedCount,
     ...(preCheck.prunedCount + writeCheck.prunedCount > 0
       ? { prunedCount: preCheck.prunedCount + writeCheck.prunedCount }
       : {}),
@@ -650,26 +810,34 @@ export async function researchTopicAndLearn(
 }
 
 function pickRotatingTopic(
-  domain: ExpertDomain,
+  domain: FitnessHealthDomain,
   existingTopics: Set<string>,
   customTopics?: string[],
+  cursors?: Record<string, number>,
 ): string {
-  const customPool = (customTopics ?? []).filter((t) => t.trim().length >= 3);
-  const basePool = AUTONOMOUS_STUDY_TOPICS[domain];
-  const combined = [...customPool, ...basePool];
-  const unseen = combined.filter((t) => !existingTopics.has(t.toLowerCase()));
-  const pool = unseen.length > 0 ? unseen : combined;
-  const idx = Math.floor(Math.random() * pool.length);
-  return pool[idx] || basePool[0];
+  const queue = buildPrioritizedTopicQueue({
+    topicPools: AUTONOMOUS_STUDY_TOPICS,
+    domains: [domain],
+    customTopics,
+    existingTopics,
+    cursors,
+    cursorSources: ['openalex', 'europepmc'],
+  });
+  return queue[0]?.topic || AUTONOMOUS_STUDY_TOPICS[domain][0];
 }
 
 /**
- * Mode 2: Daily autonomous study strictly across Fitness & Health (`sport`, `health`) (0 API keys, 0 €).
+ * Mode 2: Daily autonomous study strictly across Fitness & Health (`sport`, `health`) — Безплатно (0 API).
  */
 export async function runDailyAutonomousStudy(
   customTopics?: string[],
-  options?: { isManualUserTriggered?: boolean; signal?: AbortSignal },
-): Promise<{ addedCount: number; totalLibraryCount: number; topicsStudied: string[]; skippedReason?: string }> {
+  options?: { isManualUserTriggered?: boolean; signal?: AbortSignal; cursors?: Record<string, number> },
+): Promise<
+  StudySessionDiagnostics & {
+    topicsStudied: string[];
+    skippedReason?: string;
+  }
+> {
   const guardCheck = resourceGuard.canRunBackgroundTask({
     isManualUserTriggered: options?.isManualUserTriggered,
   });
@@ -677,9 +845,12 @@ export async function runDailyAutonomousStudy(
     const existing = await getAllWebKnowledge();
     return {
       addedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
       totalLibraryCount: existing.length,
       topicsStudied: [],
       skippedReason: guardCheck.reason,
+      blockedByLimitReason: guardCheck.reason,
     };
   }
 
@@ -690,50 +861,81 @@ export async function runDailyAutonomousStudy(
     const existing = await getAllWebKnowledge();
     return {
       addedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
       totalLibraryCount: existing.length,
       topicsStudied: [],
       skippedReason: storageCheck.reason,
+      blockedByLimitReason: storageCheck.reason,
     };
   }
 
   const controller = new AbortController();
   const onExternalAbort = () => controller.abort();
-  options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  if (options?.signal?.aborted) {
+    controller.abort();
+  } else {
+    options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  }
   const unregister = resourceGuard.registerTask(controller, 'Дневно Фитнес & Здраве обучение');
 
   try {
     const existing = await getAllWebKnowledge();
     const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
+    const cursors = options?.cursors ?? loadCrawlCursors();
     const domains: FitnessHealthDomain[] = ['sport', 'health'];
 
     let addedCount = 0;
+    let duplicateCount = 0;
+    let failedOrTimeoutCount = 0;
+    let cursorsAdvancedCount = 0;
     let totalLibraryCount = existing.length;
     const topicsStudied: string[] = [];
 
     for (let i = 0; i < domains.length; i += 1) {
       if (controller.signal.aborted) break;
       const domain = domains[i];
-      const topic = pickRotatingTopic(domain, seenTopics, domain === 'sport' ? customTopics : undefined);
+      const topic = pickRotatingTopic(
+        domain,
+        seenTopics,
+        domain === 'sport' ? customTopics : undefined,
+        cursors,
+      );
       topicsStudied.push(topic);
-      const res = await researchTopicAndLearn(topic, domain, controller.signal);
+      const res = await researchTopicAndLearn(topic, domain, controller.signal, { cursors });
+      duplicateCount += res.duplicateCount;
+      failedOrTimeoutCount += res.failedOrTimeoutCount;
+      cursorsAdvancedCount += res.cursorsAdvancedCount ?? 0;
       if (res.skippedReason) {
         return {
           addedCount,
+          duplicateCount,
+          failedOrTimeoutCount,
           totalLibraryCount: res.totalLibraryCount,
           topicsStudied,
+          cursorsAdvancedCount,
           skippedReason: res.skippedReason,
+          blockedByLimitReason: res.blockedByLimitReason ?? res.skippedReason,
         };
       }
       addedCount += res.addedCount;
       totalLibraryCount = res.totalLibraryCount;
       seenTopics.add(topic.toLowerCase());
       if (i < domains.length - 1 && !controller.signal.aborted) {
-        const delayMs = Math.max(250, resourceGuard.getPauseDelayMs() || 400);
+        const delayMs = Math.max(300, Math.min(500, resourceGuard.getPauseDelayMs() || 350));
         await sleepMs(delayMs);
       }
     }
 
-    return { addedCount, totalLibraryCount, topicsStudied };
+    return {
+      addedCount,
+      duplicateCount,
+      failedOrTimeoutCount,
+      totalLibraryCount,
+      topicsStudied,
+      cursorsAdvancedCount,
+      ...(controller.signal.aborted ? { aborted: true } : {}),
+    };
   } finally {
     unregister();
     options?.signal?.removeEventListener('abort', onExternalAbort);
@@ -745,16 +947,25 @@ export async function runDailyAutonomousStudy(
  */
 export async function runBackgroundQuietStudy(
   customTopics?: string[],
-): Promise<{ addedCount: number; totalLibraryCount: number; domain: ExpertDomain; topic: string; skippedReason?: string }> {
+): Promise<
+  StudySessionDiagnostics & {
+    domain: FitnessHealthDomain;
+    topic: string;
+    skippedReason?: string;
+  }
+> {
   const guardCheck = resourceGuard.canRunBackgroundTask();
   if (!guardCheck.allowed) {
     const existing = await getAllWebKnowledge();
     return {
       addedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
       totalLibraryCount: existing.length,
       domain: 'health',
       topic: '',
       skippedReason: guardCheck.reason,
+      blockedByLimitReason: guardCheck.reason,
     };
   }
 
@@ -765,10 +976,13 @@ export async function runBackgroundQuietStudy(
     const existing = await getAllWebKnowledge();
     return {
       addedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
       totalLibraryCount: existing.length,
       domain: 'health',
       topic: '',
       skippedReason: storagePre.reason,
+      blockedByLimitReason: storagePre.reason,
     };
   }
 
@@ -778,6 +992,7 @@ export async function runBackgroundQuietStudy(
   try {
     const existing = await getAllWebKnowledge();
     const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
+    const cursors = loadCrawlCursors();
 
     // Pick between sport & health ONLY (strictly no dating/sexology)
     const counts: Record<FitnessHealthDomain, number> = { sport: 0, health: 0 };
@@ -788,24 +1003,54 @@ export async function runBackgroundQuietStudy(
     }
     const domain: FitnessHealthDomain = counts.sport <= counts.health ? 'sport' : 'health';
 
-    const topic = pickRotatingTopic(domain, seenTopics, customTopics);
+    const topic = pickRotatingTopic(domain, seenTopics, customTopics, cursors);
     const enQuery = translateBulgarianQueryToEnglish(topic);
+    const oaPage = getCrawlCursor('openalex', topic, cursors);
+    const epmcPage = getCrawlCursor('europepmc', topic, cursors);
 
-    // Light footprint: 1 OpenAlex + 1 EuropePMC call, store up to 2 fresh studies
-    const [oa, epmc] = await Promise.all([
-      fetchOpenAlexStudies(enQuery, topic, domain, controller.signal),
-      fetchEuropePmcStudies(enQuery, topic, domain, controller.signal),
+    // Light footprint: 1 OpenAlex + 1 EuropePMC paginated call, store up to 2 fresh studies
+    const [oaRes, epmcRes] = await Promise.all([
+      fetchOpenAlexStudies(enQuery, topic, domain, controller.signal, oaPage),
+      fetchEuropePmcStudies(enQuery, topic, domain, controller.signal, epmcPage),
     ]);
+    const failedOrTimeoutCount = Number(oaRes.failed) + Number(epmcRes.failed);
     if (controller.signal.aborted) {
       return {
         addedCount: 0,
+        duplicateCount: 0,
+        failedOrTimeoutCount,
         totalLibraryCount: existing.length,
         domain,
         topic,
+        aborted: true,
         skippedReason: 'Прекъснато от RAM защитата.',
+        blockedByLimitReason: 'Прекъснато от RAM защитата.',
       };
     }
-    const batch = [...oa.slice(0, 1), ...epmc.slice(0, 1)];
+
+    let cursorsAdvancedCount = 0;
+    if (!oaRes.failed) {
+      advanceCrawlCursor('openalex', topic, 1, cursors);
+      cursorsAdvancedCount += 1;
+    }
+    if (!epmcRes.failed) {
+      advanceCrawlCursor('europepmc', topic, 1, cursors);
+      cursorsAdvancedCount += 1;
+    }
+
+    const batch = [...oaRes.items.slice(0, 2), ...epmcRes.items.slice(0, 2)];
+    if (batch.length === 0) {
+      return {
+        addedCount: 0,
+        duplicateCount: 0,
+        failedOrTimeoutCount,
+        totalLibraryCount: existing.length,
+        domain,
+        topic,
+        cursorsAdvancedCount,
+      };
+    }
+
     const writeCheck = await enforceKnowledgeStorageLimit({
       limits: resourceGuard.getSiteLimitsConfig(),
       incomingBytes: measureJsonBytes(batch),
@@ -813,20 +1058,28 @@ export async function runBackgroundQuietStudy(
     if (!writeCheck.allowed) {
       return {
         addedCount: 0,
+        duplicateCount: 0,
+        failedOrTimeoutCount,
         totalLibraryCount: existing.length,
         domain,
         topic,
+        cursorsAdvancedCount,
         skippedReason: writeCheck.reason,
+        blockedByLimitReason: writeCheck.reason,
       };
     }
 
     const saved = await saveWebKnowledgeItems(batch);
+    const duplicateCount = Math.max(0, batch.length - saved.added.length);
 
     return {
       addedCount: saved.added.length,
+      duplicateCount,
+      failedOrTimeoutCount,
       totalLibraryCount: saved.totalCount,
       domain,
       topic,
+      cursorsAdvancedCount,
     };
   } finally {
     unregister();
@@ -841,13 +1094,16 @@ export interface DeepStudyProgress {
   completedSteps: number;
   totalSteps: number;
   addedSoFar: number;
+  duplicatesSoFar?: number;
+  failedSoFar?: number;
   currentTopic: string;
   currentDomain: ExpertDomain;
+  currentPage?: number;
 }
 
 /**
- * Mode 4: Intensive Deep Study Session — fetches up to `count` (15 / 30 / 50) studies with ResourceGuard pauses,
- * live progress, and AbortSignal / Emergency RAM Brake cancellation support.
+ * Mode 4: Intensive Deep Study Session — fetches up to `count` (15 / 30 / 50) studies with pagination cursors,
+ * auto-skipping duplicates across pages/topics, ResourceGuard pauses, live progress, and AbortSignal cancellation.
  */
 export async function runDeepStudyBatch(
   domain: ExpertDomain | 'all',
@@ -855,15 +1111,18 @@ export async function runDeepStudyBatch(
   onProgress?: (progress: DeepStudyProgress) => void,
   customTopics?: string[],
   signal?: AbortSignal,
-): Promise<{ addedCount: number; totalLibraryCount: number; aborted?: boolean; skippedReason?: string }> {
+): Promise<StudySessionDiagnostics & { skippedReason?: string }> {
   const guardCheck = resourceGuard.canRunBackgroundTask({ isManualUserTriggered: true });
   if (!guardCheck.allowed) {
     const existing = await getAllWebKnowledge();
     return {
       addedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
       totalLibraryCount: existing.length,
       aborted: true,
       skippedReason: guardCheck.reason,
+      blockedByLimitReason: guardCheck.reason,
     };
   }
 
@@ -879,6 +1138,7 @@ export async function runDeepStudyBatch(
   try {
     const existing = await getAllWebKnowledge();
     const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
+    const cursors = loadCrawlCursors();
 
     const targetDomains: FitnessHealthDomain[] =
       domain === 'sport'
@@ -887,43 +1147,22 @@ export async function runDeepStudyBatch(
           ? ['health']
           : ['sport', 'health'];
 
-    const queue: Array<{ domain: ExpertDomain; topic: string }> = [];
-    const addedTopicSet = new Set<string>();
+    const queue = buildPrioritizedTopicQueue({
+      topicPools: AUTONOMOUS_STUDY_TOPICS,
+      domains: targetDomains,
+      customTopics,
+      existingTopics: seenTopics,
+      cursors,
+      cursorSources: ['openalex', 'europepmc'],
+    });
 
-    // Prioritize custom topics first
-    if (Array.isArray(customTopics)) {
-      for (const ct of customTopics) {
-        const clean = ct.trim();
-        if (!clean || addedTopicSet.has(clean.toLowerCase())) continue;
-        const dom = targetDomains[queue.length % targetDomains.length];
-        queue.push({ domain: dom, topic: clean });
-        addedTopicSet.add(clean.toLowerCase());
-      }
-    }
-
-    // Round-robin built-in scientific topics across target domains
-    const maxPerDomain = Math.max(...targetDomains.map((d) => AUTONOMOUS_STUDY_TOPICS[d].length));
-    for (let i = 0; i < maxPerDomain; i += 1) {
-      for (const dom of targetDomains) {
-        const topic = AUTONOMOUS_STUDY_TOPICS[dom][i];
-        if (!topic || addedTopicSet.has(topic.toLowerCase())) continue;
-        if (!seenTopics.has(topic.toLowerCase())) {
-          queue.push({ domain: dom, topic });
-          addedTopicSet.add(topic.toLowerCase());
-        }
-      }
-    }
-    for (let i = 0; i < maxPerDomain; i += 1) {
-      for (const dom of targetDomains) {
-        const topic = AUTONOMOUS_STUDY_TOPICS[dom][i];
-        if (!topic || addedTopicSet.has(topic.toLowerCase())) continue;
-        queue.push({ domain: dom, topic });
-        addedTopicSet.add(topic.toLowerCase());
-      }
-    }
-
-    const maxSteps = Math.min(queue.length, Math.max(4, Math.ceil(count / 2)));
+    const maxSteps = Math.min(queue.length, Math.max(10, Math.ceil(count * 1.2)));
     let totalAdded = 0;
+    let totalDuplicates = 0;
+    let totalFailed = 0;
+    let totalPruned = 0;
+    let cursorsAdvancedCount = 0;
+    let consecutiveOfflineFailures = 0;
     let totalLibraryCount = existing.length;
     let aborted = false;
 
@@ -932,34 +1171,79 @@ export async function runDeepStudyBatch(
         aborted = true;
         break;
       }
+      const stepGuard = resourceGuard.canRunBackgroundTask({ isManualUserTriggered: true });
+      if (!stepGuard.allowed && resourceGuard.getSnapshot().emergencyBrake?.active) {
+        return {
+          addedCount: totalAdded,
+          duplicateCount: totalDuplicates,
+          failedOrTimeoutCount: totalFailed,
+          totalLibraryCount,
+          ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
+          cursorsAdvancedCount,
+          skippedReason: stepGuard.reason,
+          blockedByLimitReason: stepGuard.reason,
+        };
+      }
+
       const step = queue[idx];
       onProgress?.({
         completedSteps: idx,
         totalSteps: maxSteps,
         addedSoFar: totalAdded,
+        duplicatesSoFar: totalDuplicates,
+        failedSoFar: totalFailed,
         currentTopic: step.topic,
         currentDomain: step.domain,
+        currentPage: step.minCursor,
       });
 
-      const res = await researchTopicAndLearn(step.topic, step.domain, controller.signal);
+      const res = await researchTopicAndLearn(step.topic, step.domain, controller.signal, { cursors });
       totalAdded += res.addedCount;
+      totalDuplicates += res.duplicateCount;
+      totalFailed += res.failedOrTimeoutCount;
+      totalPruned += res.prunedCount ?? 0;
+      cursorsAdvancedCount += res.cursorsAdvancedCount ?? 0;
       totalLibraryCount = res.totalLibraryCount;
 
       onProgress?.({
         completedSteps: idx + 1,
         totalSteps: maxSteps,
         addedSoFar: totalAdded,
+        duplicatesSoFar: totalDuplicates,
+        failedSoFar: totalFailed,
         currentTopic: step.topic,
         currentDomain: step.domain,
+        currentPage: res.pageUsed ?? step.minCursor,
       });
+
+      if (res.skippedReason) {
+        return {
+          addedCount: totalAdded,
+          duplicateCount: totalDuplicates,
+          failedOrTimeoutCount: totalFailed,
+          totalLibraryCount,
+          ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
+          cursorsAdvancedCount,
+          skippedReason: res.skippedReason,
+          blockedByLimitReason: res.blockedByLimitReason ?? res.skippedReason,
+        };
+      }
 
       if (controller.signal.aborted) {
         aborted = true;
         break;
       }
+
+      if (res.fetchedCount === 0 && res.failedOrTimeoutCount > 0) {
+        consecutiveOfflineFailures += 1;
+        if (consecutiveOfflineFailures >= 4 && totalAdded === 0) break;
+      } else {
+        consecutiveOfflineFailures = 0;
+      }
+
       if (totalAdded >= count) break;
       if (idx < maxSteps - 1) {
-        const pauseMs = Math.max(250, resourceGuard.getPauseDelayMs() || 400);
+        const pauseMs = Math.max(300, Math.min(500, resourceGuard.getPauseDelayMs() || 350));
         await sleepMs(pauseMs);
         if (controller.signal.aborted) {
           aborted = true;
@@ -970,7 +1254,11 @@ export async function runDeepStudyBatch(
 
     return {
       addedCount: totalAdded,
+      duplicateCount: totalDuplicates,
+      failedOrTimeoutCount: totalFailed,
       totalLibraryCount,
+      ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
+      cursorsAdvancedCount,
       ...(aborted ? { aborted: true } : {}),
     };
   } finally {

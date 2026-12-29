@@ -1,7 +1,99 @@
-import { ChevronDown, ChevronUp, RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronUp, Cloud, Database, RefreshCw } from 'lucide-react';
 import { useState } from 'react';
-import type { AiMessageMeta } from '../types/fitness';
+import type { AiAnswerSourceKind, AiMessageMeta } from '../types/fitness';
 import { AI_TONE_META } from '../utils/expertDomains';
+
+export function resolveAiAnswerSource(aiMeta: AiMessageMeta): AiAnswerSourceKind {
+  if (aiMeta.answerSource === 'api' || aiMeta.answerSource === 'local_db') {
+    return aiMeta.answerSource;
+  }
+  return aiMeta.usedGemini ? 'api' : 'local_db';
+}
+
+export interface AiAnswerSourceFooterProps {
+  source: AiAnswerSourceKind;
+  modelName?: string;
+  switchedFromModel?: string;
+  fallbackUsed?: boolean;
+  detailText?: string;
+  testId?: string;
+  compact?: boolean;
+}
+
+/**
+ * Reusable explicit indicator rendered directly under every AI reply across the app.
+ * Clearly distinguishes external Gemini API usage ("Използван API") vs
+ * 100% local database/brain answers ("От собствената база данни (0 API)").
+ */
+export function AiAnswerSourceFooter({
+  source,
+  modelName,
+  switchedFromModel,
+  fallbackUsed,
+  detailText,
+  testId = 'ai-answer-source-footer',
+  compact = false,
+}: AiAnswerSourceFooterProps) {
+  const isApi = source === 'api';
+
+  return (
+    <div
+      data-testid={testId}
+      data-answer-source={source}
+      className={`flex flex-wrap items-center gap-1.5 ${
+        compact ? 'mt-2 pt-2 border-t border-white/[0.07]' : 'mt-3 pt-2.5 border-t border-white/[0.08]'
+      }`}
+    >
+      {isApi ? (
+        <span
+          data-testid="ai-source-badge-api"
+          title={
+            switchedFromModel && modelName
+              ? `Използван външен Gemini API (автоматично превключен: ${switchedFromModel} → ${modelName})`
+              : fallbackUsed && modelName
+                ? `Използван външен Gemini API (резервен модел ${modelName} след 503/429)`
+                : modelName
+                  ? `Отговорът е генериран чрез външен Gemini API (${modelName})`
+                  : 'Отговорът е генериран чрез външен Gemini API'
+          }
+          className="inline-flex items-center gap-1.5 rounded-md border border-indigo-400/45 bg-indigo-500/18 px-2 py-0.5 text-[11px] font-semibold text-indigo-100"
+        >
+          <Cloud className="h-3 w-3 shrink-0 text-indigo-300" aria-hidden="true" />
+          <span>Използван API</span>
+          {modelName && (
+            <span className="font-mono text-[10px] font-normal text-indigo-200/95">
+              ·{' '}
+              {switchedFromModel
+                ? `${switchedFromModel} → ${modelName}`
+                : modelName}
+            </span>
+          )}
+          {fallbackUsed && !switchedFromModel && (
+            <span className="inline-flex items-center gap-0.5 text-[10px] font-medium text-amber-200">
+              <RefreshCw className="h-2.5 w-2.5 shrink-0" aria-hidden="true" />
+              <span>резервен</span>
+            </span>
+          )}
+        </span>
+      ) : (
+        <span
+          data-testid="ai-source-badge-local-db"
+          title="Отговорът е изчислен 100% локално от собствената база данни (0 API заявки)"
+          className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/45 bg-emerald-500/18 px-2 py-0.5 text-[11px] font-semibold text-emerald-100"
+        >
+          <Database className="h-3 w-3 shrink-0 text-emerald-300" aria-hidden="true" />
+          <span>От собствената база данни (0 API)</span>
+        </span>
+      )}
+
+      {detailText && (
+        <span className="text-[10px] text-slate-400">
+          {detailText}
+        </span>
+      )}
+    </div>
+  );
+}
 
 interface AiMessageMetaBarProps {
   aiMeta?: AiMessageMeta;
@@ -9,15 +101,19 @@ interface AiMessageMetaBarProps {
 }
 
 /**
- * Compact footer strip rendered under every AI reply (main chat & dating profiles).
- * Displays the exact Gemini model ID used (plus fallback tooltip on 503/429 failover),
- * Autopilot routing trace badges, tone used, and clickable autoDecisionReason breakdown.
+ * Compact footer strip rendered under every AI reply in Live Coach.
+ * Always displays an unmistakable source indicator:
+ *  - "Използван API" (Gemini model + failover details), OR
+ *  - "От собствената база данни (0 API)" (local rules, IndexedDB knowledge, Vitals),
+ * plus Autopilot routing trace badges, tone used, and clickable autoDecisionReason breakdown.
  */
 export function AiMessageMetaBar({ aiMeta, messageId }: AiMessageMetaBarProps) {
   const [expanded, setExpanded] = useState(false);
 
   if (!aiMeta) return null;
 
+  const source = resolveAiAnswerSource(aiMeta);
+  const isApi = source === 'api';
   const trace = aiMeta.routingTrace;
   const toneMeta = aiMeta.toneUsed ? AI_TONE_META[aiMeta.toneUsed] : null;
   const hasReason = Boolean(trace?.autoDecisionReason);
@@ -25,6 +121,7 @@ export function AiMessageMetaBar({ aiMeta, messageId }: AiMessageMetaBarProps) {
   return (
     <div
       data-testid={messageId ? `ai-meta-bar-${messageId}` : 'ai-meta-bar'}
+      data-answer-source={source}
       className="border-t border-white/[0.07] pt-2.5 space-y-2"
     >
       <button
@@ -39,23 +136,31 @@ export function AiMessageMetaBar({ aiMeta, messageId }: AiMessageMetaBarProps) {
         }`}
       >
         <div className="flex flex-wrap items-center gap-1.5">
-          {aiMeta.usedGemini && aiMeta.modelName && (
+          {isApi ? (
             <span
               data-testid="ai-meta-model-badge"
+              data-source="api"
               title={
-                aiMeta.switchedFromModel
-                  ? `Превключен автоматично при лимит: избран ${aiMeta.switchedFromModel} → превключен на ${aiMeta.modelName}`
-                  : aiMeta.fallbackUsed
-                    ? 'Превключен автоматично след 503/429 към резервен наличен модел'
-                    : `Отговорът е генериран от ${aiMeta.modelName}`
+                aiMeta.switchedFromModel && aiMeta.modelName
+                  ? `Използван API (автоматично превключен при лимит: избран ${aiMeta.switchedFromModel} → превключен на ${aiMeta.modelName})`
+                  : aiMeta.fallbackUsed && aiMeta.modelName
+                    ? 'Използван API (превключен автоматично след 503/429 към резервен наличен модел)'
+                    : aiMeta.modelName
+                      ? `Използван Gemini API (${aiMeta.modelName})`
+                      : 'Използван Gemini API'
               }
-              className="inline-flex items-center gap-1 rounded-md border border-indigo-400/35 bg-indigo-500/15 px-2 py-0.5 font-mono text-[11px] font-semibold text-indigo-100"
+              className="inline-flex items-center gap-1.5 rounded-md border border-indigo-400/45 bg-indigo-500/18 px-2 py-0.5 text-[11px] font-semibold text-indigo-100"
             >
-              <span>
-                {aiMeta.switchedFromModel
-                  ? `✨ избран ${aiMeta.switchedFromModel} → превключен на ${aiMeta.modelName}`
-                  : `✨ Gemini: ${aiMeta.modelName}`}
-              </span>
+              <Cloud className="h-3 w-3 shrink-0 text-indigo-300" aria-hidden="true" />
+              <span>Използван API</span>
+              {aiMeta.modelName && (
+                <span className="font-mono text-[10px] font-normal text-indigo-200/95">
+                  ·{' '}
+                  {aiMeta.switchedFromModel
+                    ? `избран ${aiMeta.switchedFromModel} → превключен на ${aiMeta.modelName}`
+                    : `Gemini: ${aiMeta.modelName}`}
+                </span>
+              )}
               {aiMeta.fallbackUsed && !aiMeta.switchedFromModel && (
                 <span
                   data-testid="ai-meta-fallback-indicator"
@@ -66,6 +171,22 @@ export function AiMessageMetaBar({ aiMeta, messageId }: AiMessageMetaBarProps) {
                   <span>резервен</span>
                 </span>
               )}
+            </span>
+          ) : (
+            <span
+              data-testid="ai-meta-local-db-badge"
+              data-source="local_db"
+              title="Отговорът е генериран 100% локално от собствената база данни без външна API заявка"
+              className="inline-flex items-center gap-1.5 rounded-md border border-emerald-400/45 bg-emerald-500/18 px-2 py-0.5 text-[11px] font-semibold text-emerald-100"
+            >
+              <Database className="h-3 w-3 shrink-0 text-emerald-300" aria-hidden="true" />
+              <span>От собствената база данни (0 API)</span>
+            </span>
+          )}
+
+          {!isApi && aiMeta.localSourceDetail && (
+            <span className="inline-flex items-center rounded-md border border-emerald-400/25 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-200">
+              {aiMeta.localSourceDetail}
             </span>
           )}
 
@@ -96,7 +217,7 @@ export function AiMessageMetaBar({ aiMeta, messageId }: AiMessageMetaBarProps) {
 
         {hasReason && (
           <span className="inline-flex items-center gap-1 text-[10px] font-medium text-slate-400 shrink-0">
-            <span>Автопилот</span>
+            <span>{isApi ? 'Автопилот' : 'Детайли'}</span>
             {expanded ? (
               <ChevronUp className="h-3 w-3 shrink-0" aria-hidden="true" />
             ) : (
@@ -114,7 +235,7 @@ export function AiMessageMetaBar({ aiMeta, messageId }: AiMessageMetaBarProps) {
           <p>{trace.autoDecisionReason}</p>
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10px] text-slate-400">
             <span>Локална увереност: {trace.confidenceScore}%</span>
-            {aiMeta.fallbackUsed && (
+            {isApi && aiMeta.fallbackUsed && (
               <span className="text-amber-300">
                 {aiMeta.switchedFromModel
                   ? `· избран ${aiMeta.switchedFromModel} → превключен на ${aiMeta.modelName}`

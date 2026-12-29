@@ -50,6 +50,7 @@ import {
   recordCoachQuotaRequest,
   setCoachQuotaCooldown,
 } from '../utils/liveAiCoach';
+import { AiAnswerSourceFooter } from './AiMessageMetaBar';
 import { AiModelSelectorBar } from './AiModelSelectorBar';
 
 interface IntradayHealthTrackerCardProps {
@@ -74,6 +75,10 @@ interface DaytimeChatMessage {
   text: string;
   timestampHm: string;
   engineLabel?: string;
+  usedApi?: boolean;
+  modelName?: string;
+  switchedFromModel?: string;
+  fallbackUsed?: boolean;
   autoLoggedSummary?: string;
 }
 
@@ -317,6 +322,7 @@ export function IntradayHealthTrackerCard({
             text: localResult.answerBg,
             timestampHm: formatTimeHm(new Date().toISOString()),
             engineLabel: 'Локален браузърен мозък (0 API)',
+            usedApi: false,
           },
         ]);
         return;
@@ -372,6 +378,10 @@ export function IntradayHealthTrackerCard({
             text: `${result.text}${switchNote}`,
             timestampHm: formatTimeHm(new Date().toISOString()),
             engineLabel: `Gemini API · ${result.modelName}`,
+            usedApi: true,
+            modelName: result.modelName,
+            switchedFromModel: result.switchedFromModel,
+            fallbackUsed: result.fallbackUsed,
           },
         ]);
       } catch (err) {
@@ -398,6 +408,7 @@ export function IntradayHealthTrackerCard({
             text: `${localFallback.answerBg}\n\n_(Gemini API временно не е наличен — отговорихме безопасно с локалния браузърен мозък.)_`,
             timestampHm: formatTimeHm(new Date().toISOString()),
             engineLabel: 'Локален резервен мозък (0 API)',
+            usedApi: false,
           },
         ]);
       }
@@ -1010,6 +1021,21 @@ export function IntradayHealthTrackerCard({
                       <CheckCircle2 className="h-3 w-3" aria-hidden="true" />
                       <span>{msg.autoLoggedSummary}</span>
                     </p>
+                  )}
+                  {msg.role === 'assistant' && (
+                    <AiAnswerSourceFooter
+                      testId={`intraday-chat-source-footer-${msg.id}`}
+                      compact
+                      source={msg.usedApi ? 'api' : 'local_db'}
+                      modelName={msg.usedApi ? msg.modelName : undefined}
+                      switchedFromModel={msg.switchedFromModel}
+                      fallbackUsed={msg.fallbackUsed}
+                      detailText={
+                        msg.usedApi
+                          ? undefined
+                          : 'Vitals + почасови чекини + OTC проверка'
+                      }
+                    />
                   )}
                 </div>
               ))

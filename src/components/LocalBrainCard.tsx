@@ -62,6 +62,12 @@ import {
   runMultiSourceStudySession,
 } from '../utils/youtubeLearner';
 import {
+  formatStudySessionReport,
+  getCrawlCursorsSummary,
+  loadCrawlCursors,
+  resetCrawlCursors,
+} from '../utils/crawlCursors';
+import {
   deleteWebKnowledgeItem,
   saveWebKnowledgeItems,
   togglePinWebKnowledgeItem,
@@ -77,6 +83,7 @@ import {
   upsertLocalBrainRuleUnlimited,
   type BotIqResult,
 } from '../utils/localBrain';
+import { formatMemoryMb } from '../utils/resourceGuard';
 import {
   computeStorageDiagnostics,
   evaluatePruneCandidates,
@@ -255,10 +262,24 @@ export function LocalBrainCard({
   const [isStudying, setIsStudying] = useState(false);
   const [deepProgress, setDeepProgress] = useState<DeepStudyProgress | null>(null);
   const deepStudyAbortRef = useRef<AbortController | null>(null);
+  const [cursorSummary, setCursorSummary] = useState(() =>
+    getCrawlCursorsSummary(loadCrawlCursors(webAutoLearnSettings?.crawlCursors)),
+  );
   const [customTopicInput, setCustomTopicInput] = useState('');
   const [pasteGeminiText, setPasteGeminiText] = useState('');
   const [pasteGeminiDomain, setPasteGeminiDomain] = useState<FitnessHealthDomain>('health');
   const importFileRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setCursorSummary(getCrawlCursorsSummary(loadCrawlCursors(settings.crawlCursors)));
+  }, [settings.crawlCursors]);
+
+  useEffect(() => {
+    return () => {
+      deepStudyAbortRef.current?.abort();
+      deepStudyAbortRef.current = null;
+    };
+  }, []);
 
   // YouTube URL learner state
   const [ytUrlInput, setYtUrlInput] = useState('');
@@ -447,12 +468,15 @@ export function LocalBrainCard({
 
   async function handleDailyAutonomousStudy() {
     if (isStudying) return;
+    const controller = new AbortController();
+    deepStudyAbortRef.current = controller;
     setIsStudying(true);
     setDeepProgress(null);
     setStatusMessage(
-      'Търсене за Фитнес & Здраве в активните източници (Научни бази, YouTube, Reddit, Stack Exchange · 0 €)...',
+      'Търсене за Фитнес & Здраве в активните източници (Научни бази, YouTube, Reddit, Stack Exchange • Безплатно (0 API))...',
     );
     try {
+      const activeCursors = loadCrawlCursors(settings.crawlCursors);
       const res = await runMultiSourceStudySession({
         domain: 'all',
         targetCount: 8,
@@ -460,22 +484,29 @@ export function LocalBrainCard({
         customTopics: settings.customTopics,
         limits: siteLimitsConfig,
         databaseJsonBytes: measureJsonBytes(effectiveDbForSize),
+        cursors: activeCursors,
+        signal: controller.signal,
       });
-      if (res.skippedReason) {
-        setStatusMessage(`🛡️ ${res.skippedReason}`);
-        return;
-      }
       await onRefreshWebKnowledge();
+      const updatedCursors = loadCrawlCursors();
+      setCursorSummary(getCrawlCursorsSummary(updatedCursors));
       await onSaveWebAutoLearnSettings({
         ...settings,
         lastAutoSyncDate: new Date().toISOString().slice(0, 10),
+        ...(Object.keys(updatedCursors).length > 0 ? { crawlCursors: updatedCursors } : {}),
       });
       setStatusMessage(
-        `Самообучението завърши: +${res.addedCount} нови Фитнес & Здраве знания${res.prunedCount ? ` (авто-почистени ${res.prunedCount} стари)` : ''} — общо ${res.totalLibraryCount} в IndexedDB.`,
+        formatStudySessionReport({
+          ...res,
+          sessionLabel: 'Самообучението',
+        }),
       );
     } catch {
-      setStatusMessage('Временна мрежова грешка при безплатните източници.');
+      setStatusMessage(
+        '🌐 Източниците не отговориха (таймаут / временна мрежова грешка) • Безплатно (0 API)',
+      );
     } finally {
+      deepStudyAbortRef.current = null;
       setIsStudying(false);
     }
   }
@@ -487,6 +518,7 @@ export function LocalBrainCard({
     setIsStudying(true);
     setStatusMessage(null);
     try {
+      const activeCursors = loadCrawlCursors(settings.crawlCursors);
       const res = await runMultiSourceStudySession({
         domain: deepStudyDomain,
         targetCount: deepStudyCount,
@@ -494,33 +526,48 @@ export function LocalBrainCard({
         customTopics: settings.customTopics,
         limits: siteLimitsConfig,
         databaseJsonBytes: measureJsonBytes(effectiveDbForSize),
+        cursors: activeCursors,
         onProgress: (prog) => setDeepProgress(prog),
         signal: controller.signal,
       });
-      if (res.skippedReason) {
-        setStatusMessage(`🛡️ ${res.skippedReason}`);
-        return;
-      }
       await onRefreshWebKnowledge();
+      const updatedCursors = loadCrawlCursors();
+      setCursorSummary(getCrawlCursorsSummary(updatedCursors));
       await onSaveWebAutoLearnSettings({
         ...settings,
         lastAutoSyncDate: new Date().toISOString().slice(0, 10),
+        ...(Object.keys(updatedCursors).length > 0 ? { crawlCursors: updatedCursors } : {}),
       });
       setStatusMessage(
-        res.aborted
-          ? `Учебната сесия беше спряна: запазени +${res.addedCount} нови източника (общо ${res.totalLibraryCount} в библиотеката).`
-          : `Интензивната сесия (+${deepStudyCount}) завърши: +${res.addedCount} нови Фитнес & Здраве източника${res.prunedCount ? ` · почистени ${res.prunedCount} стари` : ''} (общо ${res.totalLibraryCount}, 0 €).`,
+        formatStudySessionReport({
+          ...res,
+          sessionLabel: 'Интензивната сесия',
+        }),
       );
     } catch {
-      setStatusMessage('Сесията беше прекъсната поради мрежова грешка.');
+      setStatusMessage(
+        '🌐 Източниците не отговориха (таймаут / липса на връзка) • Безплатно (0 API)',
+      );
     } finally {
       deepStudyAbortRef.current = null;
+      setDeepProgress(null);
       setIsStudying(false);
     }
   }
 
   function handleStopDeepStudySession() {
     deepStudyAbortRef.current?.abort();
+  }
+
+  async function handleResetCrawlCursors() {
+    resetCrawlCursors();
+    setCursorSummary({ trackedKeys: 0, maxPage: 1, totalAdvances: 0 });
+    const nextSettings: WebAutoLearnSettings = { ...settings };
+    delete nextSettings.crawlCursors;
+    await onSaveWebAutoLearnSettings(nextSettings);
+    setStatusMessage(
+      '🔄 Курсорите за търсене са нулирани (всички теми започват отново от стр. 1) • Безплатно (0 API)',
+    );
   }
 
   async function handleAddCustomTopic(alsoResearchNow = false) {
@@ -919,7 +966,18 @@ export function LocalBrainCard({
       </div>
 
       {statusMessage && (
-        <div className="mt-3 rounded-xl border border-sky-400/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-100">
+        <div
+          data-testid="brain-study-status-banner"
+          className={`mt-3 rounded-xl border px-3 py-2 text-xs font-medium ${
+            statusMessage.startsWith('✅')
+              ? 'border-emerald-400/40 bg-emerald-500/12 text-emerald-100'
+              : statusMessage.startsWith('⛔') || statusMessage.startsWith('🌐')
+                ? 'border-rose-400/40 bg-rose-500/12 text-rose-100'
+                : statusMessage.startsWith('⚠️')
+                  ? 'border-amber-400/40 bg-amber-500/12 text-amber-100'
+                  : 'border-sky-400/30 bg-sky-500/10 text-sky-100'
+          }`}
+        >
           {statusMessage}
         </div>
       )}
@@ -1140,7 +1198,7 @@ export function LocalBrainCard({
         </div>
       )}
 
-      {/* TAB 2: UNLIMITED SCIENTIFIC LIBRARY (0 € + GEMINI MENTOR) */}
+      {/* TAB 2: UNLIMITED SCIENTIFIC LIBRARY (БЕЗПЛАТНО 0 API + GEMINI MENTOR) */}
       {activeTab === 'library' && (
         <div className="mt-4 space-y-4">
           {/* Controls bar: Autonomous study + Intensive Session (+15) + Export/Import */}
@@ -1148,6 +1206,7 @@ export function LocalBrainCard({
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-white/10 bg-slate-950/60 p-3 lg:col-span-8">
               <button
                 type="button"
+                data-testid="brain-daily-study-btn"
                 disabled={isStudying}
                 onClick={() => void handleDailyAutonomousStudy()}
                 className="inline-flex items-center gap-1.5 rounded-xl border border-sky-400/40 bg-sky-500/20 px-3 py-2 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/30 disabled:opacity-50"
@@ -1157,7 +1216,7 @@ export function LocalBrainCard({
                 ) : (
                   <Globe className="h-3.5 w-3.5" />
                 )}
-                <span>Самообучи се сега (0 €)</span>
+                <span>Самообучи се сега · Безплатно (0 API)</span>
               </button>
 
               <div className="flex flex-wrap items-center gap-1.5">
@@ -1196,6 +1255,7 @@ export function LocalBrainCard({
 
                 <button
                   type="button"
+                  data-testid="brain-intensive-study-btn"
                   disabled={isStudying}
                   onClick={() => void handleDeepStudySession()}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/20 px-3.5 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-50"
@@ -1208,9 +1268,10 @@ export function LocalBrainCard({
                   <span>Интензивна учебна сесия (+{deepStudyCount})</span>
                 </button>
 
-                {isStudying && deepProgress && (
+                {isStudying && (
                   <button
                     type="button"
+                    data-testid="brain-stop-study-btn"
                     onClick={handleStopDeepStudySession}
                     className="inline-flex items-center gap-1 rounded-xl border border-rose-400/45 bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30"
                   >
@@ -1221,7 +1282,27 @@ export function LocalBrainCard({
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-2 rounded-2xl border border-white/10 bg-slate-950/60 p-3 lg:col-span-4">
+            <div className="flex flex-wrap items-center justify-end gap-2 rounded-2xl border border-white/10 bg-slate-950/60 p-3 lg:col-span-4">
+              <button
+                type="button"
+                data-testid="reset-crawl-cursors-btn"
+                disabled={isStudying}
+                onClick={() => void handleResetCrawlCursors()}
+                title={
+                  cursorSummary.trackedKeys > 0
+                    ? `Проследени ${cursorSummary.trackedKeys} курсора (до стр. ${cursorSummary.maxPage})`
+                    : 'Нулирай страниците за търсене към стр. 1'
+                }
+                className="inline-flex items-center gap-1.5 rounded-xl border border-amber-400/30 bg-amber-500/10 px-2.5 py-2 text-[11px] font-semibold text-amber-100 transition hover:bg-amber-500/20 disabled:opacity-45"
+              >
+                <RefreshCw className="h-3 w-3 text-amber-300" />
+                <span>Нулирай курсорите за търсене</span>
+                {cursorSummary.trackedKeys > 0 && (
+                  <span className="rounded bg-amber-500/20 px-1 py-0.5 font-mono text-[10px] text-amber-200">
+                    стр.{cursorSummary.maxPage}
+                  </span>
+                )}
+              </button>
               <button
                 type="button"
                 onClick={() => void handleExportLibrary()}
@@ -1256,13 +1337,17 @@ export function LocalBrainCard({
 
           {/* Live progress bar during Intensive Study Session */}
           {isStudying && deepProgress && (
-            <div className="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3">
-              <div className="mb-1.5 flex items-center justify-between text-xs text-emerald-100">
+            <div
+              data-testid="brain-intensive-progress"
+              className="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3"
+            >
+              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100">
                 <span className="font-semibold">
-                  Учебна сесия: стъпка {deepProgress.completedSteps}/{deepProgress.totalSteps} · +{deepProgress.addedSoFar} нови източника
+                  Учебна сесия: стъпка {deepProgress.completedSteps}/{deepProgress.totalSteps} · +{deepProgress.addedSoFar} нови ({deepProgress.duplicatesSoFar ?? 0} вече научени • {deepProgress.failedSoFar ?? 0} таймаута)
                 </span>
-                <span className="text-[11px] text-emerald-200/80">
+                <span className="text-[11px] text-emerald-200/85">
                   {EXPERT_DOMAIN_META[deepProgress.currentDomain].shortLabel}
+                  {deepProgress.currentPage ? ` · стр. ${deepProgress.currentPage}` : ''}
                 </span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-slate-900">
@@ -1293,7 +1378,7 @@ export function LocalBrainCard({
               </span>
               {siteLimitsConfig && (
                 <span className="font-mono text-[10px] text-violet-200">
-                  Лимит знания: {siteLimitsConfig.maxKnowledgeDbMb} MB ·{' '}
+                  Лимит знания: {formatMemoryMb(siteLimitsConfig.maxKnowledgeDbMb)} ·{' '}
                   {siteLimitsConfig.onStorageFullPolicy === 'pause_learning'
                     ? 'Пауза при лимит'
                     : 'Авто-почистване'}
@@ -1443,7 +1528,7 @@ export function LocalBrainCard({
               />
               <div>
                 <div className="font-semibold text-slate-100">
-                  Интернет наука при въпрос (0 €)
+                  Интернет наука при въпрос · Безплатно (0 API)
                 </div>
                 <div className="text-[11px] text-slate-400">
                   Търси в YouTube, Reddit, Stack Exchange и научни бази (Фитнес &amp; Здраве) и записва в IndexedDB.
@@ -1633,7 +1718,7 @@ export function LocalBrainCard({
           {/* Studies List */}
           {filteredLibrary.length === 0 ? (
             <div className="rounded-2xl border border-dashed border-white/10 bg-slate-950/40 px-4 py-6 text-center text-xs text-slate-400">
-              Научната библиотека все още е празна (или няма съвпадения за филтъра). Натисни <span className="font-semibold text-emerald-300">„Интензивна учебна сесия (+15)“</span> или <span className="font-semibold text-sky-300">„Самообучи се сега (0 €)“</span>.
+              Научната библиотека все още е празна (или няма съвпадения за филтъра). Натисни <span className="font-semibold text-emerald-300">„Интензивна учебна сесия (+15)“</span> или <span className="font-semibold text-sky-300">„Самообучи се сега · Безплатно (0 API)“</span>.
             </div>
           ) : (
             <div className="max-h-[420px] space-y-2 overflow-y-auto pr-1">

@@ -452,6 +452,19 @@ export function sanitizeWebAutoLearnSettings(raw: unknown): WebAutoLearnSettings
       )
     : undefined;
 
+  const crawlCursors: Record<string, number> = {};
+  if (obj.crawlCursors && typeof obj.crawlCursors === 'object' && !Array.isArray(obj.crawlCursors)) {
+    let cursorCount = 0;
+    for (const [k, v] of Object.entries(obj.crawlCursors)) {
+      if (cursorCount >= 2000) break;
+      const key = k.trim().toLowerCase().slice(0, 140);
+      const num = typeof v === 'number' ? v : Number(v);
+      if (!key || !Number.isFinite(num) || num < 1) continue;
+      crawlCursors[key] = Math.min(500, Math.floor(num));
+      cursorCount += 1;
+    }
+  }
+
   return {
     enabled: obj.enabled !== false,
     backgroundIntervalHours: intervalRaw,
@@ -462,6 +475,7 @@ export function sanitizeWebAutoLearnSettings(raw: unknown): WebAutoLearnSettings
     ...(enabledLearningSources && enabledLearningSources.length > 0
       ? { enabledLearningSources }
       : {}),
+    ...(Object.keys(crawlCursors).length > 0 ? { crawlCursors } : {}),
   };
 }
 
@@ -1665,7 +1679,7 @@ export function calculateBotIQ(
 
   let nextMilestoneTip = 'Продължавай с „Интензивна учебна сесия (+15)“ и оценяване с 👍/👎 за Елитен Интелект.';
   if (scientificDepth < 10) {
-    nextMilestoneTip = 'Пусни „Интензивна учебна сесия (+15)“ в Научната библиотека (0 €), за да качиш бързо +8 до +15 IQ.';
+    nextMilestoneTip = 'Пусни „Интензивна учебна сесия (+15)“ в Научната библиотека — Безплатно (0 API), за да качиш бързо +8 до +15 IQ.';
   } else if (personalCalibration < 8) {
     nextMilestoneTip = 'Натисни „Открий закономерности от данните ми“ и добави 3–5 лични правила за калибрация.';
   } else if (geminiMentorBoost < 4) {

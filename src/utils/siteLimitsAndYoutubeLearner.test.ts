@@ -10,10 +10,18 @@ import {
 } from './imageVault';
 import {
   DEFAULT_SITE_LIMITS_CONFIG,
+  MAX_SITE_RAM_MB,
+  MIN_SITE_RAM_MB,
+  MIN_TOTAL_STORAGE_MB,
+  computeAutoScaledSubLimits,
+  convertFromMb,
+  convertToMb,
   createResourceGuard,
+  formatMemoryMb,
   resolveSiteLimitsConfig,
   sanitizeSiteLimitsConfig,
 } from './resourceGuard';
+import { buildLocalDatabaseCoachAnswer } from './liveAiCoach';
 import {
   computeSiteStorageLimitsReport,
   enforceKnowledgeStorageLimit,
@@ -53,27 +61,87 @@ function makeBigKnowledgeItem(
   };
 }
 
-test('SiteLimitsConfig: sanitizes, clamps ranges, and keeps database.json backward compatibility', () => {
-  const sanitized = sanitizeSiteLimitsConfig({
-    maxSiteRamMb: 4096, // clamped to 2048
+test('SiteLimitsConfig: supports free MB/GB limits (incl. 10 GB+), autoScaleSubLimits, and database.json backward compatibility', () => {
+  // Lower/upper bounds clamping
+  const sanitizedBounds = sanitizeSiteLimitsConfig({
+    maxSiteRamMb: 65536, // clamped to MAX_SITE_RAM_MB (32768 MB / 32 GB)
+    ramInputUnit: 'GB',
     ramSoftWarningPercent: 25, // clamped to 50
     autoRamBrakeEnabled: false,
-    maxTotalStorageMb: 4, // clamped to 10
-    maxKnowledgeDbMb: 2000, // clamped to maxTotalStorageMb (10)
-    maxImagesVaultMb: 500, // clamped to maxTotalStorageMb (10)
-    maxDatabaseJsonMb: 200, // clamped to 10 (max 50 or total)
+    maxTotalStorageMb: 2, // clamped to MIN_TOTAL_STORAGE_MB (5 MB)
+    storageInputUnit: 'MB',
+    autoScaleSubLimits: false,
+    maxKnowledgeDbMb: 2000, // clamped to maxTotalStorageMb (5)
+    maxImagesVaultMb: 500, // clamped to maxTotalStorageMb (5)
+    maxDatabaseJsonMb: 200, // clamped to maxTotalStorageMb (5)
     onStorageFullPolicy: 'pause_learning',
   });
 
-  assert.ok(sanitized);
-  assert.equal(sanitized.maxSiteRamMb, 2048);
-  assert.equal(sanitized.ramSoftWarningPercent, 50);
-  assert.equal(sanitized.autoRamBrakeEnabled, false);
-  assert.equal(sanitized.maxTotalStorageMb, 10);
-  assert.equal(sanitized.maxKnowledgeDbMb, 10);
-  assert.equal(sanitized.maxImagesVaultMb, 10);
-  assert.equal(sanitized.maxDatabaseJsonMb, 10);
-  assert.equal(sanitized.onStorageFullPolicy, 'pause_learning');
+  assert.ok(sanitizedBounds);
+  assert.equal(sanitizedBounds.maxSiteRamMb, MAX_SITE_RAM_MB);
+  assert.equal(sanitizedBounds.ramInputUnit, 'GB');
+  assert.equal(sanitizedBounds.ramSoftWarningPercent, 50);
+  assert.equal(sanitizedBounds.autoRamBrakeEnabled, false);
+  assert.equal(sanitizedBounds.maxTotalStorageMb, MIN_TOTAL_STORAGE_MB);
+  assert.equal(sanitizedBounds.autoScaleSubLimits, false);
+  assert.equal(sanitizedBounds.maxKnowledgeDbMb, MIN_TOTAL_STORAGE_MB);
+  assert.equal(sanitizedBounds.maxImagesVaultMb, MIN_TOTAL_STORAGE_MB);
+  assert.equal(sanitizedBounds.maxDatabaseJsonMb, MIN_TOTAL_STORAGE_MB);
+  assert.equal(sanitizedBounds.onStorageFullPolicy, 'pause_learning');
+
+  // Minimum RAM clamp (64 MB) and 4 GB RAM + 10 GB Storage with autoScaleSubLimits: true
+  const minRam = sanitizeSiteLimitsConfig({ maxSiteRamMb: 32 });
+  assert.equal(minRam?.maxSiteRamMb, MIN_SITE_RAM_MB);
+
+  const tenGbConfig = sanitizeSiteLimitsConfig({
+    maxSiteRamMb: convertToMb(4, 'GB'),
+    ramInputUnit: 'GB',
+    maxTotalStorageMb: convertToMb(10, 'GB'),
+    storageInputUnit: 'GB',
+    autoScaleSubLimits: true,
+    // Even if old small sub-limits were present, autoScaleSubLimits=true scales them up so 10 GB is never blocked!
+    maxKnowledgeDbMb: 30,
+    maxImagesVaultMb: 15,
+    maxDatabaseJsonMb: 5,
+  });
+  assert.ok(tenGbConfig);
+  assert.equal(tenGbConfig.maxSiteRamMb, 4096);
+  assert.equal(tenGbConfig.maxTotalStorageMb, 10240);
+  assert.equal(tenGbConfig.autoScaleSubLimits, true);
+  assert.equal(tenGbConfig.maxKnowledgeDbMb, 8192); // 80% of 10240 MB = 8 GB
+  assert.equal(tenGbConfig.maxImagesVaultMb, 1843); // 18% of 10240 MB
+  assert.equal(tenGbConfig.maxDatabaseJsonMb, 205); // 2% of 10240 MB
+  assert.equal(
+    tenGbConfig.maxKnowledgeDbMb + tenGbConfig.maxImagesVaultMb + tenGbConfig.maxDatabaseJsonMb,
+    10240,
+  );
+
+  // Unit conversions & formatting
+  assert.equal(convertToMb(10, 'GB'), 10240);
+  assert.equal(convertFromMb(10240, 'GB'), 10);
+  assert.equal(formatMemoryMb(10240, 'GB'), '10 GB');
+  assert.equal(formatMemoryMb(512, 'MB'), '512 MB');
+  assert.equal(formatMemoryMb(1536), '1.5 GB');
+
+  // Auto-scale helper for 20 GB
+  const scaled20 = computeAutoScaledSubLimits(20480);
+  assert.equal(scaled20.maxKnowledgeDbMb, 16384);
+  assert.equal(scaled20.maxDatabaseJsonMb, 410);
+  assert.equal(scaled20.maxKnowledgeDbMb + scaled20.maxImagesVaultMb + scaled20.maxDatabaseJsonMb, 20480);
+
+  // Manual sub-limits when autoScaleSubLimits === false (supports > 10 GB)
+  const manualTenGb = sanitizeSiteLimitsConfig({
+    maxTotalStorageMb: 20480,
+    autoScaleSubLimits: false,
+    maxKnowledgeDbMb: 15000,
+    maxImagesVaultMb: 4000,
+    maxDatabaseJsonMb: 250,
+  });
+  assert.ok(manualTenGb);
+  assert.equal(manualTenGb.autoScaleSubLimits, false);
+  assert.equal(manualTenGb.maxKnowledgeDbMb, 15000);
+  assert.equal(manualTenGb.maxImagesVaultMb, 4000);
+  assert.equal(manualTenGb.maxDatabaseJsonMb, 250);
 
   const resolvedFallback = resolveSiteLimitsConfig(undefined, {
     maxRamLimitMb: 768,
@@ -92,16 +160,19 @@ test('SiteLimitsConfig: sanitizes, clamps ranges, and keeps database.json backwa
     assert.equal(legacyParsed.state.siteLimitsConfig, undefined);
   }
 
-  // Enriched database.json with siteLimitsConfig
+  // Enriched legacy database.json with custom sub-limits and NO autoScaleSubLimits field preserves exact sub-limits
   const enrichedParsed = parseDiaryPayload(
     JSON.stringify({
       logs: [],
       dailyLogs: [],
       siteLimitsConfig: {
-        maxSiteRamMb: 1024,
+        maxSiteRamMb: 4096,
+        ramInputUnit: 'GB',
         ramSoftWarningPercent: 85,
         autoRamBrakeEnabled: true,
-        maxTotalStorageMb: 100,
+        maxTotalStorageMb: 10240,
+        storageInputUnit: 'GB',
+        autoScaleSubLimits: true,
         maxKnowledgeDbMb: 60,
         maxImagesVaultMb: 30,
         maxDatabaseJsonMb: 10,
@@ -111,8 +182,9 @@ test('SiteLimitsConfig: sanitizes, clamps ranges, and keeps database.json backwa
   );
   assert.equal(enrichedParsed.ok, true);
   if (enrichedParsed.ok) {
-    assert.equal(enrichedParsed.state.siteLimitsConfig?.maxSiteRamMb, 1024);
-    assert.equal(enrichedParsed.state.siteLimitsConfig?.maxTotalStorageMb, 100);
+    assert.equal(enrichedParsed.state.siteLimitsConfig?.maxSiteRamMb, 4096);
+    assert.equal(enrichedParsed.state.siteLimitsConfig?.maxTotalStorageMb, 10240);
+    assert.equal(enrichedParsed.state.siteLimitsConfig?.maxKnowledgeDbMb, 8192);
     assert.equal(enrichedParsed.state.siteLimitsConfig?.onStorageFullPolicy, 'auto_prune_least_used');
   }
 });
@@ -384,3 +456,61 @@ test('youtubeLearner: parses YouTube Atom RSS XML, Reddit JSON, and Stack Exchan
   assert.equal(stats.bySource.Reddit, 1);
   assert.equal(stats.bySource.StackExchange, 1);
 });
+
+test('buildLocalDatabaseCoachAnswer: answers strictly from own database (0 API) using biometrics, rules, and IndexedDB knowledge', () => {
+  const result = buildLocalDatabaseCoachAnswer({
+    question: 'Какъв обем за хипертрофия да направя при днешния ми сън и RHR?',
+    todayKey: '2026-12-28',
+    dailyLogs: [
+      {
+        date: '2026-12-28',
+        weightKg: 81.2,
+        sleepHours: 7.8,
+        restingHr: 54,
+        hrv: 68,
+        completedHabits: [],
+      },
+    ],
+    hevyWorkouts: [
+      {
+        id: 'w1',
+        title: 'Push Hypertrophy',
+        startTime: '2026-12-27T17:00:00Z',
+        date: '2026-12-27',
+        exercises: [],
+        totalVolumeKg: 11200,
+        maxWeightKg: 100,
+        totalSets: 16,
+        importedAt: '2026-12-27T18:30:00Z',
+      },
+    ],
+    localBrainRules: [
+      {
+        id: 'r_hypertrophy',
+        text: 'При сън над 7.5 ч прогресирай с +1 повторение или +2.5 кг на основните бутащи упражнения.',
+        keywords: ['хипертрофия', 'обем', 'сън', 'тренировка'],
+        category: 'training',
+        domain: 'sport',
+        weight: 8,
+        hits: 3,
+        updatedAt: '2026-12-20T10:00:00Z',
+        source: 'manual',
+      },
+    ],
+    webKnowledge: [
+      makeBigKnowledgeItem('wk_1', 1, {
+        title: 'Optimal Weekly Hypertrophy Volume',
+        summary: '10–20 hard sets per muscle group per week at RIR 1–2 optimizes hypertrophy.',
+      }),
+    ],
+  });
+
+  assert.ok(result.answer.includes('54 bpm'));
+  assert.ok(result.answer.includes('Push Hypertrophy'));
+  assert.ok(result.answer.includes('Optimal Weekly Hypertrophy Volume'));
+  assert.deepEqual(result.usedRuleIds, ['r_hypertrophy']);
+  assert.deepEqual(result.usedWebKnowledgeIds, ['wk_1']);
+  assert.ok(result.confidenceScore >= 50);
+  assert.ok(result.localSourceDetail.length > 0);
+});
+

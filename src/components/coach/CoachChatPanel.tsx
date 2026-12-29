@@ -14,6 +14,7 @@ import {
   answerCoachQuestion,
   COACH_QUICK_QUESTIONS,
 } from '../../utils/coachMiniAi';
+import { AiAnswerSourceFooter } from '../AiMessageMetaBar';
 
 interface CoachChatPanelProps {
   hevyWorkouts: HevyWorkout[];
@@ -202,6 +203,13 @@ export function CoachChatPanel({
                 ))}
               </ol>
             </div>
+
+            <AiAnswerSourceFooter
+              testId={index === 0 ? 'coach-chat-source-footer-latest' : undefined}
+              compact
+              source="local_db"
+              detailText="Hevy тренировки + дневен биометричен дневник"
+            />
           </article>
         ))}
       </div>

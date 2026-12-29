@@ -61,6 +61,7 @@ import {
   DEFAULT_GEMINI_APP_URL,
   askLiveAiCoach,
   buildExternalGeminiPacket,
+  buildLocalDatabaseCoachAnswer,
   buildUserBiometricContext,
   computeNextMessageWaitSeconds,
   consultGeminiOnUncertainty,
@@ -645,7 +646,7 @@ export function LiveCoachPage({
         }
         if (res.addedCount > 0) {
           setBrainToast(
-            `Автономно обучение (0 €): добавени +${res.addedCount} нови научни източника (общо ${res.totalLibraryCount}).`,
+            `✅ Автономното обучение завърши: +${res.addedCount} нови (${res.duplicateCount} вече научени • ${res.failedOrTimeoutCount} таймаута) • Общо: ${res.totalLibraryCount} • Безплатно (0 API)`,
           );
         }
       });
@@ -1221,12 +1222,14 @@ export function LiveCoachPage({
   async function sendQuestion(
     rawQuestion: string,
     modeOverride?: LiveAiCoachMode,
-    options?: { forceMentor?: boolean },
+    options?: { forceMentor?: boolean; forceLocalDb?: boolean },
   ) {
     const cleanQuestion = rawQuestion.trim();
     const imagesToSend = [...attachedImages];
     const targetMode = modeOverride ?? activeMode;
-    if ((!cleanQuestion && imagesToSend.length === 0) || isLoading || isCooldownActive) return;
+    const useLocalDbOnly = Boolean(options?.forceLocalDb);
+    if ((!cleanQuestion && imagesToSend.length === 0) || isLoading) return;
+    if (!useLocalDbOnly && isCooldownActive) return;
 
     const effectiveQuestion =
       cleanQuestion || 'Анализирай прикачените снимки и дай конкретни практични насоки.';
@@ -1254,6 +1257,103 @@ export function LiveCoachPage({
       }
     }
 
+    if (useLocalDbOnly) {
+      setErrorInfo(null);
+      setActiveView('chat');
+      setQuestionInput('');
+      setAttachedImages([]);
+
+      const sendNow = Date.now();
+      const userTurn: ChatTurn = {
+        id: `user_${sendNow}_${Math.random().toString(36).slice(2, 7)}`,
+        role: 'user',
+        mode: targetMode,
+        text: effectiveQuestion,
+        timestampHm: getCurrentTimeHm(),
+      };
+      setMessages((prev) => [...prev, userTurn]);
+
+      // Bidirectionally sync health/symptom updates with Vitals intraday timeline
+      let effectiveIntradayCheckins = intradayHealthCheckins;
+      if (onSaveIntradayHealthCheckins) {
+        const extractedHealth = extractCheckinFromChatMessage(effectiveQuestion);
+        if (extractedHealth.shouldLog) {
+          effectiveIntradayCheckins = [...intradayHealthCheckins, extractedHealth.checkin];
+          void onSaveIntradayHealthCheckins(effectiveIntradayCheckins);
+        }
+      }
+
+      const domainResolved = resolveEffectiveDomains(expertDomain, effectiveQuestion, false);
+      const activeDomainForQuery: ExpertDomainSelection =
+        expertDomain === 'auto' ? domainResolved.primary : expertDomain;
+
+      const matchedWebStudies = await retrieveWebKnowledge(
+        effectiveQuestion,
+        activeDomainForQuery,
+        6,
+        webKnowledge,
+      );
+
+      const localRes = buildLocalDatabaseCoachAnswer({
+        question: effectiveQuestion,
+        dailyLogs: includeBiometrics ? dailyLogs : [],
+        hevyWorkouts: includeBiometrics ? hevyWorkouts : [],
+        illnessEpisodes: includeBiometrics ? (diaryState?.illnessEpisodes ?? []) : [],
+        intradayHealthCheckins: includeBiometrics ? effectiveIntradayCheckins : [],
+        localBrainRules: effectiveBrainRules,
+        webKnowledge: matchedWebStudies,
+        expertDomain: activeDomainForQuery,
+      });
+
+      const usageNowIso = new Date().toISOString();
+      if (localRes.usedWebKnowledgeIds.length > 0) {
+        await recordWebKnowledgeUsage(localRes.usedWebKnowledgeIds, usageNowIso);
+        await refreshWebKnowledge();
+      }
+      if (localRes.usedRuleIds.length > 0) {
+        const usageRes = recordLocalBrainRulesUsage(
+          effectiveBrainRules,
+          localRes.usedRuleIds,
+          usageNowIso,
+        );
+        if (usageRes.changed) {
+          await onSaveLocalBrainRules(usageRes.nextRules);
+        }
+      }
+
+      const assistantTurn: ChatTurn = {
+        id: `model_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        role: 'model',
+        mode: targetMode,
+        text: localRes.answer,
+        question: effectiveQuestion,
+        timestampHm: getCurrentTimeHm(),
+        usedBiometrics: includeBiometrics,
+        usedRuleIds: localRes.usedRuleIds,
+        detectedDomain: domainResolved.primary,
+        confidenceScore: localRes.confidenceScore,
+        mentorConsulted: false,
+        aiMeta: {
+          usedGemini: false,
+          answerSource: 'local_db',
+          localSourceDetail: localRes.localSourceDetail,
+          toneUsed: effectiveToneMode,
+          routingTrace: {
+            usedInternet: false,
+            webSourcesCount: matchedWebStudies.length,
+            usedLocalRulesCount: localRes.usedRuleIds.length,
+            usedGemini: false,
+            usedDeepMode: false,
+            confidenceScore: localRes.confidenceScore,
+            autoDecisionReason:
+              'Отговорът е синтезиран 100% локално от собствената база данни (database.json + IndexedDB знания + лични правила) без заявка към Gemini API.',
+          },
+        },
+      };
+      setMessages((prev) => [...prev, assistantTurn]);
+      return;
+    }
+
     if (!hasApiKey) {
       setActiveView('chat');
       setQuestionInput(cleanQuestion);
@@ -1261,7 +1361,7 @@ export function LiveCoachPage({
       setErrorInfo({
         title: 'Липсва Gemini API ключ',
         message:
-          'Въведи своя безплатен Gemini API ключ от бутона „API Ключ / Настройки“ горе или използвай „Отвори въпроса в Gemini Pro (0 API)“ и постави отговора му тук.',
+          'Въведи своя безплатен Gemini API ключ от бутона „API Ключ / Настройки“ горе, натисни „От базата (0 API)“ за незабавен локален отговор или отвори въпроса в Gemini Pro.',
         isQuotaOrUnavailable: true,
         failedQuestion: effectiveQuestion,
       });
@@ -1359,7 +1459,7 @@ export function LiveCoachPage({
       ) {
         actuallySearchedInternet = true;
         setLoadingStageLabel(
-          'Автопилот: търся безплатни научни източници (OpenAlex · EuropePMC · Wikipedia · 0 €)…',
+          'Автопилот: търся безплатни научни източници (OpenAlex · EuropePMC · Wikipedia • Безплатно (0 API))…',
         );
         const researched = await researchTopicAndLearn(
           effectiveQuestion,
@@ -1553,6 +1653,7 @@ export function LiveCoachPage({
         learnedLessons,
         aiMeta: {
           usedGemini: true,
+          answerSource: 'api',
           modelName: result.modelUsed,
           ...(result.requestedModelId ? { requestedModelId: result.requestedModelId } : {}),
           ...(result.switchedFromModel ? { switchedFromModel: result.switchedFromModel } : {}),
@@ -1849,7 +1950,7 @@ export function LiveCoachPage({
               <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
                 <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                 <span>
-                  Интернет наука (0 €): OpenAlex · EuropePMC · Wikipedia ({webKnowledgeStats.total} знания)
+                  Интернет наука · Безплатно (0 API): OpenAlex · EuropePMC · Wikipedia ({webKnowledgeStats.total} знания)
                 </span>
               </span>
               <span aria-hidden="true" className="text-slate-600">
@@ -2024,7 +2125,7 @@ export function LiveCoachPage({
                 }`}
               >
                 <span>
-                  🌐 Интернет наука (0 €):{' '}
+                  🌐 Интернет наука (0 API):{' '}
                   {effectiveAutopilot
                     ? 'Авто'
                     : effectiveWebSettings.autoResearchInChat
@@ -2890,17 +2991,34 @@ export function LiveCoachPage({
                       <span className="text-xs font-semibold text-amber-200">
                         Безплатен резервен мост (0 API):
                       </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          void handleOpenExternalGeminiCoach(errorInfo.failedQuestion)
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/30"
-                      >
-                        <Sparkles className="h-3.5 w-3.5" />
-                        <span>Отвори въпроса в Gemini Pro (0 API)</span>
-                        <ExternalLink className="h-3 w-3" />
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        {errorInfo.failedQuestion && (
+                          <button
+                            type="button"
+                            data-testid="live-coach-error-local-db-btn"
+                            onClick={() =>
+                              void sendQuestion(errorInfo.failedQuestion ?? '', undefined, {
+                                forceLocalDb: true,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-400/45 bg-sky-500/20 px-3 py-1.5 text-xs font-semibold text-sky-100 hover:bg-sky-500/30"
+                          >
+                            <Database className="h-3.5 w-3.5" />
+                            <span>Отговори от собствената база (0 API)</span>
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleOpenExternalGeminiCoach(errorInfo.failedQuestion)
+                          }
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-400/45 bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-100 hover:bg-emerald-500/30"
+                        >
+                          <Sparkles className="h-3.5 w-3.5" />
+                          <span>Отвори въпроса в Gemini Pro (0 API)</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </button>
+                      </div>
                     </div>
                     <textarea
                       rows={2}
@@ -3133,24 +3251,40 @@ export function LiveCoachPage({
                       <span>Спри</span>
                     </button>
                   ) : (
-                    <button
-                      type="submit"
-                      data-testid="live-coach-send-btn"
-                      disabled={(!questionInput.trim() && attachedImages.length === 0) || isCooldownActive}
-                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0 tabular-nums"
-                    >
-                      {isCooldownActive ? (
-                        <>
-                          <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>Изчакай ({nextMessageWaitSeconds}с)</span>
-                        </>
-                      ) : (
-                        <>
-                          <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                          <span>Изпрати</span>
-                        </>
-                      )}
-                    </button>
+                    <>
+                      <button
+                        type="submit"
+                        data-testid="live-coach-send-btn"
+                        disabled={(!questionInput.trim() && attachedImages.length === 0) || isCooldownActive}
+                        className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0 tabular-nums"
+                      >
+                        {isCooldownActive ? (
+                          <>
+                            <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>Изчакай ({nextMessageWaitSeconds}с)</span>
+                          </>
+                        ) : (
+                          <>
+                            <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                            <span>Изпрати (API)</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="live-coach-local-db-send-btn"
+                        disabled={!questionInput.trim() || isLoading}
+                        onClick={() =>
+                          void sendQuestion(questionInput, undefined, { forceLocalDb: true })
+                        }
+                        title="Отговори мигновено от собствената база данни (database.json + IndexedDB знания + лични правила) без API заявка"
+                        className="inline-flex h-11 items-center justify-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/18 px-3.5 text-xs font-semibold text-emerald-100 transition-colors hover:bg-emerald-500/30 disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        <Database className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        <span>От базата (0 API)</span>
+                      </button>
+                    </>
                   )}
 
                   <button

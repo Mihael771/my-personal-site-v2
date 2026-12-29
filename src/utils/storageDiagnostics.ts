@@ -11,7 +11,7 @@ import {
   getVaultStorageRawMetrics,
   type VaultStorageRawMetrics,
 } from './imageVault';
-import { resolveSiteLimitsConfig } from './resourceGuard';
+import { formatMemoryMb, resolveSiteLimitsConfig } from './resourceGuard';
 
 const STARTUP_LOAD_SESSION_KEY = 'site_actual_startup_load_ms_v1';
 let inMemoryStartupLoadMs: number | null = null;
@@ -107,12 +107,16 @@ export function formatBytesCompact(bytes: number): string {
   const kb = safe / 1024;
   if (kb < 1024) return `${kb.toFixed(1)} KB`;
   const mb = kb / 1024;
-  return `${mb.toFixed(2)} MB`;
+  if (mb < 1024) return `${mb.toFixed(2)} MB`;
+  const gb = mb / 1024;
+  return `${gb.toFixed(2)} GB`;
 }
 
 export function formatBytesMb(bytes: number): string {
   const safe = Number.isFinite(bytes) && bytes > 0 ? bytes : 0;
-  return `${(safe / (1024 * 1024)).toFixed(2)} MB`;
+  const mb = safe / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
+  return `${mb.toFixed(2)} MB`;
 }
 
 export function recordStartupLoadMs(durationMs: number): void {
@@ -687,13 +691,13 @@ export function computeSiteStorageLimitsReport(
 
   let warningMessage: string | null = null;
   if (learningPausedByLimit) {
-    warningMessage = `Достигнат е лимитът за знания/файлове (${total.usedMb.toFixed(2)} / ${limits.maxTotalStorageMb} MB) — самообучението е на пауза според политиката.`;
+    warningMessage = `Достигнат е лимитът за знания/файлове (${formatBytesCompact(total.usedBytes)} / ${formatMemoryMb(limits.maxTotalStorageMb, limits.storageInputUnit)}) — самообучението е на пауза според политиката.`;
   } else if (knowledgeOrTotalOver) {
-    warningMessage = `Надвишен е файловият лимит (${knowledgeDb.usedMb.toFixed(2)} / ${limits.maxKnowledgeDbMb} MB знания) — най-рядко ползваните незакачени записи ще бъдат почистени автоматично.`;
+    warningMessage = `Надвишен е файловият лимит (${formatBytesCompact(knowledgeDb.usedBytes)} / ${formatMemoryMb(limits.maxKnowledgeDbMb)} знания) — най-рядко ползваните незакачени записи ще бъдат почистени автоматично.`;
   } else if (databaseJson.level === 'over') {
-    warningMessage = `Внимание: database.json (${databaseJson.usedMb.toFixed(2)} MB) надвишава препоръчителния таван от ${limits.maxDatabaseJsonMb} MB. Тежките знания и снимки остават само в IndexedDB.`;
+    warningMessage = `Внимание: database.json (${formatBytesCompact(databaseJson.usedBytes)}) надвишава препоръчителния таван от ${formatMemoryMb(limits.maxDatabaseJsonMb)}. Тежките знания и снимки остават само в IndexedDB.`;
   } else if (imagesVault.level === 'over') {
-    warningMessage = `Снимките в IndexedDB (${imagesVault.usedMb.toFixed(2)} MB) надвишават лимита от ${limits.maxImagesVaultMb} MB.`;
+    warningMessage = `Снимките в IndexedDB (${formatBytesCompact(imagesVault.usedBytes)}) надвишават лимита от ${formatMemoryMb(limits.maxImagesVaultMb)}.`;
   }
 
   return {
@@ -759,8 +763,8 @@ export async function enforceKnowledgeStorageLimit(options?: {
       prunedIds: [],
       freedBytes: 0,
       reason: overKnowledge
-        ? `Лимитът за знания (${limits.maxKnowledgeDbMb} MB) е запълнен — самообучението е на пауза.`
-        : `Общият файлов лимит (${limits.maxTotalStorageMb} MB) е запълнен — самообучението е на пауза.`,
+        ? `Лимитът за знания (${formatMemoryMb(limits.maxKnowledgeDbMb)}) е запълнен — самообучението е на пауза.`
+        : `Общият файлов лимит (${formatMemoryMb(limits.maxTotalStorageMb, limits.storageInputUnit)}) е запълнен — самообучението е на пауза.`,
     };
   }
 

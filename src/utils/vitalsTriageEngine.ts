@@ -137,6 +137,7 @@ export interface VitalsChatTurn {
   role: 'user' | 'assistant';
   text: string;
   modelName?: string;
+  source?: 'gemini' | 'local_fallback';
   createdAt: string;
 }
 

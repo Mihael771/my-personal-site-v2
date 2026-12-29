@@ -1,6 +1,7 @@
 import type {
   AiToneMode,
   BackgroundResourceMode,
+  MemorySizeUnit,
   ResourceControlSettings,
   SiteLimitsConfig,
   StorageFullPolicy,
@@ -10,9 +11,14 @@ import {
   getImageVaultMemoryBytesEstimate,
 } from './imageVault';
 
-export const RAM_LIMIT_PRESETS = [256, 512, 1024, 2048] as const;
-export const SITE_RAM_PRESETS_MB = [128, 256, 512, 1024, 2048] as const;
-export const SITE_STORAGE_PRESETS_MB = [10, 25, 50, 100, 250, 512, 1024] as const;
+export const MIN_SITE_RAM_MB = 64;
+export const MAX_SITE_RAM_MB = 32768; // 32 GB
+export const MIN_TOTAL_STORAGE_MB = 5;
+export const MAX_TOTAL_STORAGE_MB = 1_048_576; // 1 TB (1024 GB) — поддържа свободно 10 GB, 20 GB, 50 GB+
+
+export const RAM_LIMIT_PRESETS = [256, 512, 1024, 2048, 4096, 8192] as const;
+export const SITE_RAM_PRESETS_MB = [256, 512, 1024, 2048, 4096, 8192] as const;
+export const SITE_STORAGE_PRESETS_MB = [50, 250, 1024, 5120, 10240, 20480, 51200] as const;
 
 export const DEFAULT_RESOURCE_CONTROL_SETTINGS: ResourceControlSettings = {
   maxRamLimitMb: 512,
@@ -23,14 +29,80 @@ export const DEFAULT_RESOURCE_CONTROL_SETTINGS: ResourceControlSettings = {
 
 export const DEFAULT_SITE_LIMITS_CONFIG: SiteLimitsConfig = {
   maxSiteRamMb: 512,
+  ramInputUnit: 'MB',
   ramSoftWarningPercent: 80,
   autoRamBrakeEnabled: true,
   maxTotalStorageMb: 50,
-  maxKnowledgeDbMb: 30,
-  maxImagesVaultMb: 15,
+  storageInputUnit: 'MB',
+  autoScaleSubLimits: true,
+  maxKnowledgeDbMb: 36,
+  maxImagesVaultMb: 9,
   maxDatabaseJsonMb: 5,
   onStorageFullPolicy: 'auto_prune_least_used',
 };
+
+export function convertToMb(value: number, unit: MemorySizeUnit): number {
+  if (!Number.isFinite(value) || value <= 0) return 0;
+  return unit === 'GB' ? Math.round(value * 1024) : Math.round(value);
+}
+
+export function convertFromMb(mb: number, unit: MemorySizeUnit): number {
+  if (!Number.isFinite(mb) || mb <= 0) return 0;
+  if (unit === 'GB') {
+    return Math.round((mb / 1024) * 100) / 100;
+  }
+  return Math.round(mb);
+}
+
+export function formatMemoryMb(mb: number, preferredUnit?: MemorySizeUnit): string {
+  const safe = Number.isFinite(mb) && mb > 0 ? mb : 0;
+  const useGb = preferredUnit === 'GB' || (preferredUnit === undefined && safe >= 1024);
+  if (useGb) {
+    const gb = safe / 1024;
+    const rounded = Math.round(gb * 100) / 100;
+    const formatted = Number.isInteger(rounded)
+      ? String(rounded)
+      : rounded.toFixed(rounded < 10 ? 2 : 1).replace(/\.?0+$/, '');
+    return `${formatted} GB`;
+  }
+  return `${Math.round(safe)} MB`;
+}
+
+/**
+ * Automatically distributes the total storage limit across the 3 buckets:
+ * ~80% IndexedDB Knowledge, ~18% IndexedDB Images, ~2% database.json warning ceiling
+ * (keeping a sensible >= 5 MB floor for database.json when total >= 50 MB so small setups aren't spammed).
+ */
+export function computeAutoScaledSubLimits(maxTotalStorageMb: number): {
+  maxKnowledgeDbMb: number;
+  maxImagesVaultMb: number;
+  maxDatabaseJsonMb: number;
+} {
+  const total = Math.max(
+    MIN_TOTAL_STORAGE_MB,
+    Math.min(MAX_TOTAL_STORAGE_MB, Math.round(maxTotalStorageMb)),
+  );
+  if (total < 10) {
+    const maxDatabaseJsonMb = 1;
+    const maxImagesVaultMb = Math.max(1, Math.round(total * 0.2));
+    const maxKnowledgeDbMb = Math.max(1, total - maxDatabaseJsonMb - maxImagesVaultMb);
+    return { maxKnowledgeDbMb, maxImagesVaultMb, maxDatabaseJsonMb };
+  }
+
+  const twoPercentDb = Math.round(total * 0.02);
+  if (twoPercentDb >= 5) {
+    const maxKnowledgeDbMb = Math.max(1, Math.round(total * 0.8));
+    const maxDatabaseJsonMb = Math.max(1, twoPercentDb);
+    const maxImagesVaultMb = Math.max(1, total - maxKnowledgeDbMb - maxDatabaseJsonMb);
+    return { maxKnowledgeDbMb, maxImagesVaultMb, maxDatabaseJsonMb };
+  }
+
+  const maxDatabaseJsonMb = Math.min(5, Math.max(1, Math.floor(total * 0.1)));
+  const remaining = Math.max(2, total - maxDatabaseJsonMb);
+  const maxKnowledgeDbMb = Math.max(1, Math.round(remaining * (80 / 98)));
+  const maxImagesVaultMb = Math.max(1, remaining - maxKnowledgeDbMb);
+  return { maxKnowledgeDbMb, maxImagesVaultMb, maxDatabaseJsonMb };
+}
 
 export interface BackgroundModeMeta {
   id: BackgroundResourceMode;
@@ -178,7 +250,7 @@ export function sanitizeResourceControlSettings(
 
   const rawMaxRam = Number(obj.maxRamLimitMb);
   const maxRamLimitMb =
-    Number.isFinite(rawMaxRam) && rawMaxRam >= 128 && rawMaxRam <= 8192
+    Number.isFinite(rawMaxRam) && rawMaxRam >= MIN_SITE_RAM_MB && rawMaxRam <= MAX_SITE_RAM_MB
       ? Math.round(rawMaxRam)
       : DEFAULT_RESOURCE_CONTROL_SETTINGS.maxRamLimitMb;
 
@@ -224,6 +296,15 @@ function clampNumber(raw: unknown, fallback: number, min: number, max: number): 
   return Math.max(min, Math.min(max, Math.round(n)));
 }
 
+const VALID_MEMORY_UNITS = new Set<MemorySizeUnit>(['MB', 'GB']);
+
+function sanitizeMemoryUnit(raw: unknown, fallbackMb: number): MemorySizeUnit {
+  if (typeof raw === 'string' && VALID_MEMORY_UNITS.has(raw as MemorySizeUnit)) {
+    return raw as MemorySizeUnit;
+  }
+  return fallbackMb >= 1024 ? 'GB' : 'MB';
+}
+
 export function sanitizeSiteLimitsConfig(raw: unknown): SiteLimitsConfig | undefined {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
   const obj = raw as Partial<SiteLimitsConfig>;
@@ -231,12 +312,13 @@ export function sanitizeSiteLimitsConfig(raw: unknown): SiteLimitsConfig | undef
   const maxSiteRamMb = clampNumber(
     obj.maxSiteRamMb,
     DEFAULT_SITE_LIMITS_CONFIG.maxSiteRamMb,
-    128,
-    2048,
+    MIN_SITE_RAM_MB,
+    MAX_SITE_RAM_MB,
   );
+  const ramInputUnit = sanitizeMemoryUnit(obj.ramInputUnit, maxSiteRamMb);
   const ramSoftWarningPercent = clampNumber(
     obj.ramSoftWarningPercent,
-    DEFAULT_SITE_LIMITS_CONFIG.ramSoftWarningPercent,
+    DEFAULT_SITE_LIMITS_CONFIG.ramSoftWarningPercent ?? 80,
     50,
     95,
   );
@@ -248,27 +330,32 @@ export function sanitizeSiteLimitsConfig(raw: unknown): SiteLimitsConfig | undef
   const maxTotalStorageMb = clampNumber(
     obj.maxTotalStorageMb,
     DEFAULT_SITE_LIMITS_CONFIG.maxTotalStorageMb,
-    10,
-    1024,
+    MIN_TOTAL_STORAGE_MB,
+    MAX_TOTAL_STORAGE_MB,
   );
-  const maxKnowledgeDbMb = clampNumber(
-    obj.maxKnowledgeDbMb,
-    Math.min(DEFAULT_SITE_LIMITS_CONFIG.maxKnowledgeDbMb, maxTotalStorageMb),
-    2,
-    maxTotalStorageMb,
-  );
-  const maxImagesVaultMb = clampNumber(
-    obj.maxImagesVaultMb,
-    Math.min(DEFAULT_SITE_LIMITS_CONFIG.maxImagesVaultMb, maxTotalStorageMb),
-    2,
-    maxTotalStorageMb,
-  );
-  const maxDatabaseJsonMb = clampNumber(
-    obj.maxDatabaseJsonMb,
-    Math.min(DEFAULT_SITE_LIMITS_CONFIG.maxDatabaseJsonMb, maxTotalStorageMb),
-    1,
-    Math.min(100, maxTotalStorageMb),
-  );
+  const storageInputUnit = sanitizeMemoryUnit(obj.storageInputUnit, maxTotalStorageMb);
+
+  const hasExplicitSubLimits =
+    obj.maxKnowledgeDbMb !== undefined ||
+    obj.maxImagesVaultMb !== undefined ||
+    obj.maxDatabaseJsonMb !== undefined;
+  const autoScaleSubLimits =
+    typeof obj.autoScaleSubLimits === 'boolean'
+      ? obj.autoScaleSubLimits
+      : !hasExplicitSubLimits;
+
+  const scaled = computeAutoScaledSubLimits(maxTotalStorageMb);
+
+  const maxKnowledgeDbMb = autoScaleSubLimits
+    ? scaled.maxKnowledgeDbMb
+    : clampNumber(obj.maxKnowledgeDbMb, scaled.maxKnowledgeDbMb, 1, maxTotalStorageMb);
+  const maxImagesVaultMb = autoScaleSubLimits
+    ? scaled.maxImagesVaultMb
+    : clampNumber(obj.maxImagesVaultMb, scaled.maxImagesVaultMb, 1, maxTotalStorageMb);
+  const maxDatabaseJsonMb = autoScaleSubLimits
+    ? scaled.maxDatabaseJsonMb
+    : clampNumber(obj.maxDatabaseJsonMb, scaled.maxDatabaseJsonMb, 1, maxTotalStorageMb);
+
   const onStorageFullPolicy: StorageFullPolicy =
     typeof obj.onStorageFullPolicy === 'string' &&
     VALID_STORAGE_POLICIES.has(obj.onStorageFullPolicy as StorageFullPolicy)
@@ -277,9 +364,12 @@ export function sanitizeSiteLimitsConfig(raw: unknown): SiteLimitsConfig | undef
 
   return {
     maxSiteRamMb,
+    ramInputUnit,
     ramSoftWarningPercent,
     autoRamBrakeEnabled,
     maxTotalStorageMb,
+    storageInputUnit,
+    autoScaleSubLimits,
     maxKnowledgeDbMb,
     maxImagesVaultMb,
     maxDatabaseJsonMb,
@@ -293,14 +383,15 @@ export function resolveSiteLimitsConfig(
 ): SiteLimitsConfig {
   const sanitized = sanitizeSiteLimitsConfig(raw);
   if (sanitized) return sanitized;
+  const legacyRam =
+    typeof legacyResourceControl?.maxRamLimitMb === 'number' &&
+    Number.isFinite(legacyResourceControl.maxRamLimitMb)
+      ? clampNumber(legacyResourceControl.maxRamLimitMb, 512, MIN_SITE_RAM_MB, MAX_SITE_RAM_MB)
+      : DEFAULT_SITE_LIMITS_CONFIG.maxSiteRamMb;
   return {
     ...DEFAULT_SITE_LIMITS_CONFIG,
-    ...(typeof legacyResourceControl?.maxRamLimitMb === 'number' &&
-    Number.isFinite(legacyResourceControl.maxRamLimitMb)
-      ? {
-          maxSiteRamMb: clampNumber(legacyResourceControl.maxRamLimitMb, 512, 128, 2048),
-        }
-      : {}),
+    maxSiteRamMb: legacyRam,
+    ramInputUnit: legacyRam >= 1024 ? 'GB' : 'MB',
     ...(typeof legacyResourceControl?.autoEmergencyBrake === 'boolean'
       ? { autoRamBrakeEnabled: legacyResourceControl.autoEmergencyBrake }
       : {}),
@@ -434,10 +525,11 @@ export class ResourceGuardController {
     const ramLevel = classifyRamLevel(this.ramUsedMb, limitMb);
     const cpu = classifyCpuStatus(this.cpuLagMs, this.settings.maxCpuLagMs);
 
+    const ramSoftWarningPercent = this.siteLimits.ramSoftWarningPercent ?? 80;
     return {
       ramUsedMb: this.ramUsedMb,
       ramLimitMb: limitMb,
-      ramSoftWarningPercent: this.siteLimits.ramSoftWarningPercent,
+      ramSoftWarningPercent,
       ramSoftWarningActive: this.ramSoftWarningActive,
       jsHeapLimitMb: this.jsHeapLimitMb,
       ramPercentOfLimit,
@@ -607,7 +699,12 @@ export class ResourceGuardController {
     this.settings = resolved;
     this.siteLimits = {
       ...this.siteLimits,
-      maxSiteRamMb: clampNumber(resolved.maxRamLimitMb, this.siteLimits.maxSiteRamMb, 128, 2048),
+      maxSiteRamMb: clampNumber(
+        resolved.maxRamLimitMb,
+        this.siteLimits.maxSiteRamMb,
+        MIN_SITE_RAM_MB,
+        MAX_SITE_RAM_MB,
+      ),
       autoRamBrakeEnabled: resolved.autoEmergencyBrake,
     };
     this.emit();
@@ -617,9 +714,12 @@ export class ResourceGuardController {
     const resolved = resolveSiteLimitsConfig(raw, this.settings);
     const changed =
       resolved.maxSiteRamMb !== this.siteLimits.maxSiteRamMb ||
+      resolved.ramInputUnit !== this.siteLimits.ramInputUnit ||
       resolved.ramSoftWarningPercent !== this.siteLimits.ramSoftWarningPercent ||
       resolved.autoRamBrakeEnabled !== this.siteLimits.autoRamBrakeEnabled ||
       resolved.maxTotalStorageMb !== this.siteLimits.maxTotalStorageMb ||
+      resolved.storageInputUnit !== this.siteLimits.storageInputUnit ||
+      resolved.autoScaleSubLimits !== this.siteLimits.autoScaleSubLimits ||
       resolved.maxKnowledgeDbMb !== this.siteLimits.maxKnowledgeDbMb ||
       resolved.maxImagesVaultMb !== this.siteLimits.maxImagesVaultMb ||
       resolved.maxDatabaseJsonMb !== this.siteLimits.maxDatabaseJsonMb ||
@@ -639,10 +739,18 @@ export class ResourceGuardController {
     options?: { persist?: boolean; silent?: boolean },
   ): SiteLimitsConfig {
     const prev = this.siteLimits;
-    const next = resolveSiteLimitsConfig({
+    const manualSubLimitPatched =
+      patch.maxKnowledgeDbMb !== undefined ||
+      patch.maxImagesVaultMb !== undefined ||
+      patch.maxDatabaseJsonMb !== undefined;
+    const merged: Partial<SiteLimitsConfig> = {
       ...this.siteLimits,
       ...patch,
-    });
+    };
+    if (manualSubLimitPatched && patch.autoScaleSubLimits === undefined) {
+      merged.autoScaleSubLimits = false;
+    }
+    const next = resolveSiteLimitsConfig(merged);
     this.siteLimits = next;
     const ramSettingsChanged =
       next.maxSiteRamMb !== this.settings.maxRamLimitMb ||
@@ -657,9 +765,15 @@ export class ResourceGuardController {
 
     if (!options?.silent) {
       if (next.maxSiteRamMb !== prev.maxSiteRamMb) {
-        this.pushEvent('mode', `RAM лимитът на сайта е зададен на ${next.maxSiteRamMb} MB.`);
+        this.pushEvent(
+          'mode',
+          `RAM лимитът на сайта е зададен на ${formatMemoryMb(next.maxSiteRamMb, next.ramInputUnit)}.`,
+        );
       } else if (next.maxTotalStorageMb !== prev.maxTotalStorageMb) {
-        this.pushEvent('mode', `Общият файлов лимит е зададен на ${next.maxTotalStorageMb} MB.`);
+        this.pushEvent(
+          'mode',
+          `Общият файлов лимит е зададен на ${formatMemoryMb(next.maxTotalStorageMb, next.storageInputUnit)}.`,
+        );
       } else if (next.onStorageFullPolicy !== prev.onStorageFullPolicy) {
         this.pushEvent(
           'mode',
@@ -699,7 +813,12 @@ export class ResourceGuardController {
     if (siteLimitsRamChanged) {
       this.siteLimits = {
         ...this.siteLimits,
-        maxSiteRamMb: clampNumber(next.maxRamLimitMb, this.siteLimits.maxSiteRamMb, 128, 2048),
+        maxSiteRamMb: clampNumber(
+          next.maxRamLimitMb,
+          this.siteLimits.maxSiteRamMb,
+          MIN_SITE_RAM_MB,
+          MAX_SITE_RAM_MB,
+        ),
         autoRamBrakeEnabled: next.autoEmergencyBrake,
       };
     }
@@ -719,7 +838,10 @@ export class ResourceGuardController {
           `Фонов режим променен на „${BACKGROUND_MODE_META[next.backgroundMode].label}“.`,
         );
       } else if (next.maxRamLimitMb !== prevLimit) {
-        this.pushEvent('mode', `RAM лимитът е зададен на ${next.maxRamLimitMb} MB.`);
+        this.pushEvent(
+          'mode',
+          `RAM лимитът е зададен на ${formatMemoryMb(next.maxRamLimitMb)}.`,
+        );
       }
     }
 
@@ -1004,8 +1126,8 @@ export class ResourceGuardController {
     this.lastSampledAt = new Date().toISOString();
 
     // Soft warning threshold (default 80%): free caches & slow down background tasks before hitting hard brake
-    const softThresholdMb =
-      this.settings.maxRamLimitMb * (this.siteLimits.ramSoftWarningPercent / 100);
+    const softWarnPct = this.siteLimits.ramSoftWarningPercent ?? 80;
+    const softThresholdMb = this.settings.maxRamLimitMb * (softWarnPct / 100);
     const isSoftWarn =
       this.settings.maxRamLimitMb > 0 && this.ramUsedMb >= softThresholdMb;
     this.ramSoftWarningActive = isSoftWarn;
@@ -1027,7 +1149,7 @@ export class ResourceGuardController {
       }
       this.pushEvent(
         'release',
-        `⚠️ Мек RAM праг (${this.siteLimits.ramSoftWarningPercent}%): кешовете са освободени и фоновите задачи са забавени.`,
+        `⚠️ Мек RAM праг (${softWarnPct}%): кешовете са освободени и фоновите задачи са забавени.`,
       );
     }
 

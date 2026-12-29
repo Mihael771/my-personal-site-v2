@@ -2,6 +2,7 @@ import { Play, ShieldAlert, Square, X } from 'lucide-react';
 import { useState } from 'react';
 import {
   BACKGROUND_MODE_META,
+  formatMemoryMb,
   resourceGuard,
   type ResourceGuardSnapshot,
 } from '../utils/resourceGuard';
@@ -85,7 +86,8 @@ export function ResourceGuardStrip({
             <span className="font-mono tabular-nums font-semibold text-slate-300">
               RAM:{' '}
               <span className={ramTextClass}>
-                {Math.round(snapshot.ramUsedMb)} / {snapshot.ramLimitMb} MB
+                {Math.round(snapshot.ramUsedMb)} MB /{' '}
+                {formatMemoryMb(snapshot.ramLimitMb, snapshot.siteLimits?.ramInputUnit)}
               </span>
               {snapshot.ramIsEstimated && (
                 <span className="ml-1 font-sans text-[10px] font-normal text-slate-500">
@@ -199,7 +201,8 @@ export function ResourceGuardStrip({
             <p className="leading-relaxed">
               <strong className="font-semibold text-white">
                 🛡️ Аварийната RAM защита спря фоновите задачи (достигнати{' '}
-                {snapshot.emergencyBrake.usedMb} MB / лимит {snapshot.emergencyBrake.limitMb} MB),
+                {snapshot.emergencyBrake.usedMb} MB / лимит{' '}
+                {formatMemoryMb(snapshot.emergencyBrake.limitMb)}),
                 за да не забие компютърът.
               </strong>
             </p>

@@ -41,7 +41,14 @@ import {
   buildToneSystemInstruction,
 } from './expertDomains';
 import { formatWebKnowledgeContextBlock } from './freeWebResearcher';
-import { formatIntradayHealthContextBlock } from './vitalsChatSync';
+import {
+  formatIntradayHealthContextBlock,
+  generateLocalBrowserHealthReply,
+} from './vitalsChatSync';
+import {
+  computeVitalsBaselines,
+  extractLatestVitalsSnapshot,
+} from './vitalsTriageEngine';
 import { resolveModelExecutionOrder } from './aiModelRegistry';
 import {
   estimateTokensFromText,
@@ -2155,10 +2162,24 @@ export function sanitizeDatingProfiles(raw: unknown): DatingProfile[] | undefine
                 : {}),
             };
           }
+          const answerSource =
+            metaObj.answerSource === 'api' || metaObj.answerSource === 'local_db'
+              ? metaObj.answerSource
+              : undefined;
           aiMeta = {
             usedGemini: Boolean(metaObj.usedGemini),
+            ...(answerSource ? { answerSource } : {}),
+            ...(typeof metaObj.localSourceDetail === 'string' && metaObj.localSourceDetail.trim()
+              ? { localSourceDetail: metaObj.localSourceDetail.trim().slice(0, 160) }
+              : {}),
             ...(typeof metaObj.modelName === 'string' && metaObj.modelName.trim()
               ? { modelName: metaObj.modelName.trim().slice(0, 100) }
+              : {}),
+            ...(typeof metaObj.requestedModelId === 'string' && metaObj.requestedModelId.trim()
+              ? { requestedModelId: metaObj.requestedModelId.trim().slice(0, 100) }
+              : {}),
+            ...(typeof metaObj.switchedFromModel === 'string' && metaObj.switchedFromModel.trim()
+              ? { switchedFromModel: metaObj.switchedFromModel.trim().slice(0, 100) }
               : {}),
             ...(typeof metaObj.fallbackUsed === 'boolean'
               ? { fallbackUsed: metaObj.fallbackUsed }
@@ -2575,4 +2596,189 @@ export function buildExternalGeminiPacket({
 
   return sections.join('\n\n').trim();
 }
+
+export interface LocalDatabaseCoachAnswerResult {
+  answer: string;
+  usedRuleIds: string[];
+  usedWebKnowledgeIds: string[];
+  localSourceDetail: string;
+  confidenceScore: number;
+}
+
+const HEALTH_VITALS_INTENT_RE =
+  /(температур|треск|втрис|гърл|кашл|хрем|нос|болен|вирус|грип|настин|лекарств|парацетамол|ибупрофен|нурофен|тайлол|фервекс|аспирин|spo2|кислород|кръвно|vitals|симптом|главобол|лечени)/i;
+
+/**
+ * Generates a 100% local Bulgarian Fitness, Health & Vitals answer directly from the site's own
+ * database (`database.json` biometrics, Hevy workouts, Vitals 14d baselines, personal rules)
+ * and IndexedDB learned knowledge (`webKnowledge`) — strictly 0 API calls and 0 Ollama.
+ */
+export function buildLocalDatabaseCoachAnswer(params: {
+  question: string;
+  dailyLogs?: DailyBiometricLog[];
+  hevyWorkouts?: HevyWorkout[];
+  illnessEpisodes?: IllnessEpisode[];
+  intradayHealthCheckins?: IntradayHealthCheckin[];
+  localBrainRules?: LocalBrainRule[];
+  webKnowledge?: WebKnowledgeItem[];
+  expertDomain?: ExpertDomainSelection;
+  todayKey?: string;
+}): LocalDatabaseCoachAnswerResult {
+  const cleanQuestion = params.question.trim();
+  const dailyLogs = params.dailyLogs ?? [];
+  const hevyWorkouts = params.hevyWorkouts ?? [];
+  const illnessEpisodes = params.illnessEpisodes ?? [];
+  const intradayCheckins = params.intradayHealthCheckins ?? [];
+  const allRules = params.localBrainRules ?? [];
+  const matchedStudies = (params.webKnowledge ?? []).slice(0, 4);
+  const todayKey =
+    params.todayKey ??
+    (() => {
+      const d = new Date();
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    })();
+
+  const domainForLookup: ExpertDomainSelection =
+    params.expertDomain === 'sport' || params.expertDomain === 'health'
+      ? params.expertDomain
+      : 'auto';
+
+  const matchedRules = retrieveRelevantRules(cleanQuestion, domainForLookup, allRules, 5);
+  const vitalsSnapshot = extractLatestVitalsSnapshot(dailyLogs, todayKey);
+  const baselines = computeVitalsBaselines(dailyLogs, hevyWorkouts, todayKey);
+
+  const sections: string[] = [];
+  const detailParts: string[] = [];
+
+  // 1. If health / symptoms / Vitals query, leverage the local clinical-safety browser engine first
+  const isHealthQuery =
+    HEALTH_VITALS_INTENT_RE.test(cleanQuestion) ||
+    domainForLookup === 'health' ||
+    illnessEpisodes.some((ep) => ep.status === 'active');
+
+  if (isHealthQuery) {
+    const localHealth = generateLocalBrowserHealthReply({
+      userMessage: cleanQuestion,
+      vitalsSnapshot,
+      baselines,
+      intradayCheckins,
+      illnessEpisodes,
+      localBrainRules: allRules,
+      todayKey,
+    });
+    const cleanedHealthAnswer = localHealth.answerBg
+      .split('\n')
+      .map((line) =>
+        line.length > 2 && line.startsWith('_') && line.endsWith('_')
+          ? line.slice(1, -1)
+          : line,
+      )
+      .join('\n');
+    sections.push(cleanedHealthAnswer);
+    detailParts.push('Vitals 14д');
+  }
+
+  // 2. Personal Biometrics & Recent Training Snapshot (from database.json)
+  const bioMetrics: string[] = [];
+  if (vitalsSnapshot.restingHr !== undefined) {
+    const delta =
+      baselines.rhrDeltaBpm !== null
+        ? ` (${baselines.rhrDeltaBpm >= 0 ? '+' : ''}${baselines.rhrDeltaBpm.toFixed(1)} bpm спрямо 14д)`
+        : '';
+    bioMetrics.push(`RHR: ${Math.round(vitalsSnapshot.restingHr)} bpm${delta}`);
+  }
+  if (vitalsSnapshot.hrv !== undefined) {
+    const drop =
+      baselines.hrvDropPercent !== null
+        ? ` (${baselines.hrvDropPercent > 0 ? '-' : '+'}${Math.abs(Math.round(baselines.hrvDropPercent))}% спрямо 14д)`
+        : '';
+    bioMetrics.push(`HRV: ${Math.round(vitalsSnapshot.hrv)} ms${drop}`);
+  }
+  if (vitalsSnapshot.sleepHours !== undefined) {
+    bioMetrics.push(`Сън: ${vitalsSnapshot.sleepHours.toFixed(1)} ч`);
+  }
+  if (vitalsSnapshot.bodyTempC !== undefined) {
+    bioMetrics.push(`Темп: ${vitalsSnapshot.bodyTempC.toFixed(1)}°C`);
+  }
+
+  const latestWeightLog = [...dailyLogs]
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .find((l) => typeof l.weightKg === 'number' && Number.isFinite(l.weightKg));
+  if (latestWeightLog?.weightKg !== undefined) {
+    bioMetrics.push(`Тегло: ${latestWeightLog.weightKg.toFixed(1)} кг`);
+  }
+
+  const recentWorkouts = [...hevyWorkouts]
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .slice(0, 3);
+
+  if (!isHealthQuery) {
+    if (bioMetrics.length > 0 || recentWorkouts.length > 0) {
+      const bioLines: string[] = ['**Твоите актуални данни от базата (database.json):**'];
+      if (bioMetrics.length > 0) {
+        bioLines.push(`• Биометрия: ${bioMetrics.join(' · ')}`);
+      }
+      if (recentWorkouts.length > 0) {
+        bioLines.push(
+          `• Последни тренировки (${recentWorkouts.length}): ${recentWorkouts
+            .map((w) => `${w.date} ${w.title} (${w.totalSets} серии, ${Math.round(w.totalVolumeKg)} кг)`)
+            .join(' | ')}`,
+        );
+      }
+      sections.push(bioLines.join('\n'));
+      detailParts.push('Биометрия & Hevy');
+    } else {
+      sections.push(
+        '**Твоите актуални данни от базата:** Все още няма достатъчно записани биометрични дни или тренировки — попълни Дневния чекин за още по-точни локални препоръки.',
+      );
+    }
+  }
+
+  // 3. Matched Personal Rules from Local Brain
+  if (matchedRules.length > 0) {
+    sections.push(
+      [
+        `**Съвпадащи лични правила (${matchedRules.length}):**`,
+        ...matchedRules.map((r) => `• ${r.text}`),
+      ].join('\n'),
+    );
+    detailParts.push(`${matchedRules.length} правила`);
+  }
+
+  // 4. Matched Learned Knowledge from IndexedDB
+  if (matchedStudies.length > 0) {
+    sections.push(
+      [
+        `**Релевантни знания от локалната IndexedDB библиотека (${matchedStudies.length}):**`,
+        ...matchedStudies.map(
+          (s) =>
+            `• [${s.sourceName}${s.year ? ` ${s.year}` : ''}] **${s.title}** — ${s.summary.slice(0, 240)}${s.summary.length > 240 ? '…' : ''}`,
+        ),
+      ].join('\n'),
+    );
+    detailParts.push(`${matchedStudies.length} IndexedDB знания`);
+  } else if (!isHealthQuery && matchedRules.length === 0) {
+    sections.push(
+      '**Практически насоки (базов фитнес протокол):** Приоритизирай 7.5+ ч сън, прогресивно натоварване при RIR 1–2 и 1.6–2.0 г/кг протеин. Можеш да обогатиш локалната библиотека от таб „Локален Мозък“ (YouTube / Reddit / научни статии) или да пратиш въпроса към Gemini API за по-дълбок анализ.',
+    );
+  }
+
+  const confidenceScore = Math.min(
+    94,
+    35 +
+      (bioMetrics.length > 0 ? 15 : 0) +
+      Math.min(24, matchedRules.length * 8) +
+      Math.min(20, matchedStudies.length * 6),
+  );
+
+  return {
+    answer: sections.join('\n\n'),
+    usedRuleIds: matchedRules.map((r) => r.id),
+    usedWebKnowledgeIds: matchedStudies.map((s) => s.id),
+    localSourceDetail:
+      detailParts.length > 0 ? detailParts.join(' · ') : 'Локален фитнес & Vitals двигател',
+    confidenceScore,
+  };
+}
+
 

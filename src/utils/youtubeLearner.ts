@@ -24,6 +24,13 @@ import {
   type DeepStudyProgress,
 } from './freeWebResearcher';
 import { resourceGuard } from './resourceGuard';
+import {
+  advanceCrawlCursor,
+  buildPrioritizedTopicQueue,
+  getCrawlCursor,
+  loadCrawlCursors,
+  type StudySessionDiagnostics,
+} from './crawlCursors';
 
 export const DEFAULT_LEARNING_SOURCES: LearningSourceId[] = [
   'science',
@@ -79,17 +86,66 @@ export const CURATED_YOUTUBE_CHANNELS: CuratedYouTubeChannel[] = [
     domain: 'health',
     focusLabel: 'VO2 max, дълголетие, метаболитно здраве и биометрия',
   },
+  {
+    id: 'yt_house_of_hypertrophy',
+    channelId: 'UCe7sB5B7tJ3kS9mM8T_2jLA',
+    name: 'House of Hypertrophy',
+    domain: 'sport',
+    focusLabel: 'Научни мета-анализи за мускулен растеж и обем',
+  },
+  {
+    id: 'yt_stronger_by_science',
+    channelId: 'UCf_p3v7pA5Q2y2u0C1jG8iQ',
+    name: 'Stronger By Science',
+    domain: 'sport',
+    focusLabel: 'Силова периодизация, RIR и спортно хранене',
+  },
+  {
+    id: 'yt_foundmyfitness',
+    channelId: 'UCWF8trOPOilLMtzoz3zarWw',
+    name: 'FoundMyFitness',
+    domain: 'health',
+    focusLabel: 'Хранене, микронутриенти, сън, сауна и имунитет',
+  },
 ];
 
 export const FITNESS_HEALTH_SUBREDDITS: Record<FitnessHealthDomain, string[]> = {
-  sport: ['Fitness', 'weightroom', 'naturalbodybuilding', 'strength_training', 'nutrition'],
-  health: ['sleep', 'Health', 'Biohackers', 'Supplements'],
+  sport: [
+    'Fitness',
+    'weightroom',
+    'naturalbodybuilding',
+    'strength_training',
+    'nutrition',
+    'AdvancedFitness',
+    'bodyweightfitness',
+    'running',
+  ],
+  health: [
+    'sleep',
+    'Health',
+    'Biohackers',
+    'Supplements',
+    'PeterAttia',
+    'HubermanLab',
+    'Longevity',
+    'HeartHealth',
+  ],
 };
 
 export const STACK_EXCHANGE_SITES: Record<FitnessHealthDomain, string[]> = {
   sport: ['fitness'],
   health: ['medicalsciences', 'biology'],
 };
+
+const REDDIT_TIME_WINDOWS = ['month', 'year', 'all', 'week'] as const;
+
+const YOUTUBE_FREE_SEARCH_ENDPOINTS: Array<{
+  kind: 'piped' | 'invidious';
+  baseUrl: string;
+}> = [
+  { kind: 'piped', baseUrl: 'https://pipedapi.kavin.rocks' },
+  { kind: 'invidious', baseUrl: 'https://inv.nadeko.net' },
+];
 
 export function coerceFitnessHealthDomain(domain?: string | null): FitnessHealthDomain {
   if (domain === 'sport') return 'sport';
@@ -102,12 +158,16 @@ function trimClean(text: string, maxLen: number): string {
   return `${normalized.slice(0, Math.max(0, maxLen - 1)).trim()}…`;
 }
 
-async function fetchJsonWithAbort<T>(
+type FetchOutcome<T> =
+  | { ok: true; data: T }
+  | { ok: false; aborted: boolean };
+
+async function fetchJsonWithOutcome<T>(
   url: string,
-  timeoutMs = 8000,
+  timeoutMs = 7000,
   externalSignal?: AbortSignal,
-): Promise<T | null> {
-  if (externalSignal?.aborted) return null;
+): Promise<FetchOutcome<T>> {
+  if (externalSignal?.aborted) return { ok: false, aborted: true };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onExternalAbort = () => controller.abort();
@@ -119,22 +179,31 @@ async function fetchJsonWithAbort<T>(
       headers: { Accept: 'application/json' },
       signal: controller.signal,
     });
-    if (!res.ok) return null;
-    return (await res.json()) as T;
+    if (!res.ok) return { ok: false, aborted: false };
+    return { ok: true, data: (await res.json()) as T };
   } catch {
-    return null;
+    return { ok: false, aborted: Boolean(externalSignal?.aborted) };
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
-async function fetchTextWithAbort(
+async function fetchJsonWithAbort<T>(
   url: string,
-  timeoutMs = 8000,
+  timeoutMs = 7000,
   externalSignal?: AbortSignal,
-): Promise<string | null> {
-  if (externalSignal?.aborted) return null;
+): Promise<T | null> {
+  const outcome = await fetchJsonWithOutcome<T>(url, timeoutMs, externalSignal);
+  return outcome.ok ? outcome.data : null;
+}
+
+async function fetchTextWithOutcome(
+  url: string,
+  timeoutMs = 7000,
+  externalSignal?: AbortSignal,
+): Promise<FetchOutcome<string>> {
+  if (externalSignal?.aborted) return { ok: false, aborted: true };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   const onExternalAbort = () => controller.abort();
@@ -145,10 +214,10 @@ async function fetchTextWithAbort(
       method: 'GET',
       signal: controller.signal,
     });
-    if (!res.ok) return null;
-    return await res.text();
+    if (!res.ok) return { ok: false, aborted: false };
+    return { ok: true, data: await res.text() };
   } catch {
-    return null;
+    return { ok: false, aborted: Boolean(externalSignal?.aborted) };
   } finally {
     clearTimeout(timer);
     externalSignal?.removeEventListener('abort', onExternalAbort);
@@ -358,11 +427,152 @@ export function parseYouTubeAtomFeedXml(
 export async function fetchCuratedYouTubeChannelFeed(
   channel: CuratedYouTubeChannel,
   signal?: AbortSignal,
-): Promise<WebKnowledgeItem[]> {
+): Promise<{ items: WebKnowledgeItem[]; failed: boolean; aborted: boolean }> {
   const rssUrl = `https://www.youtube.com/feeds/videos.xml?channel_id=${encodeURIComponent(channel.channelId)}`;
-  const xml = await fetchTextWithAbort(rssUrl, 6500, signal);
-  if (!xml) return [];
-  return parseYouTubeAtomFeedXml(xml, channel, 3);
+  const outcome = await fetchTextWithOutcome(rssUrl, 6000, signal);
+  if (!outcome.ok) {
+    return { items: [], failed: !outcome.aborted, aborted: outcome.aborted };
+  }
+  return {
+    items: parseYouTubeAtomFeedXml(outcome.data, channel, 4),
+    failed: false,
+    aborted: false,
+  };
+}
+
+interface PipedSearchItem {
+  url?: string;
+  title?: string;
+  uploaderName?: string;
+  shortDescription?: string;
+  duration?: number;
+  views?: number;
+}
+
+interface InvidiousSearchItem {
+  videoId?: string;
+  title?: string;
+  author?: string;
+  description?: string;
+  viewCount?: number;
+  published?: number;
+}
+
+export function parsePipedOrInvidiousSearch(
+  payload: unknown,
+  originalTopic: string,
+  domain: FitnessHealthDomain,
+): WebKnowledgeItem[] {
+  const safeDomain = coerceFitnessHealthDomain(domain);
+  const rawList = Array.isArray(payload)
+    ? payload
+    : Array.isArray((payload as { items?: unknown[] } | null)?.items)
+      ? ((payload as { items: unknown[] }).items)
+      : [];
+  if (rawList.length === 0) return [];
+
+  const out: WebKnowledgeItem[] = [];
+  for (const raw of rawList.slice(0, 5)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const p = raw as PipedSearchItem & InvidiousSearchItem;
+    const title = stripHtmlEntities(p.title ?? '').slice(0, 210);
+    if (title.length < 10) continue;
+
+    let videoId = typeof p.videoId === 'string' ? p.videoId.trim() : '';
+    if (!videoId && typeof p.url === 'string') {
+      const match = /[?&]v=([a-zA-Z0-9_-]{11})/.exec(p.url);
+      if (match) videoId = match[1];
+    }
+    if (!videoId) continue;
+
+    const author = (p.uploaderName || p.author || 'YouTube').trim();
+    const rawDesc = stripHtmlEntities(p.shortDescription || p.description || '');
+    const body =
+      rawDesc.length >= 35
+        ? rawDesc
+        : `YouTube видео от ${author} по темата „${originalTopic}“: ${title}.`;
+    const summary = trimClean(body, 560);
+    const detailedNotes = trimClean(body, 1450);
+    const keyTakeaways = extractKeyTakeaways(body, 4);
+    const year =
+      typeof p.published === 'number' && p.published > 0
+        ? new Date(p.published * 1000).getUTCFullYear()
+        : undefined;
+
+    out.push({
+      id: `yt_${videoId}`,
+      domain: safeDomain,
+      topic: originalTopic.slice(0, 100),
+      title: `${title} (${author})`,
+      summary,
+      detailedNotes,
+      ...(keyTakeaways.length > 0 ? { keyTakeaways } : {}),
+      usedCount: 0,
+      pinned: false,
+      sourceName: 'YouTube',
+      url: `https://www.youtube.com/watch?v=${videoId}`,
+      ...(year ? { year } : {}),
+      keywords: extractLocalKeywords(`${originalTopic} ${author} ${title} ${summary}`),
+      confidence: 78,
+      learnedAt: new Date().toISOString(),
+    });
+  }
+
+  return out;
+}
+
+export async function fetchYouTubeFitnessHealthItems(
+  enQuery: string,
+  originalTopic: string,
+  domain: FitnessHealthDomain,
+  signal?: AbortSignal,
+  page = 1,
+): Promise<{ items: WebKnowledgeItem[]; failedCount: number; aborted: boolean }> {
+  const safeDomain = coerceFitnessHealthDomain(domain);
+  const safePage = Math.max(1, Math.floor(page));
+  const queryVariant =
+    safePage % 3 === 1
+      ? enQuery
+      : safePage % 3 === 2
+        ? `${enQuery} science study`
+        : `${enQuery} protocol evidence`;
+
+  let failedCount = 0;
+
+  // 1) Try free Piped / Invidious search endpoint (alternating by page)
+  const endpoint = YOUTUBE_FREE_SEARCH_ENDPOINTS[(safePage - 1) % YOUTUBE_FREE_SEARCH_ENDPOINTS.length];
+  const searchUrl =
+    endpoint.kind === 'piped'
+      ? `${endpoint.baseUrl}/search?q=${encodeURIComponent(queryVariant)}&filter=videos`
+      : `${endpoint.baseUrl}/api/v1/search?q=${encodeURIComponent(queryVariant)}&type=video&page=${safePage}`;
+
+  const searchOutcome = await fetchJsonWithOutcome<unknown>(searchUrl, 5000, signal);
+  if (searchOutcome.ok) {
+    const parsed = parsePipedOrInvidiousSearch(searchOutcome.data, originalTopic, safeDomain);
+    if (parsed.length > 0) {
+      return { items: parsed.slice(0, 4), failedCount: 0, aborted: false };
+    }
+  } else if (searchOutcome.aborted) {
+    return { items: [], failedCount: 0, aborted: true };
+  } else {
+    failedCount += 1;
+  }
+
+  // 2) Fallback: Rotate deterministically through curated evidence-based Fitness & Health channels by page cursor
+  const matchingChannels = CURATED_YOUTUBE_CHANNELS.filter((c) => c.domain === safeDomain);
+  const chosen = matchingChannels[(safePage - 1) % Math.max(1, matchingChannels.length)];
+  if (!chosen) {
+    return { items: [], failedCount, aborted: false };
+  }
+
+  const rssOutcome = await fetchCuratedYouTubeChannelFeed(chosen, signal);
+  if (rssOutcome.aborted) {
+    return { items: [], failedCount: 0, aborted: true };
+  }
+  if (rssOutcome.failed) {
+    return { items: [], failedCount: 1, aborted: false };
+  }
+  return { items: rssOutcome.items, failedCount: 0, aborted: false };
 }
 
 export interface LearnFromYouTubeUrlParams {
@@ -597,25 +807,86 @@ export function parseRedditSearchJson(
   return results;
 }
 
+interface PullPushSubmission {
+  id?: string;
+  title?: string;
+  selftext?: string;
+  score?: number;
+  num_comments?: number;
+  permalink?: string;
+  subreddit?: string;
+  created_utc?: number;
+}
+
+export function parsePullPushSubmissionsJson(
+  payload: unknown,
+  originalTopic: string,
+  domain: FitnessHealthDomain,
+  fallbackSubreddit = 'Fitness',
+): WebKnowledgeItem[] {
+  const data = (payload as { data?: PullPushSubmission[] } | null)?.data;
+  if (!Array.isArray(data) || data.length === 0) return [];
+  return parseRedditSearchJson(
+    {
+      data: {
+        children: data.map((row) => ({ data: row })),
+      },
+    },
+    originalTopic,
+    domain,
+    fallbackSubreddit,
+  );
+}
+
 export async function fetchRedditFitnessHealthPosts(
   enQuery: string,
   originalTopic: string,
   domain: FitnessHealthDomain,
   signal?: AbortSignal,
-): Promise<WebKnowledgeItem[]> {
+  page = 1,
+): Promise<{ items: WebKnowledgeItem[]; failedCount: number; aborted: boolean }> {
   const safeDomain = coerceFitnessHealthDomain(domain);
-  const subreddits = FITNESS_HEALTH_SUBREDDITS[safeDomain].slice(0, 2);
-  const perSub = await Promise.all(
-    subreddits.map(async (sub) => {
-      const url = `https://www.reddit.com/r/${encodeURIComponent(sub)}/search.json?q=${encodeURIComponent(
-        enQuery,
-      )}&restrict_sr=1&sort=top&t=year&limit=4&raw_json=1`;
-      const data = await fetchJsonWithAbort<RedditListingResponse>(url, 7000, signal);
-      return parseRedditSearchJson(data, originalTopic, safeDomain, sub);
-    }),
-  );
+  const safePage = Math.max(1, Math.floor(page));
+  const pool = FITNESS_HEALTH_SUBREDDITS[safeDomain];
+  // Rotate 1 subreddit + time window (month / year / all / week) per cursor page to avoid 429 bursts
+  const sub = pool[(safePage - 1) % Math.max(1, pool.length)] ?? 'Fitness';
+  const timeWindow = REDDIT_TIME_WINDOWS[(safePage - 1) % REDDIT_TIME_WINDOWS.length];
+  const sortMode = safePage % 2 === 1 ? 'top' : 'relevance';
+  const compactQuery = enQuery
+    .split(/\s+/)
+    .filter((w) => w.length >= 3)
+    .slice(0, 3)
+    .join(' ') || enQuery;
 
-  return perSub.flat().slice(0, 4);
+  const redditUrl = `https://www.reddit.com/r/${encodeURIComponent(sub)}/search.json?q=${encodeURIComponent(
+    compactQuery,
+  )}&restrict_sr=1&sort=${sortMode}&t=${timeWindow}&limit=6&raw_json=1`;
+  const redditOutcome = await fetchJsonWithOutcome<RedditListingResponse>(redditUrl, 5500, signal);
+  if (redditOutcome.ok) {
+    const parsed = parseRedditSearchJson(redditOutcome.data, originalTopic, safeDomain, sub);
+    if (parsed.length > 0) {
+      return { items: parsed.slice(0, 6), failedCount: 0, aborted: false };
+    }
+  } else if (redditOutcome.aborted) {
+    return { items: [], failedCount: 0, aborted: true };
+  }
+
+  // Free PullPush fallback when Reddit blocks/rate-limits or returns empty
+  const pullPushUrl = `https://api.pullpush.io/reddit/search/submission/?subreddit=${encodeURIComponent(
+    sub,
+  )}&q=${encodeURIComponent(compactQuery)}&sort=desc&sort_type=score&size=6`;
+  const ppOutcome = await fetchJsonWithOutcome<unknown>(pullPushUrl, 5500, signal);
+  if (ppOutcome.ok) {
+    return {
+      items: parsePullPushSubmissionsJson(ppOutcome.data, originalTopic, safeDomain, sub).slice(0, 6),
+      failedCount: 0,
+      aborted: false,
+    };
+  }
+  if (ppOutcome.aborted) {
+    return { items: [], failedCount: 0, aborted: true };
+  }
+  return { items: [], failedCount: redditOutcome.ok ? 0 : 1, aborted: false };
 }
 
 // ============================================================================
@@ -697,20 +968,54 @@ export async function fetchStackExchangeFitnessHealth(
   originalTopic: string,
   domain: FitnessHealthDomain,
   signal?: AbortSignal,
-): Promise<WebKnowledgeItem[]> {
+  page = 1,
+): Promise<{ items: WebKnowledgeItem[]; failedCount: number; aborted: boolean }> {
   const safeDomain = coerceFitnessHealthDomain(domain);
+  const safePage = Math.max(1, Math.floor(page));
+  // Alternate between top-voted (odd pages) and recently active (even pages)
+  const sortMode = safePage % 2 === 1 ? 'votes' : 'activity';
   const sites = STACK_EXCHANGE_SITES[safeDomain];
+  // Stack Exchange search/advanced requires ALL words in q; keep the 2 strongest keywords so matches aren't empty
+  const seStopWords = new Set(['and', 'the', 'for', 'with', 'from', 'into', 'high', 'low']);
+  const seTokens = enQuery
+    .toLowerCase()
+    .split(/[^a-z0-9]+/)
+    .filter((w) => w.length >= 3 && !seStopWords.has(w));
+  const focusedQuery = seTokens.slice(0, 2).join(' ') || enQuery;
+  let failedCount = 0;
+  let aborted = false;
+
   const perSite = await Promise.all(
     sites.map(async (site) => {
-      const url = `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=votes&site=${encodeURIComponent(
+      const url = `https://api.stackexchange.com/2.3/search/advanced?order=desc&sort=${sortMode}&site=${encodeURIComponent(
         site,
-      )}&filter=withbody&pagesize=4&q=${encodeURIComponent(enQuery)}`;
-      const data = await fetchJsonWithAbort<StackExchangeResponse>(url, 7500, signal);
-      return parseStackExchangeResponse(data, originalTopic, safeDomain, site);
+      )}&filter=withbody&pagesize=6&page=${safePage}&q=${encodeURIComponent(focusedQuery)}`;
+      const outcome = await fetchJsonWithOutcome<StackExchangeResponse>(url, 6500, signal);
+      if (!outcome.ok) {
+        if (outcome.aborted) {
+          aborted = true;
+        } else {
+          failedCount += 1;
+        }
+        return [];
+      }
+      const parsed = parseStackExchangeResponse(outcome.data, originalTopic, safeDomain, site);
+      if (parsed.length > 0) return parsed;
+
+      // Broad fallback to top/active paginated questions on this exact fitness/medicalsciences site
+      const broadUrl = `https://api.stackexchange.com/2.3/questions?order=desc&sort=${sortMode}&site=${encodeURIComponent(
+        site,
+      )}&filter=withbody&pagesize=4&page=${safePage}`;
+      const broadOutcome = await fetchJsonWithOutcome<StackExchangeResponse>(broadUrl, 6000, signal);
+      if (broadOutcome.ok) {
+        return parseStackExchangeResponse(broadOutcome.data, originalTopic, safeDomain, site);
+      }
+      if (broadOutcome.aborted) aborted = true;
+      return [];
     }),
   );
 
-  return perSite.flat().slice(0, 4);
+  return { items: perSite.flat().slice(0, 6), failedCount: Math.min(1, failedCount), aborted };
 }
 
 // ============================================================================
@@ -721,48 +1026,101 @@ export async function fetchCommunityFitnessHealthItems(params: {
   query: string;
   domain: FitnessHealthDomain;
   sources: LearningSourceId[];
+  cursors?: Record<string, number>;
   signal?: AbortSignal;
-}): Promise<WebKnowledgeItem[]> {
+}): Promise<{
+  items: WebKnowledgeItem[];
+  failedOrTimeoutCount: number;
+  cursorsAdvancedCount: number;
+  aborted: boolean;
+}> {
   const safeDomain = coerceFitnessHealthDomain(params.domain);
   const cleanQuery = params.query.trim();
-  if (!cleanQuery || params.signal?.aborted) return [];
+  if (!cleanQuery || params.signal?.aborted) {
+    return { items: [], failedOrTimeoutCount: 0, cursorsAdvancedCount: 0, aborted: Boolean(params.signal?.aborted) };
+  }
 
+  const cursors = params.cursors ?? loadCrawlCursors();
   const enQuery = translateBulgarianQueryToEnglish(cleanQuery);
-  const tasks: Array<Promise<WebKnowledgeItem[]>> = [];
+  const tasks: Array<
+    Promise<{
+      sourceKey: string;
+      items: WebKnowledgeItem[];
+      failedCount: number;
+      aborted: boolean;
+    }>
+  > = [];
 
   if (params.sources.includes('reddit')) {
-    tasks.push(fetchRedditFitnessHealthPosts(enQuery, cleanQuery, safeDomain, params.signal));
+    const page = getCrawlCursor('reddit', cleanQuery, cursors);
+    tasks.push(
+      fetchRedditFitnessHealthPosts(enQuery, cleanQuery, safeDomain, params.signal, page).then((r) => ({
+        sourceKey: 'reddit',
+        ...r,
+      })),
+    );
   }
   if (params.sources.includes('stackexchange')) {
-    tasks.push(fetchStackExchangeFitnessHealth(enQuery, cleanQuery, safeDomain, params.signal));
+    const page = getCrawlCursor('stackexchange', cleanQuery, cursors);
+    tasks.push(
+      fetchStackExchangeFitnessHealth(enQuery, cleanQuery, safeDomain, params.signal, page).then((r) => ({
+        sourceKey: 'stackexchange',
+        ...r,
+      })),
+    );
   }
   if (params.sources.includes('youtube')) {
-    const matchingChannels = CURATED_YOUTUBE_CHANNELS.filter((c) => c.domain === safeDomain);
-    const chosen = matchingChannels[Math.floor(Math.random() * matchingChannels.length)];
-    if (chosen) {
-      tasks.push(fetchCuratedYouTubeChannelFeed(chosen, params.signal));
+    const page = getCrawlCursor('youtube', cleanQuery, cursors);
+    tasks.push(
+      fetchYouTubeFitnessHealthItems(enQuery, cleanQuery, safeDomain, params.signal, page).then((r) => ({
+        sourceKey: 'youtube',
+        ...r,
+      })),
+    );
+  }
+
+  if (tasks.length === 0) {
+    return { items: [], failedOrTimeoutCount: 0, cursorsAdvancedCount: 0, aborted: false };
+  }
+
+  const settled = await Promise.all(tasks);
+  let failedOrTimeoutCount = 0;
+  let cursorsAdvancedCount = 0;
+  let aborted = Boolean(params.signal?.aborted);
+  const items: WebKnowledgeItem[] = [];
+
+  for (const res of settled) {
+    failedOrTimeoutCount += res.failedCount;
+    if (res.aborted) aborted = true;
+    items.push(...res.items);
+    if (!res.aborted && (res.items.length > 0 || res.failedCount === 0)) {
+      advanceCrawlCursor(res.sourceKey, cleanQuery, 1, cursors);
+      cursorsAdvancedCount += 1;
     }
   }
 
-  if (tasks.length === 0) return [];
-  const settled = await Promise.all(tasks);
-  return settled.flat();
+  return { items, failedOrTimeoutCount, cursorsAdvancedCount, aborted };
 }
 
 export interface MultiSourceResearchResult {
   addedCount: number;
   fetchedCount: number;
+  duplicateCount: number;
+  failedOrTimeoutCount: number;
   totalLibraryCount: number;
   addedItems: WebKnowledgeItem[];
   enQuery: string;
+  pageUsed?: number;
+  cursorsAdvancedCount?: number;
   prunedCount?: number;
   skippedReason?: string;
+  blockedByLimitReason?: string;
 }
 
 /**
  * Researches a single Fitness & Health topic across the user's enabled free sources:
- * OpenAlex/EuropePMC/Wikipedia ('science') + YouTube + Reddit + Stack Exchange.
- * Strictly locked to `sport` and `health`; enforces `siteLimitsConfig` before writing to IndexedDB.
+ * OpenAlex/EuropePMC/Wikipedia ('science') + YouTube + Reddit/PullPush + Stack Exchange.
+ * Uses persistent pagination cursors (`brain_crawl_cursors_v1`) and enforces `siteLimitsConfig`.
  */
 export async function researchMultiSourceFitnessHealth(params: {
   query: string;
@@ -770,6 +1128,7 @@ export async function researchMultiSourceFitnessHealth(params: {
   sources?: LearningSourceId[];
   limits?: Partial<SiteLimitsConfig> | null;
   databaseJsonBytes?: number;
+  cursors?: Record<string, number>;
   signal?: AbortSignal;
 }): Promise<MultiSourceResearchResult> {
   const safeDomain = coerceFitnessHealthDomain(params.domain);
@@ -783,6 +1142,8 @@ export async function researchMultiSourceFitnessHealth(params: {
     return {
       addedCount: 0,
       fetchedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
       totalLibraryCount: all.length,
       addedItems: [],
       enQuery: '',
@@ -799,34 +1160,53 @@ export async function researchMultiSourceFitnessHealth(params: {
     return {
       addedCount: 0,
       fetchedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
       totalLibraryCount: all.length,
       addedItems: [],
       enQuery: '',
       prunedCount: preCheck.prunedCount,
       skippedReason: preCheck.reason,
+      blockedByLimitReason: preCheck.reason,
     };
   }
 
+  const cursors = params.cursors ?? loadCrawlCursors();
   const enQuery = translateBulgarianQueryToEnglish(cleanQuery);
   let totalAdded = 0;
   let totalFetched = 0;
+  let totalDuplicates = 0;
+  let totalFailed = 0;
   let totalPruned = preCheck.prunedCount;
+  let cursorsAdvancedCount = 0;
+  let pageUsed: number | undefined;
   const addedItems: WebKnowledgeItem[] = [];
 
   if (activeSources.includes('science')) {
     const sciRes = await researchTopicAndLearn(cleanQuery, safeDomain, params.signal, {
       limits: activeLimits,
       databaseJsonBytes: params.databaseJsonBytes,
+      cursors,
     });
+    pageUsed = sciRes.pageUsed;
+    totalDuplicates += sciRes.duplicateCount;
+    totalFailed += sciRes.failedOrTimeoutCount;
+    cursorsAdvancedCount += sciRes.cursorsAdvancedCount ?? 0;
+
     if (sciRes.skippedReason) {
       return {
         addedCount: sciRes.addedCount,
         fetchedCount: sciRes.fetchedCount,
+        duplicateCount: totalDuplicates,
+        failedOrTimeoutCount: totalFailed,
         totalLibraryCount: sciRes.totalLibraryCount,
         addedItems: sciRes.addedItems,
         enQuery: sciRes.enQuery || enQuery,
+        pageUsed,
+        cursorsAdvancedCount,
         prunedCount: totalPruned + (sciRes.prunedCount ?? 0),
         skippedReason: sciRes.skippedReason,
+        blockedByLimitReason: sciRes.blockedByLimitReason ?? sciRes.skippedReason,
       };
     }
     totalAdded += sciRes.addedCount;
@@ -837,18 +1217,21 @@ export async function researchMultiSourceFitnessHealth(params: {
 
   const communitySources = activeSources.filter((s) => s !== 'science');
   if (communitySources.length > 0 && !params.signal?.aborted) {
-    const commItems = await fetchCommunityFitnessHealthItems({
+    const commRes = await fetchCommunityFitnessHealthItems({
       query: cleanQuery,
       domain: safeDomain,
       sources: communitySources,
+      cursors,
       signal: params.signal,
     });
-    totalFetched += commItems.length;
+    totalFetched += commRes.items.length;
+    totalFailed += commRes.failedOrTimeoutCount;
+    cursorsAdvancedCount += commRes.cursorsAdvancedCount;
 
-    if (commItems.length > 0 && !params.signal?.aborted) {
+    if (commRes.items.length > 0 && !params.signal?.aborted) {
       const writeCheck = await enforceKnowledgeStorageLimit({
         limits: activeLimits,
-        incomingBytes: measureJsonBytes(commItems),
+        incomingBytes: measureJsonBytes(commRes.items),
         databaseJsonBytes: params.databaseJsonBytes,
       });
       totalPruned += writeCheck.prunedCount;
@@ -857,15 +1240,21 @@ export async function researchMultiSourceFitnessHealth(params: {
         return {
           addedCount: totalAdded,
           fetchedCount: totalFetched,
+          duplicateCount: totalDuplicates,
+          failedOrTimeoutCount: totalFailed,
           totalLibraryCount: all.length,
           addedItems,
           enQuery,
+          pageUsed,
+          cursorsAdvancedCount,
           prunedCount: totalPruned,
           skippedReason: writeCheck.reason,
+          blockedByLimitReason: writeCheck.reason,
         };
       }
-      const saved = await saveWebKnowledgeItems(commItems);
+      const saved = await saveWebKnowledgeItems(commRes.items);
       totalAdded += saved.added.length;
+      totalDuplicates += Math.max(0, commRes.items.length - saved.added.length);
       addedItems.push(...saved.added);
     }
   }
@@ -874,20 +1263,48 @@ export async function researchMultiSourceFitnessHealth(params: {
   return {
     addedCount: totalAdded,
     fetchedCount: totalFetched,
+    duplicateCount: totalDuplicates,
+    failedOrTimeoutCount: totalFailed,
     totalLibraryCount: all.length,
     addedItems,
     enQuery,
+    pageUsed,
+    cursorsAdvancedCount,
     ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
   };
 }
 
-function sleepPause(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleepPauseAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
+function mapLearningSourcesToCursorKeys(sources: LearningSourceId[]): string[] {
+  const keys: string[] = [];
+  if (sources.includes('science')) {
+    keys.push('openalex', 'europepmc');
+  }
+  if (sources.includes('stackexchange')) keys.push('stackexchange');
+  if (sources.includes('reddit')) keys.push('reddit');
+  if (sources.includes('youtube')) keys.push('youtube');
+  return keys.length > 0 ? keys : ['openalex', 'europepmc'];
 }
 
 /**
  * Runs an intensive or daily multi-source Fitness & Health study batch across the selected sources
- * (`science`, `youtube`, `reddit`, `stackexchange`), strictly honoring ResourceGuard RAM & SiteLimitsConfig.
+ * (`science`, `youtube`, `reddit`, `stackexchange`), with persistent pagination cursors,
+ * automatic duplicate skipping across pages/topics, ResourceGuard RAM & SiteLimitsConfig checks,
+ * and full diagnostic counters (`addedCount`, `duplicateCount`, `failedOrTimeoutCount`, `blockedByLimitReason`).
  */
 export async function runMultiSourceStudySession(params: {
   domain: FitnessHealthDomain | 'all';
@@ -896,23 +1313,22 @@ export async function runMultiSourceStudySession(params: {
   customTopics?: string[];
   limits?: Partial<SiteLimitsConfig> | null;
   databaseJsonBytes?: number;
+  cursors?: Record<string, number>;
+  pauseMsOverride?: number;
   onProgress?: (progress: DeepStudyProgress) => void;
   signal?: AbortSignal;
-}): Promise<{
-  addedCount: number;
-  totalLibraryCount: number;
-  prunedCount?: number;
-  aborted?: boolean;
-  skippedReason?: string;
-}> {
+}): Promise<StudySessionDiagnostics & { skippedReason?: string }> {
   const guardCheck = resourceGuard.canRunBackgroundTask({ isManualUserTriggered: true });
   if (!guardCheck.allowed) {
     const existing = await getAllWebKnowledge();
     return {
       addedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
       totalLibraryCount: existing.length,
       aborted: true,
       skippedReason: guardCheck.reason,
+      blockedByLimitReason: guardCheck.reason,
     };
   }
 
@@ -925,9 +1341,12 @@ export async function runMultiSourceStudySession(params: {
     const existing = await getAllWebKnowledge();
     return {
       addedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
       totalLibraryCount: existing.length,
       aborted: true,
       skippedReason: storagePre.reason,
+      blockedByLimitReason: storagePre.reason,
     };
   }
 
@@ -946,6 +1365,11 @@ export async function runMultiSourceStudySession(params: {
   try {
     const existing = await getAllWebKnowledge();
     const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
+    const activeSources =
+      params.sources && params.sources.length > 0 ? params.sources : DEFAULT_LEARNING_SOURCES;
+    const cursors = params.cursors ?? loadCrawlCursors();
+    const cursorSourceKeys = mapLearningSourcesToCursorKeys(activeSources);
+
     const targetDomains: FitnessHealthDomain[] =
       params.domain === 'sport'
         ? ['sport']
@@ -953,42 +1377,23 @@ export async function runMultiSourceStudySession(params: {
           ? ['health']
           : ['sport', 'health'];
 
-    const queue: Array<{ domain: FitnessHealthDomain; topic: string }> = [];
-    const seenInQueue = new Set<string>();
+    const queue = buildPrioritizedTopicQueue({
+      topicPools: AUTONOMOUS_STUDY_TOPICS,
+      domains: targetDomains,
+      customTopics: params.customTopics,
+      existingTopics: seenTopics,
+      cursors,
+      cursorSources: cursorSourceKeys,
+    });
 
-    if (Array.isArray(params.customTopics)) {
-      for (const ct of params.customTopics) {
-        const clean = ct.trim();
-        if (!clean || seenInQueue.has(clean.toLowerCase())) continue;
-        const dom = targetDomains[queue.length % targetDomains.length];
-        queue.push({ domain: dom, topic: clean });
-        seenInQueue.add(clean.toLowerCase());
-      }
-    }
-
-    const maxPerDomain = Math.max(...targetDomains.map((d) => AUTONOMOUS_STUDY_TOPICS[d].length));
-    for (let i = 0; i < maxPerDomain; i += 1) {
-      for (const dom of targetDomains) {
-        const topic = AUTONOMOUS_STUDY_TOPICS[dom][i];
-        if (!topic || seenInQueue.has(topic.toLowerCase())) continue;
-        if (!seenTopics.has(topic.toLowerCase())) {
-          queue.push({ domain: dom, topic });
-          seenInQueue.add(topic.toLowerCase());
-        }
-      }
-    }
-    for (let i = 0; i < maxPerDomain; i += 1) {
-      for (const dom of targetDomains) {
-        const topic = AUTONOMOUS_STUDY_TOPICS[dom][i];
-        if (!topic || seenInQueue.has(topic.toLowerCase())) continue;
-        queue.push({ domain: dom, topic });
-        seenInQueue.add(topic.toLowerCase());
-      }
-    }
-
-    const maxSteps = Math.min(queue.length, Math.max(2, Math.ceil(params.targetCount / 3)));
+    // Generous step budget so auto-skipping duplicate pages actually finds fresh studies
+    const maxSteps = Math.min(queue.length, Math.max(12, Math.ceil(params.targetCount * 1.2)));
     let totalAdded = 0;
+    let totalDuplicates = 0;
+    let totalFailed = 0;
     let totalPruned = storagePre.prunedCount;
+    let cursorsAdvancedCount = 0;
+    let consecutiveOfflineSteps = 0;
     let totalLibraryCount = existing.length;
     let aborted = false;
 
@@ -997,59 +1402,110 @@ export async function runMultiSourceStudySession(params: {
         aborted = true;
         break;
       }
+
+      const snap = resourceGuard.getSnapshot();
+      if (snap.emergencyBrake?.active) {
+        return {
+          addedCount: totalAdded,
+          duplicateCount: totalDuplicates,
+          failedOrTimeoutCount: totalFailed,
+          totalLibraryCount,
+          ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
+          cursorsAdvancedCount,
+          skippedReason: snap.emergencyBrake.reason,
+          blockedByLimitReason: `Аварийна RAM спирачка (${snap.emergencyBrake.reason})`,
+        };
+      }
+
       const step = queue[idx];
       params.onProgress?.({
         completedSteps: idx,
         totalSteps: maxSteps,
         addedSoFar: totalAdded,
+        duplicatesSoFar: totalDuplicates,
+        failedSoFar: totalFailed,
         currentTopic: step.topic,
         currentDomain: step.domain,
+        currentPage: step.minCursor,
       });
 
       const res = await researchMultiSourceFitnessHealth({
         query: step.topic,
         domain: step.domain,
-        sources: params.sources,
+        sources: activeSources,
         limits: activeLimits,
         databaseJsonBytes: params.databaseJsonBytes,
+        cursors,
         signal: controller.signal,
       });
 
       totalAdded += res.addedCount;
+      totalDuplicates += res.duplicateCount;
+      totalFailed += res.failedOrTimeoutCount;
       totalPruned += res.prunedCount ?? 0;
+      cursorsAdvancedCount += res.cursorsAdvancedCount ?? 0;
       totalLibraryCount = res.totalLibraryCount;
 
       params.onProgress?.({
         completedSteps: idx + 1,
         totalSteps: maxSteps,
         addedSoFar: totalAdded,
+        duplicatesSoFar: totalDuplicates,
+        failedSoFar: totalFailed,
         currentTopic: step.topic,
         currentDomain: step.domain,
+        currentPage: res.pageUsed ?? step.minCursor,
       });
 
       if (res.skippedReason) {
         return {
           addedCount: totalAdded,
+          duplicateCount: totalDuplicates,
+          failedOrTimeoutCount: totalFailed,
           totalLibraryCount,
           ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
+          cursorsAdvancedCount,
           skippedReason: res.skippedReason,
+          blockedByLimitReason: res.blockedByLimitReason ?? res.skippedReason,
         };
       }
       if (controller.signal.aborted) {
         aborted = true;
         break;
       }
+
+      // If all fetched records on this step were duplicates, immediately try page + 1 on the next topic
+      // (cursors were already incremented to page + 1 by researchMultiSourceFitnessHealth)
+      if (res.fetchedCount === 0 && res.failedOrTimeoutCount > 0) {
+        consecutiveOfflineSteps += 1;
+        if (consecutiveOfflineSteps >= 4 && totalAdded === 0) {
+          break;
+        }
+      } else {
+        consecutiveOfflineSteps = 0;
+      }
+
       if (totalAdded >= params.targetCount) break;
       if (idx < maxSteps - 1) {
-        const pauseMs = Math.max(250, resourceGuard.getPauseDelayMs() || 400);
-        await sleepPause(pauseMs);
+        const pauseMs =
+          typeof params.pauseMsOverride === 'number'
+            ? Math.max(0, params.pauseMsOverride)
+            : Math.max(300, Math.min(500, resourceGuard.getPauseDelayMs() || 350));
+        await sleepPauseAbortable(pauseMs, controller.signal);
+        if (controller.signal.aborted) {
+          aborted = true;
+          break;
+        }
       }
     }
 
     return {
       addedCount: totalAdded,
+      duplicateCount: totalDuplicates,
+      failedOrTimeoutCount: totalFailed,
       totalLibraryCount,
       ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
+      cursorsAdvancedCount,
       ...(aborted ? { aborted: true } : {}),
     };
   } finally {

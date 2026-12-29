@@ -28,6 +28,7 @@ import type {
   LocalBrainRule,
 } from '../types/fitness';
 import { resolveExternalGeminiTargetUrl } from '../utils/liveAiCoach';
+import { AiAnswerSourceFooter } from './AiMessageMetaBar';
 import { AiModelSelectorBar } from './AiModelSelectorBar';
 import {
   askVitalsFollowUpChat,
@@ -346,9 +347,10 @@ export function VitalsIllnessTriageCard({
         {
           role: 'assistant',
           text: reply.fallbackNoticeBg
-            ? `${reply.answerBg}\n\n_(${reply.fallbackNoticeBg})_`
+            ? `${reply.answerBg}\n\n${reply.fallbackNoticeBg}`
             : reply.answerBg,
           modelName: reply.modelName,
+          source: reply.source,
           createdAt: new Date().toISOString(),
         },
       ]);
@@ -903,6 +905,17 @@ export function VitalsIllnessTriageCard({
                 {questionsData.fallbackNoticeBg}
               </p>
             )}
+            <AiAnswerSourceFooter
+              testId="vitals-step2-source-footer"
+              compact
+              source={questionsData.source === 'gemini' ? 'api' : 'local_db'}
+              modelName={questionsData.source === 'gemini' ? questionsData.modelName : undefined}
+              detailText={
+                questionsData.source === 'gemini'
+                  ? 'Адаптивни Vitals въпроси'
+                  : '14д Vitals база + клинични правила'
+              }
+            />
           </div>
 
           {/* Question Cards */}
@@ -997,14 +1010,14 @@ export function VitalsIllnessTriageCard({
             <span
               className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-bold ${
                 assessment.source === 'gemini'
-                  ? 'border-cyan-400/35 bg-cyan-500/15 text-cyan-200'
-                  : 'border-amber-400/35 bg-amber-500/15 text-amber-200'
+                  ? 'border-indigo-400/40 bg-indigo-500/15 text-indigo-100'
+                  : 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100'
               }`}
             >
               <Sparkles className="h-3.5 w-3.5" />
               {assessment.source === 'gemini'
-                ? `✨ Gemini: ${assessment.modelName}`
-                : 'Локален резервен режим'}
+                ? `Използван API · Gemini: ${assessment.modelName}`
+                : 'От собствената база данни (0 API)'}
             </span>
             <button
               type="button"
@@ -1095,6 +1108,17 @@ export function VitalsIllnessTriageCard({
                 </div>
               </div>
             </div>
+
+            <AiAnswerSourceFooter
+              testId="vitals-step3-source-footer"
+              source={assessment.source === 'gemini' ? 'api' : 'local_db'}
+              modelName={assessment.source === 'gemini' ? assessment.modelName : undefined}
+              detailText={
+                assessment.source === 'gemini'
+                  ? 'Vitals диагноза и план за възстановяване'
+                  : 'Локален Vitals триаж двигател · 14д база'
+              }
+            />
           </div>
 
           {/* 3 Clean Action Cards */}
@@ -1254,6 +1278,28 @@ export function VitalsIllnessTriageCard({
                       </div>
                     )}
                     <p className="whitespace-pre-line">{turn.text}</p>
+                    {turn.role === 'assistant' && (
+                      <AiAnswerSourceFooter
+                        testId={`vitals-chat-source-footer-${idx}`}
+                        compact
+                        source={
+                          turn.source === 'gemini' ||
+                          (turn.source === undefined &&
+                            Boolean(turn.modelName) &&
+                            !/локален|local/i.test(turn.modelName ?? ''))
+                            ? 'api'
+                            : 'local_db'
+                        }
+                        modelName={
+                          turn.source === 'gemini' ? turn.modelName : undefined
+                        }
+                        detailText={
+                          turn.source === 'gemini'
+                            ? undefined
+                            : 'Vitals база + локални правила'
+                        }
+                      />
+                    )}
                   </div>
                 ))}
               </div>

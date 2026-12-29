@@ -740,7 +740,7 @@ export const LEGEND_MODULES: LegendModuleItem[] = [
   {
     id: 'live-ai-coach',
     title: 'Live AI Коуч (Снимки & Експерт)',
-    subtitle: 'Мултимодален чат, експертни домейни, наука (0 €) и Gemini Ментор',
+    subtitle: 'Мултимодален чат, експертни домейни, наука (0 API) и Gemini Ментор',
     groupId: 'ai-system',
     importance: 1,
     isTopPriority: true,

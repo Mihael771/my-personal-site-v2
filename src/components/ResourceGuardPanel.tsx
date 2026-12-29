@@ -1,6 +1,7 @@
 import {
   Activity,
   AlertTriangle,
+  Check,
   Cpu,
   Database,
   HardDrive,
@@ -15,13 +16,21 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   BackgroundResourceMode,
   DiaryState,
+  MemorySizeUnit,
   SiteLimitsConfig,
   StorageFullPolicy,
 } from '../types/fitness';
 import {
   BACKGROUND_MODE_META,
+  MAX_SITE_RAM_MB,
+  MAX_TOTAL_STORAGE_MB,
+  MIN_SITE_RAM_MB,
+  MIN_TOTAL_STORAGE_MB,
   SITE_RAM_PRESETS_MB,
   SITE_STORAGE_PRESETS_MB,
+  convertFromMb,
+  convertToMb,
+  formatMemoryMb,
   resolveSiteLimitsConfig,
   resourceGuard,
   type ResourceGuardSnapshot,
@@ -45,6 +54,151 @@ interface ResourceGuardPanelProps {
 
 const MODE_ORDER: BackgroundResourceMode[] = ['paused', 'eco', 'normal', 'turbo'];
 
+interface SubLimitInputProps {
+  id: string;
+  testIdPrefix: string;
+  label: string;
+  accentTextClass: string;
+  valueMb: number;
+  maxMb: number;
+  usedText: string | null;
+  percent: number;
+  level: 'good' | 'warning' | 'over';
+  autoScaled: boolean;
+  shareHint: string;
+  description: string;
+  onApplyMb: (nextMb: number) => void;
+}
+
+function SubLimitCard({
+  id,
+  testIdPrefix,
+  label,
+  accentTextClass,
+  valueMb,
+  maxMb,
+  usedText,
+  percent,
+  level,
+  autoScaled,
+  shareHint,
+  description,
+  onApplyMb,
+}: SubLimitInputProps) {
+  const [unit, setUnit] = useState<MemorySizeUnit>(valueMb >= 1024 ? 'GB' : 'MB');
+  const [draft, setDraft] = useState<string>(() =>
+    String(convertFromMb(valueMb, valueMb >= 1024 ? 'GB' : 'MB')),
+  );
+
+  useEffect(() => {
+    const preferredUnit: MemorySizeUnit = autoScaled
+      ? valueMb >= 1024
+        ? 'GB'
+        : 'MB'
+      : unit;
+    if (autoScaled) {
+      setUnit(preferredUnit);
+    }
+    setDraft(String(convertFromMb(valueMb, preferredUnit)));
+  }, [valueMb, autoScaled, unit]);
+
+  const barColor =
+    level === 'over' ? 'bg-rose-500' : level === 'warning' ? 'bg-amber-400' : 'bg-emerald-400';
+
+  function commitValue(nextUnit: MemorySizeUnit = unit) {
+    const parsed = Number(draft.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setDraft(String(convertFromMb(valueMb, nextUnit)));
+      return;
+    }
+    const rawMb = convertToMb(parsed, nextUnit);
+    const clamped = Math.max(1, Math.min(maxMb, rawMb));
+    onApplyMb(clamped);
+    setDraft(String(convertFromMb(clamped, nextUnit)));
+  }
+
+  return (
+    <div className="rounded-xl border border-white/10 bg-slate-900/70 p-3 space-y-2">
+      <div className="flex items-center justify-between gap-2 text-[11px]">
+        <label htmlFor={id} className={`font-semibold ${accentTextClass}`}>
+          {label}
+        </label>
+        <span
+          data-testid={`${testIdPrefix}-value`}
+          className="font-mono text-slate-200 tabular-nums"
+        >
+          {usedText ? `${usedText} / ${formatMemoryMb(valueMb)}` : formatMemoryMb(valueMb)}
+        </span>
+      </div>
+
+      <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
+        <div
+          className={`h-full rounded-full transition-all ${barColor}`}
+          style={{ width: `${Math.max(4, Math.min(100, percent))}%` }}
+        />
+      </div>
+
+      {autoScaled ? (
+        <div className="flex items-center justify-between rounded-lg border border-white/8 bg-slate-950/60 px-2.5 py-1.5 text-[11px]">
+          <span className="text-slate-400">Авто-скалиране ({shareHint})</span>
+          <span className="font-mono font-semibold text-white">{formatMemoryMb(valueMb)}</span>
+        </div>
+      ) : (
+        <div className="flex items-center gap-1.5">
+          <input
+            id={id}
+            data-testid={`${testIdPrefix}-input`}
+            type="number"
+            min={unit === 'GB' ? 0.01 : 1}
+            step={unit === 'GB' ? 0.5 : 10}
+            value={draft}
+            onChange={(e) => setDraft(e.target.value)}
+            onBlur={() => commitValue()}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                commitValue();
+              }
+            }}
+            className="h-8 w-full min-w-0 rounded-lg border border-white/15 bg-slate-950 px-2.5 font-mono text-xs text-white focus:border-violet-400 focus:outline-none"
+          />
+          <div className="inline-flex shrink-0 overflow-hidden rounded-lg border border-white/12 bg-slate-950">
+            {(['MB', 'GB'] as const).map((u) => (
+              <button
+                key={u}
+                type="button"
+                data-testid={`${testIdPrefix}-unit-${u.toLowerCase()}`}
+                onClick={() => {
+                  setUnit(u);
+                  setDraft(String(convertFromMb(valueMb, u)));
+                }}
+                className={`px-2 py-1 text-[10px] font-bold transition ${
+                  unit === u
+                    ? 'bg-violet-500/30 text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {u}
+              </button>
+            ))}
+          </div>
+          <button
+            type="button"
+            data-testid={`${testIdPrefix}-apply`}
+            onClick={() => commitValue()}
+            aria-label={`Приложи лимит за ${label}`}
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-violet-400/40 bg-violet-500/20 text-violet-100 hover:bg-violet-500/30"
+          >
+            <Check className="h-3.5 w-3.5" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      <p className="text-[10px] text-slate-400">{description}</p>
+    </div>
+  );
+}
+
 export function ResourceGuardPanel({
   snapshot,
   diaryState,
@@ -57,11 +211,35 @@ export function ResourceGuardPanel({
   const [diskLoading, setDiskLoading] = useState(false);
   const [enforcingLimit, setEnforcingLimit] = useState(false);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [ramValidationHint, setRamValidationHint] = useState<string | null>(null);
+  const [storageValidationHint, setStorageValidationHint] = useState<string | null>(null);
 
   const effectiveLimits = useMemo<SiteLimitsConfig>(
     () => resolveSiteLimitsConfig(siteLimitsConfig ?? snapshot.siteLimits, snapshot.settings),
     [siteLimitsConfig, snapshot.siteLimits, snapshot.settings],
   );
+
+  const ramUnit: MemorySizeUnit =
+    effectiveLimits.ramInputUnit ?? (effectiveLimits.maxSiteRamMb >= 1024 ? 'GB' : 'MB');
+  const storageUnit: MemorySizeUnit =
+    effectiveLimits.storageInputUnit ?? (effectiveLimits.maxTotalStorageMb >= 1024 ? 'GB' : 'MB');
+  const autoScaleSubLimits = effectiveLimits.autoScaleSubLimits !== false;
+  const ramSoftWarningPercent = effectiveLimits.ramSoftWarningPercent ?? 80;
+
+  const [ramDraft, setRamDraft] = useState<string>(() =>
+    String(convertFromMb(effectiveLimits.maxSiteRamMb, ramUnit)),
+  );
+  const [storageDraft, setStorageDraft] = useState<string>(() =>
+    String(convertFromMb(effectiveLimits.maxTotalStorageMb, storageUnit)),
+  );
+
+  useEffect(() => {
+    setRamDraft(String(convertFromMb(effectiveLimits.maxSiteRamMb, ramUnit)));
+  }, [effectiveLimits.maxSiteRamMb, ramUnit]);
+
+  useEffect(() => {
+    setStorageDraft(String(convertFromMb(effectiveLimits.maxTotalStorageMb, storageUnit)));
+  }, [effectiveLimits.maxTotalStorageMb, storageUnit]);
 
   const refreshDiskStats = useCallback(async () => {
     setDiskLoading(true);
@@ -90,6 +268,80 @@ export function ResourceGuardPanel({
       void onSaveSiteLimitsConfig(next);
     }
   }
+
+  function handleCommitRamInput(unitOverride?: MemorySizeUnit) {
+    const activeUnit = unitOverride ?? ramUnit;
+    const parsed = Number(ramDraft.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setRamValidationHint('Въведи положително число (напр. 512 MB или 4 GB).');
+      setRamDraft(String(convertFromMb(effectiveLimits.maxSiteRamMb, activeUnit)));
+      return;
+    }
+    const rawMb = convertToMb(parsed, activeUnit);
+    if (rawMb < MIN_SITE_RAM_MB) {
+      setRamValidationHint(`Минимумът за RAM е ${MIN_SITE_RAM_MB} MB — стойността е приравнена.`);
+    } else if (rawMb > MAX_SITE_RAM_MB) {
+      setRamValidationHint(
+        `Максимумът за RAM е ${formatMemoryMb(MAX_SITE_RAM_MB, 'GB')} — стойността е приравнена.`,
+      );
+    } else {
+      setRamValidationHint(null);
+    }
+    const clampedMb = Math.max(MIN_SITE_RAM_MB, Math.min(MAX_SITE_RAM_MB, rawMb));
+    applySiteLimitsPatch({
+      maxSiteRamMb: clampedMb,
+      ramInputUnit: activeUnit,
+    });
+    setRamDraft(String(convertFromMb(clampedMb, activeUnit)));
+  }
+
+  function handleSwitchRamUnit(nextUnit: MemorySizeUnit) {
+    setRamValidationHint(null);
+    applySiteLimitsPatch({ ramInputUnit: nextUnit });
+    setRamDraft(String(convertFromMb(effectiveLimits.maxSiteRamMb, nextUnit)));
+  }
+
+  function handleCommitStorageInput(unitOverride?: MemorySizeUnit) {
+    const activeUnit = unitOverride ?? storageUnit;
+    const parsed = Number(storageDraft.replace(',', '.'));
+    if (!Number.isFinite(parsed) || parsed <= 0) {
+      setStorageValidationHint('Въведи положително число (напр. 500 MB или 10 GB).');
+      setStorageDraft(String(convertFromMb(effectiveLimits.maxTotalStorageMb, activeUnit)));
+      return;
+    }
+    const rawMb = convertToMb(parsed, activeUnit);
+    if (rawMb < MIN_TOTAL_STORAGE_MB) {
+      setStorageValidationHint(
+        `Минимумът за файлове е ${MIN_TOTAL_STORAGE_MB} MB — стойността е приравнена.`,
+      );
+    } else if (rawMb > MAX_TOTAL_STORAGE_MB) {
+      setStorageValidationHint(
+        `Максимумът е ${formatMemoryMb(MAX_TOTAL_STORAGE_MB, 'GB')} — стойността е приравнена.`,
+      );
+    } else {
+      setStorageValidationHint(null);
+    }
+    const clampedMb = Math.max(MIN_TOTAL_STORAGE_MB, Math.min(MAX_TOTAL_STORAGE_MB, rawMb));
+    applySiteLimitsPatch({
+      maxTotalStorageMb: clampedMb,
+      storageInputUnit: activeUnit,
+      ...(autoScaleSubLimits ? { autoScaleSubLimits: true } : {}),
+    });
+    setStorageDraft(String(convertFromMb(clampedMb, activeUnit)));
+  }
+
+  function handleSwitchStorageUnit(nextUnit: MemorySizeUnit) {
+    setStorageValidationHint(null);
+    applySiteLimitsPatch({ storageInputUnit: nextUnit });
+    setStorageDraft(String(convertFromMb(effectiveLimits.maxTotalStorageMb, nextUnit)));
+  }
+
+  const browserQuotaMb =
+    diskReport?.browserQuotaBytes && diskReport.browserQuotaBytes > 0
+      ? Math.round(diskReport.browserQuotaBytes / (1024 * 1024))
+      : null;
+  const exceedsBrowserQuota =
+    browserQuotaMb !== null && effectiveLimits.maxTotalStorageMb > browserQuotaMb;
 
   const barPct = Math.max(4, Math.min(100, snapshot.ramPercentOfLimit));
   const barColorClass =
@@ -136,7 +388,7 @@ export function ResourceGuardPanel({
         setActionFeedback(`⚠️ ${res.reason}`);
       } else {
         setActionFeedback(
-          `✅ Всички файлове са в рамките на зададения лимит (${storageLimitsReport ? `${storageLimitsReport.total.usedMb.toFixed(2)} / ${effectiveLimits.maxTotalStorageMb} MB` : 'ОК'}).`,
+          `✅ Всички файлове са в рамките на зададения лимит (${storageLimitsReport ? `${formatBytesCompact(storageLimitsReport.total.usedBytes)} / ${formatMemoryMb(effectiveLimits.maxTotalStorageMb, storageUnit)}` : 'ОК'}).`,
         );
       }
     } finally {
@@ -165,7 +417,7 @@ export function ResourceGuardPanel({
             </h2>
           </div>
           <p className="text-xs text-slate-400">
-            Пълен контрол над оперативната памет (RAM 128–2048 MB), дисковия обем на файловете с информация (database.json + IndexedDB знания и снимки) и фоновото обучение.
+            Свободно ръчно задаване на RAM (от 64 MB до 32 GB) и дисков обем за файлове в MB или GB (вкл. 10 GB, 20 GB, 50 GB+), с автоматично или ръчно разпределение на под-лимитите.
           </p>
         </div>
 
@@ -193,11 +445,12 @@ export function ResourceGuardPanel({
               <span>RAM памет</span>
             </span>
             <span className="font-mono text-[11px] tabular-nums text-slate-400">
-              {snapshot.ramPercentOfLimit}% (праг {effectiveLimits.ramSoftWarningPercent}%)
+              {snapshot.ramPercentOfLimit}% (праг {ramSoftWarningPercent}%)
             </span>
           </div>
           <div className="font-mono text-lg font-bold tabular-nums text-white">
-            {Math.round(snapshot.ramUsedMb)} / {effectiveLimits.maxSiteRamMb} MB
+            {formatMemoryMb(Math.round(snapshot.ramUsedMb), 'MB')} /{' '}
+            {formatMemoryMb(effectiveLimits.maxSiteRamMb, ramUnit)}
           </div>
           <div className="relative h-2 w-full overflow-hidden rounded-full bg-slate-800">
             <div
@@ -207,7 +460,7 @@ export function ResourceGuardPanel({
           </div>
           {snapshot.ramSoftWarningActive ? (
             <p className="text-[10px] leading-snug font-medium text-amber-300">
-              ⚠️ Мек RAM праг ({effectiveLimits.ramSoftWarningPercent}%) активен — кешовете се чистят автоматично.
+              ⚠️ Мек RAM праг ({ramSoftWarningPercent}%) активен — кешовете се чистят автоматично.
             </p>
           ) : snapshot.ramEstimateNote ? (
             <p className="text-[10px] leading-snug text-amber-200/80">
@@ -216,7 +469,7 @@ export function ResourceGuardPanel({
           ) : (
             snapshot.jsHeapLimitMb && (
               <p className="text-[10px] text-slate-400">
-                Браузърен heap таван: {snapshot.jsHeapLimitMb} MB
+                Браузърен heap таван: {formatMemoryMb(snapshot.jsHeapLimitMb)}
               </p>
             )
           )}
@@ -259,7 +512,7 @@ export function ResourceGuardPanel({
               <span>database.json</span>
             </span>
             <span className="font-mono text-[11px] tabular-nums text-slate-400">
-              таван {effectiveLimits.maxDatabaseJsonMb} MB
+              таван {formatMemoryMb(effectiveLimits.maxDatabaseJsonMb)}
             </span>
           </div>
           <div className="font-mono text-lg font-bold tabular-nums text-white">
@@ -269,7 +522,9 @@ export function ResourceGuardPanel({
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
               <div
                 className={`h-full rounded-full transition-all ${bucketBarColor(storageLimitsReport.databaseJson.level)}`}
-                style={{ width: `${Math.max(4, Math.min(100, storageLimitsReport.databaseJson.percent))}%` }}
+                style={{
+                  width: `${Math.max(4, Math.min(100, storageLimitsReport.databaseJson.percent))}%`,
+                }}
               />
             </div>
           )}
@@ -291,14 +546,16 @@ export function ResourceGuardPanel({
           </div>
           <div className="font-mono text-lg font-bold tabular-nums text-white">
             {storageLimitsReport
-              ? `${storageLimitsReport.total.usedMb.toFixed(2)} / ${effectiveLimits.maxTotalStorageMb} MB`
+              ? `${formatBytesCompact(storageLimitsReport.total.usedBytes)} / ${formatMemoryMb(effectiveLimits.maxTotalStorageMb, storageUnit)}`
               : '…'}
           </div>
           {storageLimitsReport && (
             <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
               <div
                 className={`h-full rounded-full transition-all ${bucketBarColor(storageLimitsReport.total.level)}`}
-                style={{ width: `${Math.max(4, Math.min(100, storageLimitsReport.total.percent))}%` }}
+                style={{
+                  width: `${Math.max(4, Math.min(100, storageLimitsReport.total.percent))}%`,
+                }}
               />
             </div>
           )}
@@ -322,9 +579,9 @@ export function ResourceGuardPanel({
         </div>
       )}
 
-      {/* Part 1A: RAM Limit Controls + Background Mode */}
+      {/* Part 1A: Free Manual RAM Limit + Background Mode */}
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {/* RAM limit selector + slider + soft warning */}
+        {/* RAM limit free input + unit switcher + quick presets */}
         <div className="rounded-2xl border border-white/10 bg-slate-950/60 p-4 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <h3 className="text-xs font-semibold text-white">
@@ -332,13 +589,74 @@ export function ResourceGuardPanel({
             </h3>
             <span
               data-testid="active-ram-limit-value"
-              className="font-mono text-xs font-bold text-sky-200"
+              className="font-mono text-xs font-bold text-sky-200 tabular-nums"
             >
-              {effectiveLimits.maxSiteRamMb} MB
+              {formatMemoryMb(effectiveLimits.maxSiteRamMb, ramUnit)} ({effectiveLimits.maxSiteRamMb} MB)
             </span>
           </div>
 
-          <div className="flex flex-wrap gap-1.5" role="group" aria-label="RAM лимит">
+          {/* Free manual numeric input + MB/GB switcher */}
+          <div className="space-y-1.5">
+            <label htmlFor="site-ram-limit-input" className="text-[11px] text-slate-400">
+              Свободно ръчно въвеждане (от {MIN_SITE_RAM_MB} MB до {formatMemoryMb(MAX_SITE_RAM_MB, 'GB')})
+            </label>
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                id="site-ram-limit-input"
+                data-testid="site-ram-limit-input"
+                type="number"
+                min={ramUnit === 'GB' ? 0.06 : MIN_SITE_RAM_MB}
+                max={ramUnit === 'GB' ? MAX_SITE_RAM_MB / 1024 : MAX_SITE_RAM_MB}
+                step={ramUnit === 'GB' ? 0.5 : 64}
+                value={ramDraft}
+                onChange={(e) => setRamDraft(e.target.value)}
+                onBlur={() => handleCommitRamInput()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    handleCommitRamInput();
+                  }
+                }}
+                className="h-9 w-36 rounded-xl border border-white/15 bg-slate-900 px-3 font-mono text-sm font-semibold text-white focus:border-sky-400 focus:outline-none"
+              />
+              <div
+                className="inline-flex overflow-hidden rounded-xl border border-white/15 bg-slate-900"
+                role="group"
+                aria-label="Мерна единица за RAM"
+              >
+                {(['MB', 'GB'] as const).map((unit) => (
+                  <button
+                    key={unit}
+                    type="button"
+                    data-testid={`ram-unit-btn-${unit.toLowerCase()}`}
+                    aria-pressed={ramUnit === unit}
+                    onClick={() => handleSwitchRamUnit(unit)}
+                    className={`h-9 px-3 text-xs font-bold transition ${
+                      ramUnit === unit
+                        ? 'bg-sky-500/25 text-white'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {unit}
+                  </button>
+                ))}
+              </div>
+              <button
+                type="button"
+                data-testid="ram-limit-apply-btn"
+                onClick={() => handleCommitRamInput()}
+                className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-sky-400/45 bg-sky-500/20 px-3 text-xs font-semibold text-sky-100 transition hover:bg-sky-500/30"
+              >
+                <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Задай</span>
+              </button>
+            </div>
+            {ramValidationHint && (
+              <p className="text-[11px] text-amber-300">{ramValidationHint}</p>
+            )}
+          </div>
+
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="Бързи стойности за RAM">
             {SITE_RAM_PRESETS_MB.map((presetMb) => {
               const active = effectiveLimits.maxSiteRamMb === presetMb;
               return (
@@ -347,35 +665,23 @@ export function ResourceGuardPanel({
                   type="button"
                   data-testid={`ram-limit-btn-${presetMb}`}
                   aria-pressed={active}
-                  onClick={() => applySiteLimitsPatch({ maxSiteRamMb: presetMb })}
+                  onClick={() => {
+                    setRamValidationHint(null);
+                    applySiteLimitsPatch({
+                      maxSiteRamMb: presetMb,
+                      ramInputUnit: presetMb >= 1024 ? 'GB' : 'MB',
+                    });
+                  }}
                   className={`rounded-xl border px-2.5 py-1.5 font-mono text-[11px] font-semibold transition ${
                     active
                       ? 'border-sky-400/55 bg-sky-500/20 text-white'
                       : 'border-white/10 bg-slate-900 text-slate-300 hover:border-white/25 hover:text-white'
                   }`}
                 >
-                  {presetMb} MB
+                  {formatMemoryMb(presetMb)}
                 </button>
               );
             })}
-          </div>
-
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <label htmlFor="site-ram-limit-slider">Плъзгач RAM лимит (128 – 2048 MB)</label>
-              <span className="font-mono text-slate-200">{effectiveLimits.maxSiteRamMb} MB</span>
-            </div>
-            <input
-              id="site-ram-limit-slider"
-              data-testid="site-ram-limit-slider"
-              type="range"
-              min={128}
-              max={2048}
-              step={64}
-              value={effectiveLimits.maxSiteRamMb}
-              onChange={(e) => applySiteLimitsPatch({ maxSiteRamMb: Number(e.target.value) })}
-              className="w-full accent-sky-400"
-            />
           </div>
 
           <div className="space-y-1 border-t border-white/8 pt-2.5">
@@ -384,8 +690,11 @@ export function ResourceGuardPanel({
                 Мек праг за освобождаване на кеш &amp; забавяне
               </label>
               <span className="font-mono text-amber-200">
-                {effectiveLimits.ramSoftWarningPercent}% (
-                {Math.round((effectiveLimits.maxSiteRamMb * effectiveLimits.ramSoftWarningPercent) / 100)} MB)
+                {ramSoftWarningPercent}% (
+                {formatMemoryMb(
+                  Math.round((effectiveLimits.maxSiteRamMb * ramSoftWarningPercent) / 100),
+                )}
+                )
               </span>
             </div>
             <input
@@ -395,7 +704,7 @@ export function ResourceGuardPanel({
               min={50}
               max={95}
               step={5}
-              value={effectiveLimits.ramSoftWarningPercent}
+              value={ramSoftWarningPercent}
               onChange={(e) =>
                 applySiteLimitsPatch({ ramSoftWarningPercent: Number(e.target.value) })
               }
@@ -461,7 +770,7 @@ export function ResourceGuardPanel({
         </div>
       </div>
 
-      {/* Part 1B: File Storage Volume Limits (database.json + IndexedDB Knowledge + Images) */}
+      {/* Part 1B: Free Manual File Storage Volume Limits (MB / GB including 10 GB+) */}
       <div
         data-testid="file-storage-limits-section"
         className="rounded-2xl border border-violet-400/20 bg-slate-950/65 p-4 space-y-4"
@@ -470,23 +779,100 @@ export function ResourceGuardPanel({
           <div className="flex items-center gap-2">
             <Sliders className="h-4 w-4 text-violet-300" aria-hidden="true" />
             <h3 className="text-xs font-bold text-white">
-              2. Лимит на дисковата памет за файловете с информация
+              2. Лимит на дисковата памет за файловете с информация (MB / GB)
             </h3>
           </div>
           <span
             data-testid="active-total-storage-limit-value"
-            className="font-mono text-xs font-bold text-violet-200"
+            className="font-mono text-xs font-bold text-violet-200 tabular-nums"
           >
-            Общ таван: {effectiveLimits.maxTotalStorageMb} MB
+            Общ таван: {formatMemoryMb(effectiveLimits.maxTotalStorageMb, storageUnit)} (
+            {effectiveLimits.maxTotalStorageMb.toLocaleString('bg-BG')} MB)
           </span>
         </div>
 
-        {/* Total storage presets + slider */}
-        <div className="space-y-2">
+        {/* Free numeric input + MB/GB switcher + quick GB presets */}
+        <div className="space-y-2.5">
+          <div className="flex flex-wrap items-end justify-between gap-3">
+            <div className="space-y-1.5">
+              <label htmlFor="total-storage-input" className="text-[11px] text-slate-400">
+                Свободно въвеждане (мин. {MIN_TOTAL_STORAGE_MB} MB — спокойно поддържа 10 GB, 20 GB, 50 GB+)
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  id="total-storage-input"
+                  data-testid="total-storage-input"
+                  type="number"
+                  min={storageUnit === 'GB' ? 0.01 : MIN_TOTAL_STORAGE_MB}
+                  max={storageUnit === 'GB' ? MAX_TOTAL_STORAGE_MB / 1024 : MAX_TOTAL_STORAGE_MB}
+                  step={storageUnit === 'GB' ? 1 : 50}
+                  value={storageDraft}
+                  onChange={(e) => setStorageDraft(e.target.value)}
+                  onBlur={() => handleCommitStorageInput()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleCommitStorageInput();
+                    }
+                  }}
+                  className="h-9 w-36 rounded-xl border border-white/15 bg-slate-900 px-3 font-mono text-sm font-semibold text-white focus:border-violet-400 focus:outline-none"
+                />
+                <div
+                  className="inline-flex overflow-hidden rounded-xl border border-white/15 bg-slate-900"
+                  role="group"
+                  aria-label="Мерна единица за файлове"
+                >
+                  {(['MB', 'GB'] as const).map((unit) => (
+                    <button
+                      key={unit}
+                      type="button"
+                      data-testid={`storage-unit-btn-${unit.toLowerCase()}`}
+                      aria-pressed={storageUnit === unit}
+                      onClick={() => handleSwitchStorageUnit(unit)}
+                      className={`h-9 px-3 text-xs font-bold transition ${
+                        storageUnit === unit
+                          ? 'bg-violet-500/30 text-white'
+                          : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      {unit}
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  data-testid="storage-limit-apply-btn"
+                  onClick={() => handleCommitStorageInput()}
+                  className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-violet-400/50 bg-violet-500/20 px-3 text-xs font-semibold text-violet-100 transition hover:bg-violet-500/30"
+                >
+                  <Check className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Задай</span>
+                </button>
+              </div>
+            </div>
+
+            {browserQuotaMb !== null && (
+              <div className="rounded-xl border border-white/10 bg-slate-900/70 px-3 py-1.5 text-[11px] text-slate-300">
+                Свободна квота от браузъра:{' '}
+                <strong className="font-mono text-white">{formatMemoryMb(browserQuotaMb)}</strong>
+              </div>
+            )}
+          </div>
+
+          {storageValidationHint && (
+            <p className="text-[11px] text-amber-300">{storageValidationHint}</p>
+          )}
+          {exceedsBrowserQuota && browserQuotaMb !== null && (
+            <p className="text-[11px] text-amber-200/90">
+              ℹ️ Зададеният таван ({formatMemoryMb(effectiveLimits.maxTotalStorageMb, storageUnit)}) надхвърля текущата браузърна квота ({formatMemoryMb(browserQuotaMb)}) — браузърът автоматично ще използва наличното дисково пространство.
+            </p>
+          )}
+
+          {/* Quick Presets (MB & GB including 10 GB / 20 GB / 50 GB) */}
           <div
             className="flex flex-wrap gap-1.5"
             role="group"
-            aria-label="Общ файлов лимит в MB"
+            aria-label="Бързи стойности за общ файлов лимит"
           >
             {SITE_STORAGE_PRESETS_MB.map((presetMb) => {
               const active = effectiveLimits.maxTotalStorageMb === presetMb;
@@ -497,17 +883,11 @@ export function ResourceGuardPanel({
                   data-testid={`storage-limit-btn-${presetMb}`}
                   aria-pressed={active}
                   onClick={() => {
-                    const nextKnowledge = Math.min(
-                      effectiveLimits.maxKnowledgeDbMb,
-                      presetMb,
-                    );
-                    const nextImages = Math.min(effectiveLimits.maxImagesVaultMb, presetMb);
-                    const nextDb = Math.min(effectiveLimits.maxDatabaseJsonMb, presetMb);
+                    setStorageValidationHint(null);
                     applySiteLimitsPatch({
                       maxTotalStorageMb: presetMb,
-                      maxKnowledgeDbMb: nextKnowledge,
-                      maxImagesVaultMb: nextImages,
-                      maxDatabaseJsonMb: nextDb,
+                      storageInputUnit: presetMb >= 1024 ? 'GB' : 'MB',
+                      ...(autoScaleSubLimits ? { autoScaleSubLimits: true } : {}),
                     });
                   }}
                   className={`rounded-xl border px-2.5 py-1.5 font-mono text-[11px] font-semibold transition ${
@@ -516,156 +896,112 @@ export function ResourceGuardPanel({
                       : 'border-white/10 bg-slate-900 text-slate-300 hover:border-white/25 hover:text-white'
                   }`}
                 >
-                  {presetMb} MB
+                  {formatMemoryMb(presetMb)}
                 </button>
               );
             })}
           </div>
 
-          <div className="space-y-1">
-            <div className="flex items-center justify-between text-[11px] text-slate-400">
-              <label htmlFor="total-storage-slider">
-                Плъзгач общ обем (database.json + IndexedDB знания + снимки: 10 – 1024 MB)
-              </label>
-              <span className="font-mono text-slate-200">{effectiveLimits.maxTotalStorageMb} MB</span>
-            </div>
-            <input
-              id="total-storage-slider"
-              data-testid="total-storage-slider"
-              type="range"
-              min={10}
-              max={1024}
-              step={10}
-              value={effectiveLimits.maxTotalStorageMb}
-              onChange={(e) => {
-                const nextTotal = Number(e.target.value);
-                applySiteLimitsPatch({
-                  maxTotalStorageMb: nextTotal,
-                  maxKnowledgeDbMb: Math.min(effectiveLimits.maxKnowledgeDbMb, nextTotal),
-                  maxImagesVaultMb: Math.min(effectiveLimits.maxImagesVaultMb, nextTotal),
-                  maxDatabaseJsonMb: Math.min(effectiveLimits.maxDatabaseJsonMb, nextTotal),
-                });
-              }}
-              className="w-full accent-violet-400"
-            />
-          </div>
+          {/* Auto-scale sub-limits toggle */}
+          <label className="flex cursor-pointer items-center justify-between gap-3 rounded-xl border border-white/10 bg-slate-900/75 px-3 py-2 text-xs text-slate-100 select-none">
+            <span className="flex items-center gap-2.5">
+              <input
+                type="checkbox"
+                data-testid="auto-scale-sublimits-toggle"
+                checked={autoScaleSubLimits}
+                onChange={(e) =>
+                  applySiteLimitsPatch({ autoScaleSubLimits: e.target.checked })
+                }
+                className="h-4 w-4 rounded border-white/25 bg-slate-900 accent-violet-500"
+              />
+              <span>
+                <strong className="font-semibold text-white">
+                  Автоматично разпределяй под-лимитите
+                </strong>{' '}
+                <span className="text-slate-400">
+                  (80% Знания · 18% Снимки · 2% database.json — препоръчано при 10 GB+)
+                </span>
+              </span>
+            </span>
+            <span
+              className={`shrink-0 rounded-md border px-2 py-0.5 text-[10px] font-semibold ${
+                autoScaleSubLimits
+                  ? 'border-violet-400/40 bg-violet-500/15 text-violet-200'
+                  : 'border-amber-400/40 bg-amber-500/15 text-amber-200'
+              }`}
+            >
+              {autoScaleSubLimits ? 'Авто' : 'Ръчно'}
+            </span>
+          </label>
         </div>
 
         {/* Sub-limits + Live Breakdown Bars */}
         <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
-          {/* Knowledge DB sub-limit */}
-          <div className="rounded-xl border border-white/10 bg-slate-900/70 p-3 space-y-2">
-            <div className="flex items-center justify-between text-[11px]">
-              <label htmlFor="knowledge-limit-slider" className="font-semibold text-sky-200">
-                IndexedDB Знания
-              </label>
-              <span className="font-mono text-slate-200">
-                {storageLimitsReport
-                  ? `${storageLimitsReport.knowledgeDb.usedMb.toFixed(2)} / ${effectiveLimits.maxKnowledgeDbMb} MB`
-                  : `${effectiveLimits.maxKnowledgeDbMb} MB`}
-              </span>
-            </div>
-            {storageLimitsReport && (
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className={`h-full rounded-full transition-all ${bucketBarColor(storageLimitsReport.knowledgeDb.level)}`}
-                  style={{
-                    width: `${Math.max(4, Math.min(100, storageLimitsReport.knowledgeDb.percent))}%`,
-                  }}
-                />
-              </div>
-            )}
-            <input
-              id="knowledge-limit-slider"
-              data-testid="knowledge-limit-slider"
-              type="range"
-              min={2}
-              max={effectiveLimits.maxTotalStorageMb}
-              step={2}
-              value={effectiveLimits.maxKnowledgeDbMb}
-              onChange={(e) => applySiteLimitsPatch({ maxKnowledgeDbMb: Number(e.target.value) })}
-              className="w-full accent-sky-400"
-            />
-            <p className="text-[10px] text-slate-400">
-              YouTube, Reddit, Stack Exchange и научни статии (само в IndexedDB)
-            </p>
-          </div>
+          <SubLimitCard
+            id="knowledge-limit-input"
+            testIdPrefix="knowledge-sublimit"
+            label="IndexedDB Знания"
+            accentTextClass="text-sky-200"
+            valueMb={effectiveLimits.maxKnowledgeDbMb}
+            maxMb={effectiveLimits.maxTotalStorageMb}
+            usedText={
+              storageLimitsReport
+                ? formatBytesCompact(storageLimitsReport.knowledgeDb.usedBytes)
+                : null
+            }
+            percent={storageLimitsReport?.knowledgeDb.percent ?? 4}
+            level={storageLimitsReport?.knowledgeDb.level ?? 'good'}
+            autoScaled={autoScaleSubLimits}
+            shareHint="80%"
+            description="YouTube, Reddit, Stack Exchange и научни статии (само в IndexedDB)"
+            onApplyMb={(nextMb) =>
+              applySiteLimitsPatch({ autoScaleSubLimits: false, maxKnowledgeDbMb: nextMb })
+            }
+          />
 
-          {/* Images Vault sub-limit */}
-          <div className="rounded-xl border border-white/10 bg-slate-900/70 p-3 space-y-2">
-            <div className="flex items-center justify-between text-[11px]">
-              <label htmlFor="images-limit-slider" className="font-semibold text-emerald-200">
-                IndexedDB Снимки
-              </label>
-              <span className="font-mono text-slate-200">
-                {storageLimitsReport
-                  ? `${storageLimitsReport.imagesVault.usedMb.toFixed(2)} / ${effectiveLimits.maxImagesVaultMb} MB`
-                  : `${effectiveLimits.maxImagesVaultMb} MB`}
-              </span>
-            </div>
-            {storageLimitsReport && (
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className={`h-full rounded-full transition-all ${bucketBarColor(storageLimitsReport.imagesVault.level)}`}
-                  style={{
-                    width: `${Math.max(4, Math.min(100, storageLimitsReport.imagesVault.percent))}%`,
-                  }}
-                />
-              </div>
-            )}
-            <input
-              id="images-limit-slider"
-              data-testid="images-limit-slider"
-              type="range"
-              min={2}
-              max={effectiveLimits.maxTotalStorageMb}
-              step={1}
-              value={effectiveLimits.maxImagesVaultMb}
-              onChange={(e) => applySiteLimitsPatch({ maxImagesVaultMb: Number(e.target.value) })}
-              className="w-full accent-emerald-400"
-            />
-            <p className="text-[10px] text-slate-400">
-              Снимки от галерията и чата (компресирани, никога в database.json)
-            </p>
-          </div>
+          <SubLimitCard
+            id="images-limit-input"
+            testIdPrefix="images-sublimit"
+            label="IndexedDB Снимки"
+            accentTextClass="text-emerald-200"
+            valueMb={effectiveLimits.maxImagesVaultMb}
+            maxMb={effectiveLimits.maxTotalStorageMb}
+            usedText={
+              storageLimitsReport
+                ? formatBytesCompact(storageLimitsReport.imagesVault.usedBytes)
+                : null
+            }
+            percent={storageLimitsReport?.imagesVault.percent ?? 4}
+            level={storageLimitsReport?.imagesVault.level ?? 'good'}
+            autoScaled={autoScaleSubLimits}
+            shareHint="18%"
+            description="Снимки от галерията и чата (компресирани, никога в database.json)"
+            onApplyMb={(nextMb) =>
+              applySiteLimitsPatch({ autoScaleSubLimits: false, maxImagesVaultMb: nextMb })
+            }
+          />
 
-          {/* database.json warning ceiling */}
-          <div className="rounded-xl border border-white/10 bg-slate-900/70 p-3 space-y-2">
-            <div className="flex items-center justify-between text-[11px]">
-              <label htmlFor="dbjson-limit-slider" className="font-semibold text-violet-200">
-                database.json таван
-              </label>
-              <span className="font-mono text-slate-200">
-                {storageLimitsReport
-                  ? `${storageLimitsReport.databaseJson.usedMb.toFixed(2)} / ${effectiveLimits.maxDatabaseJsonMb} MB`
-                  : `${effectiveLimits.maxDatabaseJsonMb} MB`}
-              </span>
-            </div>
-            {storageLimitsReport && (
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-800">
-                <div
-                  className={`h-full rounded-full transition-all ${bucketBarColor(storageLimitsReport.databaseJson.level)}`}
-                  style={{
-                    width: `${Math.max(4, Math.min(100, storageLimitsReport.databaseJson.percent))}%`,
-                  }}
-                />
-              </div>
-            )}
-            <input
-              id="dbjson-limit-slider"
-              data-testid="dbjson-limit-slider"
-              type="range"
-              min={1}
-              max={Math.min(100, effectiveLimits.maxTotalStorageMb)}
-              step={1}
-              value={effectiveLimits.maxDatabaseJsonMb}
-              onChange={(e) => applySiteLimitsPatch({ maxDatabaseJsonMb: Number(e.target.value) })}
-              className="w-full accent-violet-400"
-            />
-            <p className="text-[10px] text-slate-400">
-              Предупредителен таван за бързо отваряне на файла
-            </p>
-          </div>
+          <SubLimitCard
+            id="dbjson-limit-input"
+            testIdPrefix="dbjson-sublimit"
+            label="database.json таван"
+            accentTextClass="text-violet-200"
+            valueMb={effectiveLimits.maxDatabaseJsonMb}
+            maxMb={effectiveLimits.maxTotalStorageMb}
+            usedText={
+              storageLimitsReport
+                ? formatBytesCompact(storageLimitsReport.databaseJson.usedBytes)
+                : null
+            }
+            percent={storageLimitsReport?.databaseJson.percent ?? 4}
+            level={storageLimitsReport?.databaseJson.level ?? 'good'}
+            autoScaled={autoScaleSubLimits}
+            shareHint="2%"
+            description="Предупредителен праг за бързо отваряне на файла"
+            onApplyMb={(nextMb) =>
+              applySiteLimitsPatch({ autoScaleSubLimits: false, maxDatabaseJsonMb: nextMb })
+            }
+          />
         </div>
 
         {/* Policy on storage full + 1-click enforce button */}
