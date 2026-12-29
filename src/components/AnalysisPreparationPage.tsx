@@ -5,6 +5,7 @@ import type {
   DecisionLogEntry,
   DiaryState,
   HevyWorkout,
+  IllnessEpisode,
   NutritionGoal,
   PersonalCodexRule,
   PersonalWinEntry,
@@ -48,6 +49,7 @@ import { WeeklySetsAndPrsPanel } from './analysis/WeeklySetsAndPrsPanel';
 import { SleepArchitectureCard } from './coach/SleepArchitectureCard';
 import { WeeklyScorecardPanel } from './coach/WeeklyScorecardPanel';
 import { AdaptiveModuleStack } from './AdaptiveModuleStack';
+import { ExtendedVitalsMonitorCard } from './ExtendedVitalsMonitorCard';
 
 interface AnalysisPreparationPageProps {
   activeSubTab: AnalysisHubSubTab;
@@ -82,6 +84,9 @@ interface AnalysisPreparationPageProps {
   }) => Promise<void>;
   onNavigateLocation: (location: NavLocation) => void;
   onNavigate?: (page: AppPage) => void;
+  illnessEpisodes?: IllnessEpisode[];
+  onUpdateIllnessEpisodes?: (nextEpisodes: IllnessEpisode[]) => Promise<void>;
+  onOpenVitalsTriage?: () => void;
   moduleFocusRequest?: ModuleFocusRequest | null;
   uiAdaptation?: UiAdaptationState;
 }
@@ -122,6 +127,9 @@ export function AnalysisPreparationPage({
   onSaveTargetWeight,
   onSaveNutritionSettings,
   onNavigateLocation,
+  illnessEpisodes = [],
+  onUpdateIllnessEpisodes,
+  onOpenVitalsTriage,
   moduleFocusRequest,
   uiAdaptation,
 }: AnalysisPreparationPageProps) {
@@ -253,6 +261,24 @@ export function AnalysisPreparationPage({
               adaptation={uiAdaptation}
               className="space-y-6"
               items={[
+                {
+                  id: 'extended-vitals-monitor',
+                  node: (
+                    <ExtendedVitalsMonitorCard
+                      dailyLogs={dailyLogs}
+                      hevyWorkouts={hevyWorkouts}
+                      todayKey={todayKey}
+                      illnessEpisodes={illnessEpisodes}
+                      onUpdateIllnessEpisodes={
+                        onUpdateIllnessEpisodes ?? (async () => undefined)
+                      }
+                      onOpenTriage={
+                        onOpenVitalsTriage ??
+                        (() => onNavigateLocation({ page: 'checkin' }))
+                      }
+                    />
+                  ),
+                },
                 {
                   id: 'analysis-hrv-timing',
                   node: (

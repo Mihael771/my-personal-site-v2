@@ -12,10 +12,12 @@ import {
   FileText,
   Flag,
   Link2,
+  Loader2,
   Lock,
   Plus,
   Save,
   Scale,
+  Send,
   ShieldCheck,
   Sparkles,
   Star,
@@ -25,6 +27,8 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AiToneMode,
+  ChatMessage,
   DailyBiometricLog,
   DatingInteractionEffortLevel,
   DatingInteractionInitiator,
@@ -32,6 +36,9 @@ import type {
   DatingProfile,
   DatingProfileInteraction,
   DatingProfileNote,
+  HevyWorkout,
+  LocalBrainRule,
+  WebKnowledgeItem,
 } from '../types/fitness';
 import {
   EFFORT_LEVEL_LABELS,
@@ -49,6 +56,7 @@ import {
 } from '../utils/datingFlags';
 import {
   DEFAULT_GEMINI_APP_URL,
+  askLiveAiCoach,
   appendGeminiSummaryToProfile,
   buildExternalGeminiPacket,
   resolveExternalGeminiTargetUrl,
@@ -56,6 +64,10 @@ import {
   type ExternalGeminiPacketMode,
 } from '../utils/liveAiCoach';
 import { compressImageFile, saveImageToVault } from '../utils/imageVault';
+import { retrieveRelevantRules } from '../utils/localBrain';
+import { resourceGuard } from '../utils/resourceGuard';
+import { decideExecutionPlan } from '../utils/smartRouter';
+import { AiMessageMetaBar } from './AiMessageMetaBar';
 
 export interface DatingAttachedImage {
   imageId: string;
@@ -68,6 +80,12 @@ export interface DatingAttachedImage {
 export interface DatingProfilesPanelProps {
   profiles: DatingProfile[];
   dailyLogs: DailyBiometricLog[];
+  hevyWorkouts?: HevyWorkout[];
+  geminiApiKey?: string;
+  aiToneMode?: AiToneMode;
+  autopilotEnabled?: boolean;
+  localBrainRules?: LocalBrainRule[];
+  webKnowledge?: WebKnowledgeItem[];
   onSaveProfile: (profile: DatingProfile) => Promise<void>;
   onDeleteProfile: (profileId: string) => Promise<void>;
   expandFlagsRadarSeq?: number;
@@ -119,6 +137,12 @@ async function copyTextSafe(text: string): Promise<boolean> {
 export function DatingProfilesPanel({
   profiles,
   dailyLogs,
+  hevyWorkouts = [],
+  geminiApiKey = '',
+  aiToneMode = 'human',
+  autopilotEnabled = true,
+  localBrainRules = [],
+  webKnowledge = [],
   onSaveProfile,
   onDeleteProfile,
   expandFlagsRadarSeq = 0,
@@ -157,12 +181,148 @@ export function DatingProfilesPanel({
   const [packetMode, setPacketMode] = useState<ExternalGeminiPacketMode>('update');
   const [requestSyncSummary, setRequestSyncSummary] = useState(true);
   const [bridgeToast, setBridgeToast] = useState<string | null>(null);
+  const [inlineAiLoading, setInlineAiLoading] = useState(false);
+  const [inlineAiError, setInlineAiError] = useState<string | null>(null);
+  const inlineAiAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      inlineAiAbortRef.current?.abort();
+    };
+  }, []);
 
   // Image attachments (1-4 screenshots/photos, stored locally in IndexedDB)
   const [attachedImages, setAttachedImages] = useState<DatingAttachedImage[]>([]);
   const [imageDragOver, setImageDragOver] = useState(false);
   const [imageUploadError, setImageUploadError] = useState<string | null>(null);
   const imageInputRef = useRef<HTMLInputElement | null>(null);
+
+  async function handleAskInlineProfileAi() {
+    if (!activeProfile || inlineAiLoading) return;
+    const cleanDraft = situationDraft.trim();
+    if (!cleanDraft && attachedImages.length === 0) return;
+    if (!geminiApiKey.trim()) {
+      setInlineAiError(
+        'Въведи Gemini API ключ в „API Ключ / Настройки“ горе или използвай „Отвори в Gemini Pro (0 API)“.',
+      );
+      return;
+    }
+
+    const questionText =
+      cleanDraft || `Анализирай прикачените снимки в контекста на ${activeProfile.name} и предложи естествен следващ ход.`;
+
+    setInlineAiError(null);
+    setInlineAiLoading(true);
+    const controller = new AbortController();
+    inlineAiAbortRef.current = controller;
+
+    try {
+      const importantNotes = (activeProfile.notes ?? [])
+        .filter((n) => n.important)
+        .slice(0, 3)
+        .map((n) => `- [${n.date}] ${n.text}`)
+        .join('\n');
+
+      const profileContext = [
+        `ПРОФИЛ ЗА СОЦИАЛНА ДИНАМИКА: ${activeProfile.name} (Етап: ${activeProfile.stage})`,
+        activeProfile.memoryContext.trim()
+          ? `ПАМЕТ ЗА ${activeProfile.name}:\n${activeProfile.memoryContext.trim().slice(0, 2200)}`
+          : '',
+        importantNotes ? `ВАЖНИ БЕЛЕЖКИ:\n${importantNotes}` : '',
+      ]
+        .filter(Boolean)
+        .join('\n\n');
+
+      const matchedLocalRules = retrieveRelevantRules(
+        questionText,
+        'sexology_love',
+        localBrainRules,
+        8,
+      );
+      const plan = decideExecutionPlan(
+        questionText,
+        attachedImages.length > 0,
+        matchedLocalRules,
+        webKnowledge.filter((w) => w.domain === 'sexology_love').slice(0, 6),
+        resourceGuard.getRouterResourceState(),
+        {
+          explicitDomain: 'sexology_love',
+          autopilotEnabled,
+        },
+      );
+
+      const priorHistory = (activeProfile.aiChatMessages ?? []).slice(-6).map((m) => ({
+        role: m.role,
+        text: m.text,
+      }));
+
+      const result = await askLiveAiCoach({
+        apiKey: geminiApiKey.trim(),
+        mode: 'lover',
+        question: questionText,
+        history: priorHistory,
+        dailyLogs,
+        hevyWorkouts,
+        localBrainRules,
+        webKnowledge: webKnowledge.filter((w) => w.domain === 'sexology_love').slice(0, 6),
+        expertDomain: 'sexology_love',
+        images: attachedImages.map((img) => ({
+          base64: img.base64,
+          mimeType: img.mimeType,
+        })),
+        toneMode: aiToneMode,
+        deepMode: plan.usedDeepMode,
+        preferProModel: plan.preferProModel,
+        extraContextBlock: profileContext,
+        signal: controller.signal,
+      });
+
+      const now = new Date();
+      const hm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const userMsg: ChatMessage = {
+        id: `dp_u_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        role: 'user',
+        text: questionText,
+        timestampHm: hm,
+        createdAt: now.toISOString(),
+      };
+      const aiMsg: ChatMessage = {
+        id: `dp_m_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        role: 'model',
+        text: result.answer,
+        question: questionText,
+        timestampHm: hm,
+        createdAt: now.toISOString(),
+        aiMeta: {
+          usedGemini: true,
+          modelName: result.modelUsed,
+          fallbackUsed: result.fallbackUsed,
+          toneUsed: result.toneUsed,
+          routingTrace: {
+            ...plan.routingTrace,
+            usedLocalRulesCount: result.usedRuleIds?.length ?? matchedLocalRules.length,
+            usedGemini: true,
+          },
+        },
+      };
+
+      const nextMessages = [...(activeProfile.aiChatMessages ?? []), userMsg, aiMsg].slice(-40);
+      await onSaveProfile({
+        ...activeProfile,
+        aiChatMessages: nextMessages,
+        updatedAt: now.toISOString(),
+      });
+      setSituationDraft('');
+      setAttachedImages([]);
+    } catch (err) {
+      setInlineAiError(
+        err instanceof Error ? err.message : 'Грешка при заявка към Gemini API.',
+      );
+    } finally {
+      inlineAiAbortRef.current = null;
+      setInlineAiLoading(false);
+    }
+  }
 
   // Paste summary from Gemini into profile memory
   const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
@@ -1191,17 +1351,51 @@ export function DatingProfilesPanel({
                     </label>
                   </div>
 
-                  <button
-                    type="button"
-                    data-testid="dating-open-gemini-btn"
-                    onClick={() => void handleOpenInExternalGemini()}
-                    className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-4 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-300 hover:bg-emerald-500/25 hover:text-white whitespace-nowrap shrink-0"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Отвори в Gemini Pro (0 API)</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  </button>
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      data-testid="dating-inline-ai-btn"
+                      disabled={
+                        inlineAiLoading ||
+                        (!situationDraft.trim() && attachedImages.length === 0)
+                      }
+                      onClick={() => void handleAskInlineProfileAi()}
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0"
+                    >
+                      {inlineAiLoading ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+                          <span>Мисля…</span>
+                        </>
+                      ) : (
+                        <>
+                          <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                          <span>Бърз AI съвет</span>
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="dating-open-gemini-btn"
+                      onClick={() => void handleOpenInExternalGemini()}
+                      className="inline-flex h-10 items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-4 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-300 hover:bg-emerald-500/25 hover:text-white whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Отвори в Gemini Pro (0 API)</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    </button>
+                  </div>
                 </div>
+
+                {inlineAiError && (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-rose-500/35 bg-rose-950/35 px-3.5 py-2 text-xs text-rose-200"
+                  >
+                    {inlineAiError}
+                  </div>
+                )}
 
                 {bridgeToast && (
                   <div
@@ -1214,6 +1408,60 @@ export function DatingProfilesPanel({
                       aria-hidden="true"
                     />
                     <span>{bridgeToast}</span>
+                  </div>
+                )}
+
+                {/* Директен AI чат за профила с видим Gemini модел и Автопилот бадж */}
+                {(activeProfile.aiChatMessages ?? []).length > 0 && (
+                  <div
+                    data-testid="dating-inline-ai-history"
+                    className="space-y-3 border-t border-white/10 pt-3.5"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-semibold text-slate-300">
+                        AI съвети за {activeProfile.name} (
+                        {(activeProfile.aiChatMessages ?? []).filter((m) => m.role === 'model').length})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void onSaveProfile({
+                            ...activeProfile,
+                            aiChatMessages: undefined,
+                            updatedAt: new Date().toISOString(),
+                          })
+                        }
+                        className="text-[11px] text-slate-500 hover:text-rose-300"
+                      >
+                        Изчисти чата
+                      </button>
+                    </div>
+
+                    <div className="max-h-96 space-y-2.5 overflow-y-auto pr-1">
+                      {(activeProfile.aiChatMessages ?? []).map((msg) => (
+                        <div
+                          key={msg.id}
+                          className={`rounded-xl border p-3 text-xs space-y-2 ${
+                            msg.role === 'user'
+                              ? 'border-white/10 bg-[#131924] text-slate-200'
+                              : 'border-indigo-400/20 bg-[#0B1019] text-slate-100'
+                          }`}
+                        >
+                          <div className="flex items-center justify-between text-[10px] text-slate-400">
+                            <span className="font-semibold">
+                              {msg.role === 'user' ? 'Ти' : `AI Коуч · ${activeProfile.name}`}
+                            </span>
+                            {msg.timestampHm && (
+                              <span className="font-mono">{msg.timestampHm}</span>
+                            )}
+                          </div>
+                          <p className="whitespace-pre-wrap leading-relaxed">{msg.text}</p>
+                          {msg.role === 'model' && (
+                            <AiMessageMetaBar aiMeta={msg.aiMeta} messageId={msg.id} />
+                          )}
+                        </div>
+                      ))}
+                    </div>
                   </div>
                 )}
               </div>

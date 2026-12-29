@@ -1,4 +1,8 @@
 import {
+  AiMessageMeta,
+  AiRoutingTrace,
+  AiToneMode,
+  ChatMessage,
   DailyBiometricLog,
   DatingInteractionEffortLevel,
   DatingInteractionInitiator,
@@ -9,6 +13,7 @@ import {
   ExpertDomain,
   ExpertDomainSelection,
   HevyWorkout,
+  IllnessEpisode,
   LiveAiCoachMode,
   LiveAiCoachSource,
   LocalBrainRule,
@@ -27,7 +32,11 @@ import {
   retrieveRelevantLocalMemory,
   retrieveRelevantRules,
 } from './localBrain';
-import { buildExpertDomainSystemPrompt } from './expertDomains';
+import {
+  buildExpertDomainSystemPrompt,
+  buildInternalCriticInstruction,
+  buildToneSystemInstruction,
+} from './expertDomains';
 import { formatWebKnowledgeContextBlock } from './freeWebResearcher';
 
 export interface LiveAiCoachHistoryMessage {
@@ -59,6 +68,7 @@ export interface AskLiveAiCoachParams {
   history?: LiveAiCoachHistoryMessage[];
   dailyLogs?: DailyBiometricLog[];
   hevyWorkouts?: HevyWorkout[];
+  illnessEpisodes?: IllnessEpisode[];
   localBrainRules?: LocalBrainRule[];
   webKnowledge?: WebKnowledgeItem[];
   expertDomain?: ExpertDomainSelection;
@@ -66,6 +76,10 @@ export interface AskLiveAiCoachParams {
   mentorMode?: boolean;
   confidenceScore?: number;
   includeBiometricContext?: boolean;
+  toneMode?: AiToneMode;
+  deepMode?: boolean;
+  preferProModel?: boolean;
+  extraContextBlock?: string;
   signal?: AbortSignal;
 }
 
@@ -80,7 +94,10 @@ export interface AskLiveAiCoachResult {
   mentorConsulted?: boolean;
   confidenceScore?: number;
   learnedLessons?: GeminiMentorLesson[];
-  modelUsed?: string;
+  modelUsed: string;
+  fallbackUsed: boolean;
+  attemptedModels?: string[];
+  toneUsed: AiToneMode;
 }
 
 interface GeminiGroundingChunk {
@@ -120,11 +137,29 @@ interface GeminiGenerateContentResponse {
   };
 }
 
+export const GEMINI_PRO_MODEL = 'gemini-2.5-pro';
 export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 const GEMINI_FALLBACK_MODEL = 'gemini-2.5-flash-lite';
 const GEMINI_SECONDARY_FALLBACK_MODEL = 'gemini-2.5-flash';
 const GEMINI_API_BASE_URL =
   'https://generativelanguage.googleapis.com/v1beta/models';
+
+export function getModelWaterfallOrder(preferProModel = false): string[] {
+  if (preferProModel) {
+    return [
+      GEMINI_PRO_MODEL,
+      GEMINI_SECONDARY_FALLBACK_MODEL,
+      GEMINI_MODEL,
+      GEMINI_FALLBACK_MODEL,
+    ];
+  }
+  return [
+    GEMINI_MODEL,
+    GEMINI_FALLBACK_MODEL,
+    GEMINI_SECONDARY_FALLBACK_MODEL,
+    GEMINI_PRO_MODEL,
+  ];
+}
 
 const MAX_BIOMETRIC_CONTEXT_CHARS = 1600;
 const RATE_LIMIT_EXHAUSTED_MESSAGE =
@@ -642,7 +677,8 @@ function capBiometricContext(lines: string[], maxChars: number): string {
  */
 export function buildUserBiometricContext(
   dailyLogs: DailyBiometricLog[] = [],
-  hevyWorkouts: HevyWorkout[] = []
+  hevyWorkouts: HevyWorkout[] = [],
+  illnessEpisodes: IllnessEpisode[] = []
 ): string {
   const sortedLogsAsc = [...dailyLogs]
     .filter((log) => Boolean(log?.date))
@@ -710,7 +746,7 @@ export function buildUserBiometricContext(
     lines.push('- Сън: няма данни');
   }
 
-  // 2. HRV & RHR
+  // 2. HRV & RHR + Extended Vitals
   const hrvVals = recentLogs
     .map((l) => l.hrv)
     .filter((v): v is number => isValidNumber(v) && v > 0);
@@ -731,6 +767,44 @@ export function buildUserBiometricContext(
   }
   if (recoveryParts.length > 0) {
     lines.push(`- ЦНС/Пулс: ${recoveryParts.join(' | ')}`);
+  }
+
+  const recentDesc = [...recentLogs].reverse();
+  const latestTemp = recentDesc.find((l) => isValidNumber(l.bodyTempC))?.bodyTempC;
+  const latestSpo2 = recentDesc.find((l) => isValidNumber(l.spo2Percent))?.spo2Percent;
+  const latestResp = recentDesc.find((l) => isValidNumber(l.respiratoryRate))?.respiratoryRate;
+  const latestBpLog = recentDesc.find(
+    (l) => isValidNumber(l.bloodPressureSys) && isValidNumber(l.bloodPressureDia)
+  );
+  const latestSkinDelta = recentDesc.find((l) => isValidNumber(l.skinTempDeviationC))?.skinTempDeviationC;
+  const latestVitalNote = recentDesc.find((l) => Boolean(l.vitalFeelingNote?.trim()))?.vitalFeelingNote?.trim();
+
+  const extVitalsParts: string[] = [];
+  if (isValidNumber(latestTemp)) extVitalsParts.push(`Темп. ${formatNumber(latestTemp, 1)}°C`);
+  if (isValidNumber(latestSpo2)) extVitalsParts.push(`SpO2 ${Math.round(latestSpo2)}%`);
+  if (isValidNumber(latestResp)) extVitalsParts.push(`Дишане ${formatNumber(latestResp, 1)}/мин`);
+  if (latestBpLog) {
+    extVitalsParts.push(`Кръвно ${Math.round(latestBpLog.bloodPressureSys!)}/${Math.round(latestBpLog.bloodPressureDia!)}`);
+  }
+  if (isValidNumber(latestSkinDelta)) {
+    extVitalsParts.push(`Кожна темп. ${latestSkinDelta > 0 ? '+' : ''}${formatNumber(latestSkinDelta, 1)}°C`);
+  }
+  if (latestVitalNote) {
+    extVitalsParts.push(`Усещане: ${latestVitalNote.slice(0, 90)}`);
+  }
+  if (extVitalsParts.length > 0) {
+    lines.push(`- Разширени Vitals: ${extVitalsParts.join(' | ')}`);
+  }
+
+  const activeEpisode = (illnessEpisodes ?? []).find(
+    (ep) => ep.status === 'active' || ep.status === 'recovering'
+  );
+  if (activeEpisode) {
+    const epStatusBg = activeEpisode.status === 'active' ? 'активен' : 'възстановяване';
+    const lastCi = activeEpisode.dailyCheckins[activeEpisode.dailyCheckins.length - 1];
+    lines.push(
+      `- Активен здравен епизод (${epStatusBg} от ${activeEpisode.startDate}, ${activeEpisode.primaryClassification}): симптоми [${activeEpisode.symptoms.slice(0, 5).join(', ') || 'обща умора'}]${activeEpisode.peakTempC ? `, пик ${activeEpisode.peakTempC.toFixed(1)}°C` : ''}${lastCi ? `, посл. тежест ${lastCi.severity1to10}/10` : ''}, прогноза ~${activeEpisode.estimatedRecoveryDays}д.`
+    );
   }
 
   // 3. Steps, Weight, Calories & Protein (merged compact line)
@@ -1265,6 +1339,145 @@ function isRetryableFallbackAttempt(attempt: GeminiHttpAttempt): boolean {
   );
 }
 
+export interface CallGeminiWaterfallTextParams {
+  apiKey: string;
+  systemInstruction: string;
+  contents: Array<{
+    role: 'user' | 'model';
+    parts: Array<{ text: string }>;
+  }>;
+  preferProModel?: boolean;
+  generationConfig?: {
+    temperature?: number;
+    maxOutputTokens?: number;
+    responseMimeType?: string;
+  };
+  signal?: AbortSignal;
+}
+
+export interface CallGeminiWaterfallTextResult {
+  text: string;
+  modelName: string;
+  fallbackUsed: boolean;
+  attemptedModels: string[];
+}
+
+/**
+ * Shared free-tier Gemini REST waterfall helper (strictly NO paid `google_search` tool).
+ * Reuses the exact 503/502/500/429/400/404 fallback chain and error taxonomy of `liveAiCoach.ts`.
+ */
+export async function callGeminiWaterfallText({
+  apiKey,
+  systemInstruction,
+  contents,
+  preferProModel = false,
+  generationConfig,
+  signal,
+}: CallGeminiWaterfallTextParams): Promise<CallGeminiWaterfallTextResult> {
+  const cleanApiKey = (apiKey ?? '').trim();
+  if (!cleanApiKey) {
+    throw new Error('Липсва Gemini API ключ.');
+  }
+
+  const baseRequestBody: Record<string, unknown> = {
+    system_instruction: {
+      parts: [{ text: systemInstruction }],
+    },
+    contents,
+    ...(generationConfig ? { generationConfig } : {}),
+  };
+
+  const fallbackModels = getModelWaterfallOrder(preferProModel);
+  const attempts: GeminiHttpAttempt[] = [];
+  const attemptedModels: string[] = [];
+  let attempt: GeminiHttpAttempt | null = null;
+  let modelUsed = fallbackModels[0];
+  let successfulAttemptIndex = 0;
+
+  for (let i = 0; i < fallbackModels.length; i += 1) {
+    const modelName = fallbackModels[i];
+    modelUsed = modelName;
+    attemptedModels.push(modelName);
+    attempt = await postGenerateContent(modelName, cleanApiKey, baseRequestBody, signal);
+    attempts.push(attempt);
+
+    if (attempt.ok) {
+      successfulAttemptIndex = i;
+      break;
+    }
+    if (!isRetryableFallbackAttempt(attempt)) break;
+  }
+
+  if (!attempt || !attempt.ok) {
+    const lastAttempt = attempt ?? attempts[attempts.length - 1];
+    const allAttemptsRateLimited =
+      attempts.length > 0 && attempts.every((item) => isRateLimitAttempt(item));
+
+    const parsedRetrySeconds = [...attempts]
+      .reverse()
+      .find((item) => item.retryAfterSeconds !== undefined)?.retryAfterSeconds;
+
+    if (allAttemptsRateLimited) {
+      throw new GeminiApiError({
+        httpStatus: 429,
+        apiStatus: 'RESOURCE_EXHAUSTED',
+        serverMessage: RATE_LIMIT_EXHAUSTED_MESSAGE,
+        retryAfterSeconds: parsedRetrySeconds ?? 60,
+      });
+    }
+
+    const apiStatus =
+      lastAttempt?.data?.error?.status?.trim() ||
+      lastAttempt?.statusText?.trim() ||
+      undefined;
+    const serverMessage = lastAttempt
+      ? extractServerErrorMessage(
+          lastAttempt.data,
+          lastAttempt.rawText,
+          lastAttempt.statusText,
+        )
+      : 'Няма отговор от Gemini API.';
+    throw new GeminiApiError({
+      httpStatus: lastAttempt?.status,
+      apiStatus,
+      serverMessage,
+      retryAfterSeconds: lastAttempt?.retryAfterSeconds,
+    });
+  }
+
+  if (!attempt.data) {
+    throw new GeminiApiError({
+      httpStatus: attempt.status,
+      apiStatus: attempt.statusText || undefined,
+      serverMessage: attempt.rawText.trim()
+        ? `Невалиден JSON отговор от Gemini API: ${attempt.rawText.trim().slice(0, 500)}`
+        : 'Сървърът върна празен отговор.',
+    });
+  }
+
+  const candidate = attempt.data?.candidates?.[0];
+  const rawText = (candidate?.content?.parts ?? [])
+    .map((part) => (typeof part.text === 'string' ? part.text : ''))
+    .join('')
+    .trim();
+
+  if (!rawText) {
+    const blockReason = attempt.data?.promptFeedback?.blockReason ?? candidate?.finishReason;
+    throw new Error(
+      blockReason
+        ? `Gemini не върна отговор (причина: ${blockReason}).`
+        : 'Gemini върна празен отговор.',
+    );
+  }
+
+  return {
+    text: rawText,
+    modelName: modelUsed,
+    fallbackUsed: successfulAttemptIndex > 0,
+    attemptedModels,
+  };
+}
+
 /**
  * Calls Gemini v1beta (100% Free-Tier compatible — NO paid `google_search` tool)
  * with resilient automatic fallback on HTTP 503/502/500/429/400 across:
@@ -1280,6 +1493,7 @@ export async function askLiveAiCoach({
   history = [],
   dailyLogs = [],
   hevyWorkouts = [],
+  illnessEpisodes = [],
   localBrainRules = [],
   webKnowledge = [],
   expertDomain = 'auto',
@@ -1287,6 +1501,10 @@ export async function askLiveAiCoach({
   mentorMode = false,
   confidenceScore,
   includeBiometricContext = true,
+  toneMode = 'human',
+  deepMode = false,
+  preferProModel = false,
+  extraContextBlock,
   signal,
 }: AskLiveAiCoachParams): Promise<AskLiveAiCoachResult> {
   const cleanApiKey = (apiKey ?? '').trim();
@@ -1308,7 +1526,7 @@ export async function askLiveAiCoach({
     'Анализирай прикачената снимка обективно и дай конкретни, практични препоръки.';
 
   const contextSummary = includeBiometricContext
-    ? buildUserBiometricContext(dailyLogs, hevyWorkouts)
+    ? buildUserBiometricContext(dailyLogs, hevyWorkouts, illnessEpisodes)
     : '';
 
   const domainSpec = buildExpertDomainSystemPrompt(
@@ -1326,19 +1544,30 @@ export async function askLiveAiCoach({
   const localMemoryBlock = formatLocalMemoryContextBlock(relevantLocalRules);
   const webKnowledgeBlock = formatWebKnowledgeContextBlock(webKnowledge.slice(0, 10));
   const rolePrompt = MODE_SYSTEM_PROMPTS[mode] ?? MODE_SYSTEM_PROMPTS.training;
+  const effectiveTone: AiToneMode =
+    toneMode === 'balanced' || toneMode === 'scientific' ? toneMode : 'human';
+  const toneBlock = buildToneSystemInstruction(effectiveTone);
 
   const systemPromptSections = [
     rolePrompt,
     '',
     domainSpec.promptBlock,
     '',
+    toneBlock,
+    '',
     SHARED_COACH_RULES,
   ];
+  if (deepMode) {
+    systemPromptSections.push('', buildInternalCriticInstruction());
+  }
   if (localMemoryBlock) {
     systemPromptSections.push('', localMemoryBlock);
   }
   if (webKnowledgeBlock) {
     systemPromptSections.push('', webKnowledgeBlock);
+  }
+  if (extraContextBlock && extraContextBlock.trim()) {
+    systemPromptSections.push('', extraContextBlock.trim());
   }
   if (includeBiometricContext && contextSummary) {
     systemPromptSections.push(
@@ -1393,22 +1622,24 @@ export async function askLiveAiCoach({
     contents,
   };
 
-  const fallbackModels = [
-    GEMINI_MODEL,
-    GEMINI_FALLBACK_MODEL,
-    GEMINI_SECONDARY_FALLBACK_MODEL,
-  ];
+  const fallbackModels = getModelWaterfallOrder(preferProModel);
   const attempts: GeminiHttpAttempt[] = [];
+  const attemptedModels: string[] = [];
   let attempt: GeminiHttpAttempt | null = null;
-  let modelUsed = GEMINI_MODEL;
+  let modelUsed = fallbackModels[0];
+  let successfulAttemptIndex = 0;
 
   for (let i = 0; i < fallbackModels.length; i += 1) {
     const modelName = fallbackModels[i];
     modelUsed = modelName;
+    attemptedModels.push(modelName);
     attempt = await postGenerateContent(modelName, cleanApiKey, baseRequestBody, signal);
     attempts.push(attempt);
 
-    if (attempt.ok) break;
+    if (attempt.ok) {
+      successfulAttemptIndex = i;
+      break;
+    }
     if (!isRetryableFallbackAttempt(attempt)) break;
   }
 
@@ -1499,6 +1730,9 @@ export async function askLiveAiCoach({
     confidenceScore,
     learnedLessons: parsedMentor.learnedLessons,
     modelUsed,
+    fallbackUsed: successfulAttemptIndex > 0,
+    attemptedModels,
+    toneUsed: effectiveTone,
   };
 }
 
@@ -1703,6 +1937,89 @@ export function sanitizeDatingProfiles(raw: unknown): DatingProfile[] | undefine
 
     const flagsTracker = sanitizeFlagsTracker(obj.flagsTracker);
 
+    let aiChatMessages: ChatMessage[] | undefined;
+    if (Array.isArray(obj.aiChatMessages)) {
+      const validMsgs: ChatMessage[] = [];
+      const seenMsgIds = new Set<string>();
+      for (const rawMsg of obj.aiChatMessages) {
+        if (!rawMsg || typeof rawMsg !== 'object' || Array.isArray(rawMsg)) continue;
+        const mObj = rawMsg as Record<string, unknown>;
+        const msgId = typeof mObj.id === 'string' ? mObj.id.trim().slice(0, 120) : '';
+        const role: 'user' | 'model' | null =
+          mObj.role === 'user'
+            ? 'user'
+            : mObj.role === 'model' || mObj.role === 'assistant'
+              ? 'model'
+              : null;
+        const text = typeof mObj.text === 'string' ? mObj.text.trim().slice(0, 8000) : '';
+        if (!msgId || !role || !text || seenMsgIds.has(msgId)) continue;
+        seenMsgIds.add(msgId);
+
+        let aiMeta: AiMessageMeta | undefined;
+        if (mObj.aiMeta && typeof mObj.aiMeta === 'object' && !Array.isArray(mObj.aiMeta)) {
+          const metaObj = mObj.aiMeta as Record<string, unknown>;
+          const toneUsed: AiToneMode | undefined =
+            metaObj.toneUsed === 'human' ||
+            metaObj.toneUsed === 'balanced' ||
+            metaObj.toneUsed === 'scientific'
+              ? metaObj.toneUsed
+              : undefined;
+          let routingTrace: AiRoutingTrace | undefined;
+          if (
+            metaObj.routingTrace &&
+            typeof metaObj.routingTrace === 'object' &&
+            !Array.isArray(metaObj.routingTrace)
+          ) {
+            const rt = metaObj.routingTrace as Record<string, unknown>;
+            routingTrace = {
+              usedInternet: Boolean(rt.usedInternet),
+              webSourcesCount: Number.isFinite(Number(rt.webSourcesCount))
+                ? Math.max(0, Math.round(Number(rt.webSourcesCount)))
+                : 0,
+              usedLocalRulesCount: Number.isFinite(Number(rt.usedLocalRulesCount))
+                ? Math.max(0, Math.round(Number(rt.usedLocalRulesCount)))
+                : 0,
+              ...(typeof rt.usedGemini === 'boolean' ? { usedGemini: rt.usedGemini } : {}),
+              usedDeepMode: Boolean(rt.usedDeepMode),
+              confidenceScore: Number.isFinite(Number(rt.confidenceScore))
+                ? Math.max(0, Math.min(100, Math.round(Number(rt.confidenceScore))))
+                : 0,
+              ...(typeof rt.autoDecisionReason === 'string' && rt.autoDecisionReason.trim()
+                ? { autoDecisionReason: rt.autoDecisionReason.trim().slice(0, 500) }
+                : {}),
+            };
+          }
+          aiMeta = {
+            usedGemini: Boolean(metaObj.usedGemini),
+            ...(typeof metaObj.modelName === 'string' && metaObj.modelName.trim()
+              ? { modelName: metaObj.modelName.trim().slice(0, 100) }
+              : {}),
+            ...(typeof metaObj.fallbackUsed === 'boolean'
+              ? { fallbackUsed: metaObj.fallbackUsed }
+              : {}),
+            ...(toneUsed ? { toneUsed } : {}),
+            ...(routingTrace ? { routingTrace } : {}),
+          };
+        }
+
+        validMsgs.push({
+          id: msgId,
+          role,
+          text,
+          ...(typeof mObj.timestampHm === 'string' && mObj.timestampHm.trim()
+            ? { timestampHm: mObj.timestampHm.trim().slice(0, 16) }
+            : {}),
+          ...(typeof mObj.createdAt === 'string' && mObj.createdAt.trim()
+            ? { createdAt: mObj.createdAt.trim().slice(0, 40) }
+            : {}),
+          ...(aiMeta ? { aiMeta } : {}),
+        });
+      }
+      if (validMsgs.length > 0) {
+        aiChatMessages = validMsgs.slice(-40);
+      }
+    }
+
     cleaned.push({
       id,
       name,
@@ -1713,6 +2030,7 @@ export function sanitizeDatingProfiles(raw: unknown): DatingProfile[] | undefine
       ...(interactions ? { interactions } : {}),
       ...(flagsTracker ? { flagsTracker } : {}),
       ...(externalGeminiChatUrl ? { externalGeminiChatUrl } : {}),
+      ...(aiChatMessages ? { aiChatMessages } : {}),
       ...(updatedAt ? { updatedAt } : {}),
     });
   }
@@ -1793,7 +2111,8 @@ function buildCompactTodayUserStateLine(dailyLogs: DailyBiometricLog[]): string 
 
 function buildCoachUpdateSummary(
   dailyLogs: DailyBiometricLog[],
-  hevyWorkouts: HevyWorkout[]
+  hevyWorkouts: HevyWorkout[],
+  illnessEpisodes: IllnessEpisode[] = []
 ): string {
   const sortedLogsAsc = [...dailyLogs]
     .filter((log) => Boolean(log?.date))
@@ -1843,25 +2162,41 @@ function buildCoachUpdateSummary(
     lines.push('- Сън: няма данни');
   }
 
-  // HRV, RHR, Steps (latest available)
-  const latestHrv = [...effectiveLogs]
-    .reverse()
-    .find((l) => isValidNumber(l.hrv) && l.hrv > 0)?.hrv;
-  const latestRhr = [...effectiveLogs]
-    .reverse()
-    .find((l) => isValidNumber(l.restingHr) && l.restingHr > 0)?.restingHr;
-  const latestSteps = [...effectiveLogs]
-    .reverse()
-    .find((l) => isValidNumber(l.steps) && l.steps > 0)?.steps;
+  // HRV, RHR, Steps + Extended Vitals (latest available)
+  const effectiveDesc = [...effectiveLogs].reverse();
+  const latestHrv = effectiveDesc.find((l) => isValidNumber(l.hrv) && l.hrv > 0)?.hrv;
+  const latestRhr = effectiveDesc.find((l) => isValidNumber(l.restingHr) && l.restingHr > 0)?.restingHr;
+  const latestSteps = effectiveDesc.find((l) => isValidNumber(l.steps) && l.steps > 0)?.steps;
+  const latestTemp = effectiveDesc.find((l) => isValidNumber(l.bodyTempC))?.bodyTempC;
+  const latestSpo2 = effectiveDesc.find((l) => isValidNumber(l.spo2Percent))?.spo2Percent;
+  const latestResp = effectiveDesc.find((l) => isValidNumber(l.respiratoryRate))?.respiratoryRate;
+  const latestBpLog = effectiveDesc.find(
+    (l) => isValidNumber(l.bloodPressureSys) && isValidNumber(l.bloodPressureDia)
+  );
 
   const vitalParts: string[] = [];
   if (isValidNumber(latestHrv)) vitalParts.push(`HRV ${Math.round(latestHrv)}ms`);
   if (isValidNumber(latestRhr)) vitalParts.push(`RHR ${Math.round(latestRhr)}bpm`);
+  if (isValidNumber(latestTemp)) vitalParts.push(`Темп ${formatNumber(latestTemp, 1)}°C`);
+  if (isValidNumber(latestSpo2)) vitalParts.push(`SpO2 ${Math.round(latestSpo2)}%`);
+  if (isValidNumber(latestResp)) vitalParts.push(`Дишане ${formatNumber(latestResp, 1)}/мин`);
+  if (latestBpLog) {
+    vitalParts.push(`Кръвно ${Math.round(latestBpLog.bloodPressureSys!)}/${Math.round(latestBpLog.bloodPressureDia!)}`);
+  }
   if (isValidNumber(latestSteps)) {
     vitalParts.push(`Крачки ${Math.round(latestSteps).toLocaleString('bg-BG')}`);
   }
   if (vitalParts.length > 0) {
     lines.push(`- Биометрия: ${vitalParts.join(' | ')}`);
+  }
+
+  const activeEpisode = (illnessEpisodes ?? []).find(
+    (ep) => ep.status === 'active' || ep.status === 'recovering'
+  );
+  if (activeEpisode) {
+    lines.push(
+      `- Активен епизод (${activeEpisode.status}, от ${activeEpisode.startDate}): ${activeEpisode.symptoms.slice(0, 4).join(', ') || activeEpisode.primaryClassification}`
+    );
   }
 
   // Ejaculation streak, libido, morning erection

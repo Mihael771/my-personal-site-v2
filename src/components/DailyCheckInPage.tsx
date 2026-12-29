@@ -28,6 +28,7 @@ import type {
   DailyBiometricLog,
   EnergyRoiStatus,
   HevyWorkout,
+  IllnessEpisode,
   MainFocusPillar,
   MorningErectionQuality,
   PerformanceStaminaLevel,
@@ -82,6 +83,8 @@ import {
 } from '../utils/testosteroneAndHabits';
 import { AntiSpiralResetBanner } from './AntiSpiralResetBanner';
 import { DailyActivityEnergyCharts } from './DailyActivityEnergyCharts';
+import { VitalsIllnessTriageCard } from './VitalsIllnessTriageCard';
+import { detectEarlyIllnessWarning } from '../utils/vitalsTriageEngine';
 
 interface DailyCheckInPageProps {
   dailyLogs: DailyBiometricLog[];
@@ -92,6 +95,8 @@ interface DailyCheckInPageProps {
   dailyStepsGoal: number;
   trainingGoal: TrainingGoalPhase;
   intervalsApiKey?: string;
+  geminiApiKey?: string;
+  externalGeminiFitnessUrl?: string;
   onSaveIntervalsApiKey?: (nextKey: string) => Promise<void>;
   onSaveDailyLog: (entry: DailyBiometricLog) => Promise<void>;
   onDeleteDailyLog: (dateKey: string) => Promise<void>;
@@ -99,6 +104,8 @@ interface DailyCheckInPageProps {
   onUpdateStepsGoal: (nextGoal: number) => Promise<void>;
   onSaveHevyWorkouts: (nextWorkouts: HevyWorkout[]) => Promise<void>;
   onCheckHevyDownloads?: () => Promise<HevyAutoSyncResult | null>;
+  onSaveIllnessEpisode?: (episode: IllnessEpisode) => Promise<void>;
+  onOpenVitalsMonitor?: () => void;
   emergencyResetActive?: boolean;
   onToggleEmergencyReset?: (nextActive: boolean) => Promise<void> | void;
   uiAdaptation?: UiAdaptationState;
@@ -138,6 +145,8 @@ export function DailyCheckInPage({
   dailyStepsGoal,
   trainingGoal,
   intervalsApiKey = '',
+  geminiApiKey = '',
+  externalGeminiFitnessUrl = '',
   onSaveIntervalsApiKey,
   onSaveDailyLog,
   onDeleteDailyLog,
@@ -145,6 +154,8 @@ export function DailyCheckInPage({
   onUpdateStepsGoal,
   onSaveHevyWorkouts,
   onCheckHevyDownloads,
+  onSaveIllnessEpisode,
+  onOpenVitalsMonitor,
   emergencyResetActive = false,
   onToggleEmergencyReset,
   uiAdaptation,
@@ -254,7 +265,20 @@ export function DailyCheckInPage({
   const [codexFollowed, setCodexFollowed] = useState<boolean | undefined>(
     undefined,
   );
+  const [bodyTempStr, setBodyTempStr] = useState('');
+  const [spo2Str, setSpo2Str] = useState('');
+  const [respRateStr, setRespRateStr] = useState('');
+  const [bpSysStr, setBpSysStr] = useState('');
+  const [bpDiaStr, setBpDiaStr] = useState('');
+  const [skinTempDevStr, setSkinTempDevStr] = useState('');
+  const [vitalFeelingNoteStr, setVitalFeelingNoteStr] = useState('');
+  const [extendedVitalsOpen, setExtendedVitalsOpen] = useState(false);
   const [clearedFields, setClearedFields] = useState<Set<string>>(() => new Set());
+
+  const earlyIllnessWarning = useMemo(
+    () => detectEarlyIllnessWarning(dailyLogs, todayKey),
+    [dailyLogs, todayKey],
+  );
 
   const [backupStatus, setBackupStatus] = useState<{
     count: number;
@@ -380,6 +404,13 @@ export function DailyCheckInPage({
       mainFocusPillar,
       energyRoi,
       codexFollowed,
+      bodyTempC: parseNumInput(bodyTempStr),
+      spo2Percent: parseNumInput(spo2Str),
+      respiratoryRate: parseNumInput(respRateStr),
+      bloodPressureSys: parseNumInput(bpSysStr),
+      bloodPressureDia: parseNumInput(bpDiaStr),
+      skinTempDeviationC: parseNumInput(skinTempDevStr),
+      vitalFeelingNote: vitalFeelingNoteStr.trim() || undefined,
     };
     return mergeUnifiedDailyLog(baseExisting, draftEntry, cleared);
   }
@@ -402,6 +433,13 @@ export function DailyCheckInPage({
     mainFocusPillar,
     energyRoi,
     codexFollowed,
+    bodyTempStr,
+    spo2Str,
+    respRateStr,
+    bpSysStr,
+    bpDiaStr,
+    skinTempDevStr,
+    vitalFeelingNoteStr,
   });
   nonWatchFieldsRef.current = {
     caloriesStr,
@@ -421,6 +459,13 @@ export function DailyCheckInPage({
     mainFocusPillar,
     energyRoi,
     codexFollowed,
+    bodyTempStr,
+    spo2Str,
+    respRateStr,
+    bpSysStr,
+    bpDiaStr,
+    skinTempDevStr,
+    vitalFeelingNoteStr,
   };
 
   function applySyncedEntryToForm(syncedEntry: DailyBiometricLog) {
@@ -509,6 +554,13 @@ export function DailyCheckInPage({
       mainFocusPillar: liveNonWatch.mainFocusPillar,
       energyRoi: liveNonWatch.energyRoi,
       codexFollowed: liveNonWatch.codexFollowed,
+      bodyTempC: parseNumInput(liveNonWatch.bodyTempStr),
+      spo2Percent: parseNumInput(liveNonWatch.spo2Str),
+      respiratoryRate: parseNumInput(liveNonWatch.respRateStr),
+      bloodPressureSys: parseNumInput(liveNonWatch.bpSysStr),
+      bloodPressureDia: parseNumInput(liveNonWatch.bpDiaStr),
+      skinTempDeviationC: parseNumInput(liveNonWatch.skinTempDevStr),
+      vitalFeelingNote: liveNonWatch.vitalFeelingNoteStr.trim() || undefined,
     };
     const mergedSnapshot = mergeUnifiedDailyLog(
       syncedEntry,
@@ -579,6 +631,13 @@ export function DailyCheckInPage({
       setMainFocusPillar(existingEntry.mainFocusPillar);
       setEnergyRoi(existingEntry.energyRoi);
       setCodexFollowed(existingEntry.codexFollowed);
+      setBodyTempStr(toInputStr(existingEntry.bodyTempC));
+      setSpo2Str(toInputStr(existingEntry.spo2Percent));
+      setRespRateStr(toInputStr(existingEntry.respiratoryRate));
+      setBpSysStr(toInputStr(existingEntry.bloodPressureSys));
+      setBpDiaStr(toInputStr(existingEntry.bloodPressureDia));
+      setSkinTempDevStr(toInputStr(existingEntry.skinTempDeviationC));
+      setVitalFeelingNoteStr(existingEntry.vitalFeelingNote ?? '');
     } else {
       setWeightStr('');
       setSleepHoursStr('');
@@ -608,6 +667,13 @@ export function DailyCheckInPage({
       setMainFocusPillar(undefined);
       setEnergyRoi(undefined);
       setCodexFollowed(undefined);
+      setBodyTempStr('');
+      setSpo2Str('');
+      setRespRateStr('');
+      setBpSysStr('');
+      setBpDiaStr('');
+      setSkinTempDevStr('');
+      setVitalFeelingNoteStr('');
     }
     setClearedFields(new Set());
 
@@ -642,6 +708,13 @@ export function DailyCheckInPage({
           mainFocusPillar: existingEntry.mainFocusPillar,
           energyRoi: existingEntry.energyRoi,
           codexFollowed: existingEntry.codexFollowed,
+          bodyTempC: parseNumInput(toInputStr(existingEntry.bodyTempC)),
+          spo2Percent: parseNumInput(toInputStr(existingEntry.spo2Percent)),
+          respiratoryRate: parseNumInput(toInputStr(existingEntry.respiratoryRate)),
+          bloodPressureSys: parseNumInput(toInputStr(existingEntry.bloodPressureSys)),
+          bloodPressureDia: parseNumInput(toInputStr(existingEntry.bloodPressureDia)),
+          skinTempDeviationC: parseNumInput(toInputStr(existingEntry.skinTempDeviationC)),
+          vitalFeelingNote: (existingEntry.vitalFeelingNote ?? '').trim() || undefined,
         }
       : {
           date: selectedDate,
@@ -758,6 +831,13 @@ export function DailyCheckInPage({
     mainFocusPillar,
     energyRoi,
     codexFollowed,
+    bodyTempStr,
+    spo2Str,
+    respRateStr,
+    bpSysStr,
+    bpDiaStr,
+    skinTempDevStr,
+    vitalFeelingNoteStr,
     clearedFields,
   ]);
 
@@ -1322,6 +1402,13 @@ export function DailyCheckInPage({
       mainFocusPillar,
       energyRoi,
       codexFollowed,
+      bodyTempC: parseNumInput(bodyTempStr),
+      spo2Percent: parseNumInput(spo2Str),
+      respiratoryRate: parseNumInput(respRateStr),
+      bloodPressureSys: parseNumInput(bpSysStr),
+      bloodPressureDia: parseNumInput(bpDiaStr),
+      skinTempDeviationC: parseNumInput(skinTempDevStr),
+      vitalFeelingNote: vitalFeelingNoteStr.trim() || undefined,
     };
 
     const mergedEntry = mergeUnifiedDailyLog(
@@ -1442,6 +1529,44 @@ export function DailyCheckInPage({
           showInactiveBar
           registerModuleId
         />
+      )}
+
+      {/* Ранен биометричен сигнал за неразположение / инфекция */}
+      {earlyIllnessWarning.triggered && (
+        <div
+          role="status"
+          data-testid="early-illness-warning-banner"
+          className={`mb-4 rounded-2xl border p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3 ${
+            earlyIllnessWarning.severity === 'high'
+              ? 'border-rose-400/50 bg-rose-950/50 text-rose-100'
+              : 'border-amber-400/45 bg-amber-950/40 text-amber-100'
+          }`}
+        >
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle
+              className={`h-5 w-5 shrink-0 mt-0.5 ${
+                earlyIllnessWarning.severity === 'high' ? 'text-rose-400' : 'text-amber-400'
+              }`}
+              aria-hidden="true"
+            />
+            <div className="text-xs sm:text-sm">
+              <p className="font-bold">{earlyIllnessWarning.titleBg}</p>
+              <p className="mt-0.5 opacity-90">{earlyIllnessWarning.summaryBg}</p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const target = document.querySelector('[data-module-id="vitals-illness-triage"]');
+              if (target) {
+                target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-cyan-400 px-3.5 py-2 text-xs font-bold text-slate-950 hover:bg-cyan-300 transition-colors shrink-0"
+          >
+            🩺 Провери с AI сега
+          </button>
+        </div>
       )}
 
       {/* Заглавие, индикатор за датата (по подразбиране ВЧЕРА) и 3 семпли бутона */}
@@ -1856,6 +1981,197 @@ export function DailyCheckInPage({
                   );
                 })}
               </div>
+            </div>
+
+            {/* Компактна сгъваема секция: ❤️ Разширени Vitals */}
+            <div className="mt-4 border-t border-white/8 pt-3.5">
+              <button
+                type="button"
+                data-testid="toggle-extended-vitals-btn"
+                aria-expanded={extendedVitalsOpen}
+                onClick={() => setExtendedVitalsOpen((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-2 rounded-xl border border-white/10 bg-[#141B27] px-3.5 py-2.5 text-left text-xs font-semibold text-slate-200 hover:border-cyan-400/40 hover:text-white transition-colors"
+              >
+                <span className="flex flex-wrap items-center gap-2 min-w-0">
+                  <span className="truncate">❤️ Разширени Vitals (Темп., SpO2, Дишане, Кръвно)</span>
+                  {(bodyTempStr || spo2Str || respRateStr || bpSysStr) && (
+                    <span className="rounded-md bg-cyan-500/20 px-1.5 py-0.5 text-[10px] font-bold text-cyan-200 whitespace-nowrap shrink-0">
+                      попълнени
+                    </span>
+                  )}
+                </span>
+                <span className="text-[11px] text-slate-400 whitespace-nowrap shrink-0">
+                  {extendedVitalsOpen ? 'Скрий ▲' : 'Отвори ▼'}
+                </span>
+              </button>
+
+              {extendedVitalsOpen && (
+                <div
+                  data-testid="extended-vitals-inputs"
+                  className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3"
+                >
+                  <div>
+                    <label
+                      htmlFor="checkin-body-temp-input"
+                      className="mb-1 block text-xs font-medium text-slate-300"
+                    >
+                      Температура (°C)
+                    </label>
+                    <input
+                      id="checkin-body-temp-input"
+                      data-testid="checkin-body-temp-input"
+                      type="number"
+                      inputMode="decimal"
+                      step="0.1"
+                      min={34}
+                      max={43}
+                      placeholder="напр. 36.6"
+                      value={bodyTempStr}
+                      onChange={(e) => {
+                        setBodyTempStr(e.target.value);
+                        markFieldTouched('bodyTempC', e.target.value.trim() === '');
+                      }}
+                      className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="checkin-spo2-input"
+                      className="mb-1 block text-xs font-medium text-slate-300"
+                    >
+                      Кислород SpO2 (%)
+                    </label>
+                    <input
+                      id="checkin-spo2-input"
+                      data-testid="checkin-spo2-input"
+                      type="number"
+                      inputMode="numeric"
+                      step="1"
+                      min={70}
+                      max={100}
+                      placeholder="напр. 98"
+                      value={spo2Str}
+                      onChange={(e) => {
+                        setSpo2Str(e.target.value);
+                        markFieldTouched('spo2Percent', e.target.value.trim() === '');
+                      }}
+                      className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="checkin-resp-rate-input"
+                      className="mb-1 block text-xs font-medium text-slate-300"
+                    >
+                      Дишане в покой (/мин)
+                    </label>
+                    <input
+                      id="checkin-resp-rate-input"
+                      data-testid="checkin-resp-rate-input"
+                      type="number"
+                      inputMode="decimal"
+                      step="0.5"
+                      min={5}
+                      max={60}
+                      placeholder="напр. 14"
+                      value={respRateStr}
+                      onChange={(e) => {
+                        setRespRateStr(e.target.value);
+                        markFieldTouched('respiratoryRate', e.target.value.trim() === '');
+                      }}
+                      className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                    />
+                  </div>
+
+                  <div>
+                    <span className="mb-1 block text-xs font-medium text-slate-300">
+                      Кръвно налягане (mmHg)
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        id="checkin-bp-sys-input"
+                        data-testid="checkin-bp-sys-input"
+                        aria-label="Систолично кръвно"
+                        type="number"
+                        inputMode="numeric"
+                        min={60}
+                        max={260}
+                        placeholder="120"
+                        value={bpSysStr}
+                        onChange={(e) => {
+                          setBpSysStr(e.target.value);
+                          markFieldTouched('bloodPressureSys', e.target.value.trim() === '');
+                        }}
+                        className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-2.5 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                      />
+                      <span className="text-slate-400 font-bold">/</span>
+                      <input
+                        id="checkin-bp-dia-input"
+                        data-testid="checkin-bp-dia-input"
+                        aria-label="Диастолично кръвно"
+                        type="number"
+                        inputMode="numeric"
+                        min={30}
+                        max={180}
+                        placeholder="80"
+                        value={bpDiaStr}
+                        onChange={(e) => {
+                          setBpDiaStr(e.target.value);
+                          markFieldTouched('bloodPressureDia', e.target.value.trim() === '');
+                        }}
+                        className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-2.5 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                      />
+                    </div>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="checkin-skin-temp-dev-input"
+                      className="mb-1 block text-xs font-medium text-slate-300"
+                    >
+                      Кожна темп. от часовник (°C)
+                    </label>
+                    <input
+                      id="checkin-skin-temp-dev-input"
+                      type="number"
+                      inputMode="decimal"
+                      step="0.1"
+                      min={-5}
+                      max={5}
+                      placeholder="напр. +0.5"
+                      value={skinTempDevStr}
+                      onChange={(e) => {
+                        setSkinTempDevStr(e.target.value);
+                        markFieldTouched('skinTempDeviationC', e.target.value.trim() === '');
+                      }}
+                      className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="checkin-vital-note-input"
+                      className="mb-1 block text-xs font-medium text-slate-300"
+                    >
+                      Кратка Vitals бележка
+                    </label>
+                    <input
+                      id="checkin-vital-note-input"
+                      type="text"
+                      maxLength={300}
+                      placeholder="Напр. леко драскане в гърлото..."
+                      value={vitalFeelingNoteStr}
+                      onChange={(e) => {
+                        setVitalFeelingNoteStr(e.target.value);
+                        markFieldTouched('vitalFeelingNote', e.target.value.trim() === '');
+                      }}
+                      className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 text-sm text-white placeholder:text-slate-500 focus:border-cyan-400"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           </div>
 
@@ -3220,6 +3536,21 @@ export function DailyCheckInPage({
           )}
         </div>
       </form>
+
+      {/* Интерактивен API асистент: 🩺 Болен ли съм или недоспал? */}
+      <div className="mt-6">
+        <VitalsIllnessTriageCard
+          dailyLogs={dailyLogs}
+          hevyWorkouts={hevyWorkouts}
+          todayKey={todayKey}
+          geminiApiKey={geminiApiKey}
+          externalGeminiFitnessUrl={externalGeminiFitnessUrl}
+          onSaveIllnessEpisode={
+            onSaveIllnessEpisode ?? (async () => undefined)
+          }
+          onOpenVitalsMonitor={onOpenVitalsMonitor}
+        />
+      </div>
 
       {/* Компактна лента с последните 7 дни (от вчера назад) за редакция с 1 клик */}
       <div

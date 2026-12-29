@@ -776,3 +776,33 @@ export function sanitizeMediaGallery(raw: unknown): MediaGalleryItem[] | undefin
   if (cleaned.length === 0) return undefined;
   return cleaned.sort((a, b) => b.date.localeCompare(a.date));
 }
+
+/**
+ * Releases in-memory image & knowledge fallback caches without deleting anything from IndexedDB.
+ * Used by ResourceGuard's "Освободи RAM сега" and Emergency RAM Brake.
+ */
+export function clearImageVaultMemoryCaches(): {
+  clearedImages: number;
+  clearedWebItems: number;
+} {
+  const clearedImages = memoryImages.size;
+  const clearedWebItems = memoryWebKnowledge.size;
+  memoryImages.clear();
+  memoryWebKnowledge.clear();
+  return { clearedImages, clearedWebItems };
+}
+
+/**
+ * Estimates bytes currently held in the in-memory image/web fallback maps.
+ */
+export function getImageVaultMemoryBytesEstimate(): number {
+  let bytes = 0;
+  for (const img of memoryImages.values()) {
+    bytes += (img.base64?.length ?? 0) + 256;
+  }
+  for (const item of memoryWebKnowledge.values()) {
+    bytes += (item.title.length + item.summary.length + (item.detailedNotes?.length ?? 0)) * 2 + 256;
+  }
+  return bytes;
+}
+

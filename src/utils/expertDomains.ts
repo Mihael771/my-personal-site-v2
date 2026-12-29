@@ -1,4 +1,4 @@
-import type { ExpertDomain, ExpertDomainSelection } from '../types/fitness';
+import type { AiToneMode, ExpertDomain, ExpertDomainSelection } from '../types/fitness';
 
 export interface ExpertDomainMeta {
   id: ExpertDomain;
@@ -179,3 +179,78 @@ export function buildExpertDomainSystemPrompt(
     promptBlock: sections.join('\n\n'),
   };
 }
+
+export interface AiToneMeta {
+  id: AiToneMode;
+  label: string;
+  shortLabel: string;
+  emoji: string;
+  description: string;
+}
+
+export const AI_TONE_META: Record<AiToneMode, AiToneMeta> = {
+  human: {
+    id: 'human',
+    label: '🗣️ Човешки',
+    shortLabel: 'Човешки',
+    emoji: '🗣️',
+    description: 'Естествен, директен разговор — като умен приятел и ментор без сух академичен жаргон.',
+  },
+  balanced: {
+    id: 'balanced',
+    label: '⚖️ Балансиран',
+    shortLabel: 'Балансиран',
+    emoji: '⚖️',
+    description: 'Ясен, достъпен език с кратко обяснение „защо работи“ и ключовите числа.',
+  },
+  scientific: {
+    id: 'scientific',
+    label: '🔬 Научен',
+    shortLabel: 'Научен',
+    emoji: '🔬',
+    description: 'Пълни физиологични/психологически механизми, термини, числа и цитирани проучвания.',
+  },
+};
+
+/**
+ * Injects explicit communication style rules into the Gemini system prompt.
+ * Default is `'human'` so responses feel like a sharp friend/mentor rather than a dry research paper.
+ */
+export function buildToneSystemInstruction(toneMode: AiToneMode = 'human'): string {
+  if (toneMode === 'scientific') {
+    return [
+      'СТИЛ НА ОБЩУВАНЕ [🔬 НАУЧЕН]:',
+      '- Дай пълно, структурирано и научно обосновано обяснение: физиологични и психологически механизми, точни термини, дозировки/числа и позоваване на наличните проучвания.',
+      '- Остани точен, обективен и конкретен за биометрията и личните правила на потребителя.',
+    ].join('\n');
+  }
+
+  if (toneMode === 'balanced') {
+    return [
+      'СТИЛ НА ОБЩУВАНЕ [⚖️ БАЛАНСИРАН]:',
+      '- Пиши на ясен, достъпен и естествен български език — без претрупан жаргон.',
+      '- Дай конкретния план/ход и кратко, разбираемо „защо работи“ с ключовите числа (сън, HRV, серии, дози), без да превръщаш отговора в дълга лекция.',
+    ].join('\n');
+  }
+
+  return [
+    'СТИЛ НА ОБЩУВАНЕ [🗣️ ЧОВЕШКИ — ЗАДЪЛЖИТЕЛНО]:',
+    '- Използвай научните проучвания, библиотеката и биометрията САМО ВЪТРЕШНО като основа за мислене, за да даваш максимално верни, умни и точни съвети.',
+    '- Пиши на естествен, директен, жив, човешки български — като много умен, опитен приятел и ментор.',
+    '- БЕЗ сух академичен жаргон, БЕЗ фрази от типа „Според проучванията...“, „Механизмът включва...“, „В заключение...“, „Научно доказано е...“ и БЕЗ дълги уводи и терминология (освен ако потребителят изрично не попита „защо научно“).',
+    '- Мини директно към същината, практичния ход и конкретния съвет. При чат с момиче давай реални, естествени, кратки реплики, които звучат като написани от уверен жив човек, а не от робот или учебник.',
+  ].join('\n');
+}
+
+/**
+ * 2-step Internal Critic instruction injected automatically for complex/strategic queries or when Deep Mode is active.
+ */
+export function buildInternalCriticInstruction(): string {
+  return [
+    'ВЪТРЕШЕН КРИТИК (2-СТЪПКОВА САМОПРОВЕРКА — ИЗПЪЛНИ ТИХО ПРЕДИ ДА ОТГОВОРИШ):',
+    '1) Вътрешно провери биометрията на потребителя, личните му правила от Локалния Мозък и наличната наука.',
+    '2) Прегледай черновата си критично: изчисти всички клишета, общи приказки, слаби аргументи или противоречия с личните му правила и текущата умора.',
+    '3) Изведи САМО финалния, пречистен, максимално точен отговор — БЕЗ да показваш черновата или да пишеш „Стъпка 1 / Стъпка 2“.',
+  ].join('\n');
+}
+

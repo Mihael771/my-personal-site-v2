@@ -328,6 +328,22 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
       : undefined;
   const codexFollowed =
     typeof obj.codexFollowed === 'boolean' ? obj.codexFollowed : undefined;
+  const bodyTempC = clampOptionalNum(obj.bodyTempC, 34, 43, 1);
+  const spo2PercentRaw = clampOptionalNum(obj.spo2Percent, 70, 100, 0);
+  const spo2Percent =
+    spo2PercentRaw !== undefined ? Math.round(spo2PercentRaw) : undefined;
+  const respiratoryRate = clampOptionalNum(obj.respiratoryRate, 5, 60, 1);
+  const bloodPressureSysRaw = clampOptionalNum(obj.bloodPressureSys, 60, 260, 0);
+  const bloodPressureSys =
+    bloodPressureSysRaw !== undefined ? Math.round(bloodPressureSysRaw) : undefined;
+  const bloodPressureDiaRaw = clampOptionalNum(obj.bloodPressureDia, 30, 180, 0);
+  const bloodPressureDia =
+    bloodPressureDiaRaw !== undefined ? Math.round(bloodPressureDiaRaw) : undefined;
+  const skinTempDeviationC = clampOptionalNum(obj.skinTempDeviationC, -5, 5, 2);
+  const vitalFeelingNote =
+    typeof obj.vitalFeelingNote === 'string' && obj.vitalFeelingNote.trim()
+      ? obj.vitalFeelingNote.trim().slice(0, 300)
+      : undefined;
 
   return {
     date: obj.date,
@@ -371,6 +387,13 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
     ...(mainFocusPillar !== undefined ? { mainFocusPillar } : {}),
     ...(energyRoi !== undefined ? { energyRoi } : {}),
     ...(codexFollowed !== undefined ? { codexFollowed } : {}),
+    ...(bodyTempC !== undefined ? { bodyTempC } : {}),
+    ...(spo2Percent !== undefined ? { spo2Percent } : {}),
+    ...(respiratoryRate !== undefined ? { respiratoryRate } : {}),
+    ...(bloodPressureSys !== undefined ? { bloodPressureSys } : {}),
+    ...(bloodPressureDia !== undefined ? { bloodPressureDia } : {}),
+    ...(skinTempDeviationC !== undefined ? { skinTempDeviationC } : {}),
+    ...(vitalFeelingNote !== undefined ? { vitalFeelingNote } : {}),
     ...(typeof obj.watchSyncedAt === 'string' && obj.watchSyncedAt.trim()
       ? { watchSyncedAt: obj.watchSyncedAt.trim() }
       : {}),
@@ -952,6 +975,13 @@ export function mergePartialDailyLog(
       performanceHardness: draft.performanceHardness ?? existing?.performanceHardness,
       performanceStamina: draft.performanceStamina ?? existing?.performanceStamina,
       refractoryPeriod: draft.refractoryPeriod ?? existing?.refractoryPeriod,
+      bodyTempC: draft.bodyTempC ?? existing?.bodyTempC,
+      spo2Percent: draft.spo2Percent ?? existing?.spo2Percent,
+      respiratoryRate: draft.respiratoryRate ?? existing?.respiratoryRate,
+      bloodPressureSys: draft.bloodPressureSys ?? existing?.bloodPressureSys,
+      bloodPressureDia: draft.bloodPressureDia ?? existing?.bloodPressureDia,
+      skinTempDeviationC: draft.skinTempDeviationC ?? existing?.skinTempDeviationC,
+      vitalFeelingNote: draft.vitalFeelingNote ?? existing?.vitalFeelingNote,
     };
   }
 
@@ -977,6 +1007,13 @@ export function mergePartialDailyLog(
     activeCalories: draft.activeCalories,
     restingCalories: draft.restingCalories,
     completedHabits: draft.completedHabits,
+    bodyTempC: draft.bodyTempC ?? existing?.bodyTempC,
+    spo2Percent: draft.spo2Percent ?? existing?.spo2Percent,
+    respiratoryRate: draft.respiratoryRate ?? existing?.respiratoryRate,
+    bloodPressureSys: draft.bloodPressureSys ?? existing?.bloodPressureSys,
+    bloodPressureDia: draft.bloodPressureDia ?? existing?.bloodPressureDia,
+    skinTempDeviationC: draft.skinTempDeviationC ?? existing?.skinTempDeviationC,
+    vitalFeelingNote: draft.vitalFeelingNote ?? existing?.vitalFeelingNote,
     sexCount: draft.sexCount ?? existing?.sexCount,
     sexTimeHm: draft.sexTimeHm ?? existing?.sexTimeHm,
     masturbationCount: draft.masturbationCount ?? existing?.masturbationCount,
@@ -1061,6 +1098,13 @@ type OptionalDailyLogField =
   | 'mainFocusPillar'
   | 'energyRoi'
   | 'codexFollowed'
+  | 'bodyTempC'
+  | 'spo2Percent'
+  | 'respiratoryRate'
+  | 'bloodPressureSys'
+  | 'bloodPressureDia'
+  | 'skinTempDeviationC'
+  | 'vitalFeelingNote'
   | 'watchSyncedAt';
 
 export function mergeUnifiedDailyLog(
@@ -1131,6 +1175,13 @@ export function mergeUnifiedDailyLog(
     mainFocusPillar: pick('mainFocusPillar'),
     energyRoi: pick('energyRoi'),
     codexFollowed: pick('codexFollowed'),
+    bodyTempC: pick('bodyTempC'),
+    spo2Percent: pick('spo2Percent'),
+    respiratoryRate: pick('respiratoryRate'),
+    bloodPressureSys: pick('bloodPressureSys'),
+    bloodPressureDia: pick('bloodPressureDia'),
+    skinTempDeviationC: pick('skinTempDeviationC'),
+    vitalFeelingNote: pick('vitalFeelingNote'),
     watchSyncedAt: pick('watchSyncedAt'),
   };
 }
@@ -1232,7 +1283,11 @@ export function buildLast7CompletedDaysOverview(params: {
       (log?.sexCount ?? 0) > 0 ||
       (log?.masturbationCount ?? 0) > 0 ||
       Boolean(log?.pelvicFloorDone) ||
-      Boolean(log?.preDatePrimingDone);
+      Boolean(log?.preDatePrimingDone) ||
+      log?.bodyTempC !== undefined ||
+      log?.spo2Percent !== undefined ||
+      log?.respiratoryRate !== undefined ||
+      log?.bloodPressureSys !== undefined;
     const isComplete = morningFilled && (stepsFilled || caloriesFilled);
 
     const energy = log

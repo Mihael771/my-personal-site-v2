@@ -265,8 +265,41 @@ export interface DailyBiometricLog {
   mainFocusPillar?: MainFocusPillar; // Основна сфера на фокус за деня
   energyRoi?: EnergyRoiStatus; // Дали денят е заредил или изцедил енергията
   codexFollowed?: boolean; // Дали е спазен Личният Кодекс днес
+  bodyTempC?: number; // телесна температура (°C, напр. 36.6)
+  spo2Percent?: number; // кислородна сатурация (%, напр. 98)
+  respiratoryRate?: number; // честота на дишане в покой/сън (вдишвания/мин, напр. 14)
+  bloodPressureSys?: number; // систолично кръвно налягане (mmHg, напр. 120)
+  bloodPressureDia?: number; // диастолично кръвно налягане (mmHg, напр. 80)
+  skinTempDeviationC?: number; // отклонение на кожна температура от часовника (°C, напр. +0.5)
+  vitalFeelingNote?: string; // кратка бележка за физическото усещане/симптоми
   watchSyncedAt?: string; // ISO timestamp when synced from Huawei Watch / Intervals.icu
   updatedAt?: string;
+}
+
+export type IllnessEpisodeStatus = 'active' | 'recovering' | 'resolved';
+
+export type VitalsClassification = 'illness' | 'sleep_debt' | 'overtraining' | 'mixed';
+
+export interface IllnessDailyCheckin {
+  date: string; // YYYY-MM-DD
+  severity1to10: number;
+  tempC?: number;
+  rhr?: number;
+  hrv?: number;
+  note?: string;
+}
+
+export interface IllnessEpisode {
+  id: string;
+  startDate: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD
+  status: IllnessEpisodeStatus;
+  primaryClassification: VitalsClassification;
+  peakTempC?: number;
+  summary?: string;
+  symptoms: string[];
+  dailyCheckins: IllnessDailyCheckin[];
+  estimatedRecoveryDays: number;
 }
 
 export type CoachAdviceTier = 'critical' | 'optimization' | 'achievement';
@@ -569,6 +602,46 @@ export interface DatingProfileFlagsTracker {
   redFlags: string[];
 }
 
+export type AiToneMode = 'human' | 'balanced' | 'scientific';
+
+export type BackgroundResourceMode = 'paused' | 'eco' | 'normal' | 'turbo';
+
+export interface ResourceControlSettings {
+  maxRamLimitMb: number;
+  backgroundMode: BackgroundResourceMode;
+  autoEmergencyBrake: boolean;
+  maxCpuLagMs: number;
+}
+
+export interface AiRoutingTrace {
+  usedInternet: boolean;
+  webSourcesCount: number;
+  usedLocalRulesCount: number;
+  usedGemini?: boolean;
+  usedDeepMode: boolean;
+  confidenceScore: number;
+  autoDecisionReason?: string;
+}
+
+export interface AiMessageMeta {
+  usedGemini: boolean;
+  modelName?: string;
+  fallbackUsed?: boolean;
+  toneUsed?: AiToneMode;
+  routingTrace?: AiRoutingTrace;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'model';
+  text: string;
+  timestampHm?: string;
+  createdAt?: string;
+  question?: string;
+  sources?: LiveAiCoachSource[];
+  aiMeta?: AiMessageMeta;
+}
+
 export interface DatingProfile {
   id: string;
   name: string;
@@ -579,6 +652,7 @@ export interface DatingProfile {
   interactions?: DatingProfileInteraction[];
   flagsTracker?: DatingProfileFlagsTracker;
   externalGeminiChatUrl?: string;
+  aiChatMessages?: ChatMessage[];
   updatedAt?: string;
 }
 
@@ -761,6 +835,10 @@ export interface DiaryState {
   webAutoLearnSettings?: WebAutoLearnSettings;
   brainRetentionSettings?: BrainRetentionSettings;
   uiAdaptation?: UiAdaptationState;
+  aiToneMode?: AiToneMode;
+  autopilotEnabled?: boolean;
+  resourceControlSettings?: ResourceControlSettings;
+  illnessEpisodes?: IllnessEpisode[];
 }
 
 export interface MuscleDefinition {

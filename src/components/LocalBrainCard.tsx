@@ -381,7 +381,13 @@ export function LocalBrainCard({
     setDeepProgress(null);
     setStatusMessage('Търсене в OpenAlex, Europe PMC и Wikipedia (0 €)...');
     try {
-      const res = await runDailyAutonomousStudy(settings.customTopics);
+      const res = await runDailyAutonomousStudy(settings.customTopics, {
+        isManualUserTriggered: true,
+      });
+      if (res.skippedReason) {
+        setStatusMessage(`🛡️ ${res.skippedReason}`);
+        return;
+      }
       await onRefreshWebKnowledge();
       await onSaveWebAutoLearnSettings({
         ...settings,
@@ -411,6 +417,10 @@ export function LocalBrainCard({
         settings.customTopics,
         controller.signal,
       );
+      if (res.skippedReason) {
+        setStatusMessage(`🛡️ ${res.skippedReason}`);
+        return;
+      }
       await onRefreshWebKnowledge();
       await onSaveWebAutoLearnSettings({
         ...settings,

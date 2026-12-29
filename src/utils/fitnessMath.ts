@@ -53,6 +53,11 @@ import {
 import { sanitizeMediaGallery } from './imageVault';
 import { sanitizePersonalWins } from './personalMomentumEngine';
 import { sanitizeUiAdaptation } from './adaptiveUiEngine';
+import { sanitizeIllnessEpisodes } from './vitalsTriageEngine';
+import {
+  sanitizeAiToneMode,
+  sanitizeResourceControlSettings,
+} from './resourceGuard';
 import { sanitizeBrainRetentionSettings } from './storageDiagnostics';
 
 export const MUSCLE_GROUPS: MuscleDefinition[] = [
@@ -2245,6 +2250,15 @@ export function parseDiaryPayload(rawText: string): {
       candidate.brainRetentionSettings,
     );
     const uiAdaptation = sanitizeUiAdaptation(candidate.uiAdaptation);
+    const aiToneMode = sanitizeAiToneMode(candidate.aiToneMode);
+    const autopilotEnabled =
+      typeof candidate.autopilotEnabled === 'boolean'
+        ? candidate.autopilotEnabled
+        : undefined;
+    const resourceControlSettings = sanitizeResourceControlSettings(
+      candidate.resourceControlSettings,
+    );
+    const illnessEpisodes = sanitizeIllnessEpisodes(candidate.illnessEpisodes);
 
     return {
       ok: true,
@@ -2280,6 +2294,10 @@ export function parseDiaryPayload(rawText: string): {
         ...(webAutoLearnSettings !== undefined ? { webAutoLearnSettings } : {}),
         ...(brainRetentionSettings !== undefined ? { brainRetentionSettings } : {}),
         ...(uiAdaptation !== undefined ? { uiAdaptation } : {}),
+        ...(aiToneMode !== undefined ? { aiToneMode } : {}),
+        ...(autopilotEnabled !== undefined ? { autopilotEnabled } : {}),
+        ...(resourceControlSettings !== undefined ? { resourceControlSettings } : {}),
+        ...(illnessEpisodes !== undefined ? { illnessEpisodes } : {}),
       },
     };
   } catch {

@@ -9,6 +9,7 @@ import {
   saveWebKnowledgeItems,
 } from './imageVault';
 import { extractLocalKeywords } from './localBrain';
+import { resourceGuard } from './resourceGuard';
 
 const REQUEST_TIMEOUT_MS = 6000;
 
@@ -224,8 +225,15 @@ export function translateBulgarianQueryToEnglish(query: string): string {
   return clean;
 }
 
-async function fetchJsonWithTimeout<T>(url: string, timeoutMs = REQUEST_TIMEOUT_MS): Promise<T | null> {
+async function fetchJsonWithTimeout<T>(
+  url: string,
+  timeoutMs = REQUEST_TIMEOUT_MS,
+  externalSignal?: AbortSignal,
+): Promise<T | null> {
+  if (externalSignal?.aborted) return null;
   const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  externalSignal?.addEventListener('abort', onExternalAbort, { once: true });
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
     const res = await fetch(url, {
@@ -241,6 +249,7 @@ async function fetchJsonWithTimeout<T>(url: string, timeoutMs = REQUEST_TIMEOUT_
     return null;
   } finally {
     clearTimeout(timer);
+    externalSignal?.removeEventListener('abort', onExternalAbort);
   }
 }
 
@@ -359,9 +368,10 @@ async function fetchOpenAlexStudies(
   enQuery: string,
   originalTopic: string,
   domain: ExpertDomain,
+  signal?: AbortSignal,
 ): Promise<WebKnowledgeItem[]> {
   const url = `https://api.openalex.org/works?search=${encodeURIComponent(enQuery)}&filter=publication_year:>2018&sort=cited_by_count:desc&per-page=8`;
-  const data = await fetchJsonWithTimeout<OpenAlexResponse>(url);
+  const data = await fetchJsonWithTimeout<OpenAlexResponse>(url, REQUEST_TIMEOUT_MS, signal);
   if (!data?.results || !Array.isArray(data.results)) return [];
 
   const nowIso = new Date().toISOString();
@@ -425,9 +435,10 @@ async function fetchEuropePmcStudies(
   enQuery: string,
   originalTopic: string,
   domain: ExpertDomain,
+  signal?: AbortSignal,
 ): Promise<WebKnowledgeItem[]> {
   const url = `https://www.ebi.ac.uk/europepmc/webservices/rest/search?query=${encodeURIComponent(enQuery)}&format=json&resultType=core&pageSize=8`;
-  const data = await fetchJsonWithTimeout<EuropePmcResponse>(url);
+  const data = await fetchJsonWithTimeout<EuropePmcResponse>(url, REQUEST_TIMEOUT_MS, signal);
   const results = data?.resultList?.result;
   if (!Array.isArray(results)) return [];
 
@@ -492,14 +503,15 @@ async function fetchWikipediaSummary(
   searchQuery: string,
   originalTopic: string,
   domain: ExpertDomain,
+  signal?: AbortSignal,
 ): Promise<WebKnowledgeItem | null> {
   const searchUrl = `https://${lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(searchQuery)}&srlimit=1&utf8=1&format=json&origin=*`;
-  const searchRes = await fetchJsonWithTimeout<WikiSearchResponse>(searchUrl);
+  const searchRes = await fetchJsonWithTimeout<WikiSearchResponse>(searchUrl, REQUEST_TIMEOUT_MS, signal);
   const topTitle = searchRes?.query?.search?.[0]?.title?.trim();
   if (!topTitle) return null;
 
   const summaryUrl = `https://${lang}.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(topTitle.replace(/ /g, '_'))}`;
-  const summaryRes = await fetchJsonWithTimeout<WikiSummaryResponse>(summaryUrl);
+  const summaryRes = await fetchJsonWithTimeout<WikiSummaryResponse>(summaryUrl, REQUEST_TIMEOUT_MS, signal);
   const extract = summaryRes?.extract?.trim() || '';
   if (extract.length < 40) return null;
 
@@ -543,22 +555,28 @@ export interface ResearchTopicResult {
 export async function researchTopicAndLearn(
   query: string,
   domain: ExpertDomain,
+  signal?: AbortSignal,
 ): Promise<ResearchTopicResult> {
   const cleanQuery = query.trim();
-  if (!cleanQuery) {
+  if (!cleanQuery || signal?.aborted) {
     const all = await getAllWebKnowledge();
     return { addedCount: 0, fetchedCount: 0, totalLibraryCount: all.length, addedItems: [], enQuery: '' };
   }
 
   const enQuery = translateBulgarianQueryToEnglish(cleanQuery);
   const [oaItems, epmcItems, bgWiki, enWiki] = await Promise.all([
-    fetchOpenAlexStudies(enQuery, cleanQuery, domain),
-    fetchEuropePmcStudies(enQuery, cleanQuery, domain),
+    fetchOpenAlexStudies(enQuery, cleanQuery, domain, signal),
+    fetchEuropePmcStudies(enQuery, cleanQuery, domain, signal),
     /[а-яё]/i.test(cleanQuery)
-      ? fetchWikipediaSummary('bg', cleanQuery, cleanQuery, domain)
+      ? fetchWikipediaSummary('bg', cleanQuery, cleanQuery, domain, signal)
       : Promise.resolve(null),
-    fetchWikipediaSummary('en', enQuery, cleanQuery, domain),
+    fetchWikipediaSummary('en', enQuery, cleanQuery, domain, signal),
   ]);
+
+  if (signal?.aborted) {
+    const all = await getAllWebKnowledge();
+    return { addedCount: 0, fetchedCount: 0, totalLibraryCount: all.length, addedItems: [], enQuery };
+  }
 
   const combined: WebKnowledgeItem[] = [
     ...oaItems.slice(0, 5),
@@ -596,62 +614,120 @@ function pickRotatingTopic(
  */
 export async function runDailyAutonomousStudy(
   customTopics?: string[],
-): Promise<{ addedCount: number; totalLibraryCount: number; topicsStudied: string[] }> {
-  const existing = await getAllWebKnowledge();
-  const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
-  const domains: ExpertDomain[] = ['sport', 'health', 'sexology_love'];
-
-  let addedCount = 0;
-  let totalLibraryCount = existing.length;
-  const topicsStudied: string[] = [];
-
-  for (const domain of domains) {
-    const topic = pickRotatingTopic(domain, seenTopics, domain === 'sport' ? customTopics : undefined);
-    topicsStudied.push(topic);
-    const res = await researchTopicAndLearn(topic, domain);
-    addedCount += res.addedCount;
-    totalLibraryCount = res.totalLibraryCount;
-    seenTopics.add(topic.toLowerCase());
+  options?: { isManualUserTriggered?: boolean; signal?: AbortSignal },
+): Promise<{ addedCount: number; totalLibraryCount: number; topicsStudied: string[]; skippedReason?: string }> {
+  const guardCheck = resourceGuard.canRunBackgroundTask({
+    isManualUserTriggered: options?.isManualUserTriggered,
+  });
+  if (!guardCheck.allowed) {
+    const existing = await getAllWebKnowledge();
+    return {
+      addedCount: 0,
+      totalLibraryCount: existing.length,
+      topicsStudied: [],
+      skippedReason: guardCheck.reason,
+    };
   }
 
-  return { addedCount, totalLibraryCount, topicsStudied };
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  options?.signal?.addEventListener('abort', onExternalAbort, { once: true });
+  const unregister = resourceGuard.registerTask(controller, 'Дневно научно самообучение');
+
+  try {
+    const existing = await getAllWebKnowledge();
+    const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
+    const domains: ExpertDomain[] = ['sport', 'health', 'sexology_love'];
+
+    let addedCount = 0;
+    let totalLibraryCount = existing.length;
+    const topicsStudied: string[] = [];
+
+    for (let i = 0; i < domains.length; i += 1) {
+      if (controller.signal.aborted) break;
+      const domain = domains[i];
+      const topic = pickRotatingTopic(domain, seenTopics, domain === 'sport' ? customTopics : undefined);
+      topicsStudied.push(topic);
+      const res = await researchTopicAndLearn(topic, domain, controller.signal);
+      addedCount += res.addedCount;
+      totalLibraryCount = res.totalLibraryCount;
+      seenTopics.add(topic.toLowerCase());
+      if (i < domains.length - 1 && !controller.signal.aborted) {
+        const delayMs = Math.max(250, resourceGuard.getPauseDelayMs() || 400);
+        await sleepMs(delayMs);
+      }
+    }
+
+    return { addedCount, totalLibraryCount, topicsStudied };
+  } finally {
+    unregister();
+    options?.signal?.removeEventListener('abort', onExternalAbort);
+  }
 }
 
 /**
- * Mode 3: Quiet background study while the browser tab stays open (every 2h default, fetches ~2 studies silently, 0 Gemini calls).
+ * Mode 3: Quiet background study while the browser tab stays open (interval governed by ResourceGuard, 0 Gemini calls).
  */
 export async function runBackgroundQuietStudy(
   customTopics?: string[],
-): Promise<{ addedCount: number; totalLibraryCount: number; domain: ExpertDomain; topic: string }> {
-  const existing = await getAllWebKnowledge();
-  const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
-
-  // Pick the domain with the fewest studies to naturally balance knowledge
-  const counts: Record<ExpertDomain, number> = { sport: 0, health: 0, sexology_love: 0 };
-  for (const item of existing) {
-    if (item.domain in counts) counts[item.domain] += 1;
+): Promise<{ addedCount: number; totalLibraryCount: number; domain: ExpertDomain; topic: string; skippedReason?: string }> {
+  const guardCheck = resourceGuard.canRunBackgroundTask();
+  if (!guardCheck.allowed) {
+    const existing = await getAllWebKnowledge();
+    return {
+      addedCount: 0,
+      totalLibraryCount: existing.length,
+      domain: 'health',
+      topic: '',
+      skippedReason: guardCheck.reason,
+    };
   }
-  const domain = (['sport', 'health', 'sexology_love'] as ExpertDomain[]).sort(
-    (a, b) => counts[a] - counts[b],
-  )[0];
 
-  const topic = pickRotatingTopic(domain, seenTopics, customTopics);
-  const enQuery = translateBulgarianQueryToEnglish(topic);
+  const controller = new AbortController();
+  const unregister = resourceGuard.registerTask(controller, 'Тихо фоново обучение');
 
-  // Light footprint: 1 OpenAlex + 1 EuropePMC call, store up to 2 fresh studies
-  const [oa, epmc] = await Promise.all([
-    fetchOpenAlexStudies(enQuery, topic, domain),
-    fetchEuropePmcStudies(enQuery, topic, domain),
-  ]);
-  const batch = [...oa.slice(0, 1), ...epmc.slice(0, 1)];
-  const saved = await saveWebKnowledgeItems(batch);
+  try {
+    const existing = await getAllWebKnowledge();
+    const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
 
-  return {
-    addedCount: saved.added.length,
-    totalLibraryCount: saved.totalCount,
-    domain,
-    topic,
-  };
+    // Pick the domain with the fewest studies to naturally balance knowledge
+    const counts: Record<ExpertDomain, number> = { sport: 0, health: 0, sexology_love: 0 };
+    for (const item of existing) {
+      if (item.domain in counts) counts[item.domain] += 1;
+    }
+    const domain = (['sport', 'health', 'sexology_love'] as ExpertDomain[]).sort(
+      (a, b) => counts[a] - counts[b],
+    )[0];
+
+    const topic = pickRotatingTopic(domain, seenTopics, customTopics);
+    const enQuery = translateBulgarianQueryToEnglish(topic);
+
+    // Light footprint: 1 OpenAlex + 1 EuropePMC call, store up to 2 fresh studies
+    const [oa, epmc] = await Promise.all([
+      fetchOpenAlexStudies(enQuery, topic, domain, controller.signal),
+      fetchEuropePmcStudies(enQuery, topic, domain, controller.signal),
+    ]);
+    if (controller.signal.aborted) {
+      return {
+        addedCount: 0,
+        totalLibraryCount: existing.length,
+        domain,
+        topic,
+        skippedReason: 'Прекъснато от RAM защитата.',
+      };
+    }
+    const batch = [...oa.slice(0, 1), ...epmc.slice(0, 1)];
+    const saved = await saveWebKnowledgeItems(batch);
+
+    return {
+      addedCount: saved.added.length,
+      totalLibraryCount: saved.totalCount,
+      domain,
+      topic,
+    };
+  } finally {
+    unregister();
+  }
 }
 
 function sleepMs(ms: number): Promise<void> {
@@ -667,8 +743,8 @@ export interface DeepStudyProgress {
 }
 
 /**
- * Mode 4: Intensive Deep Study Session — fetches up to `count` (15 / 30 / 50) studies with 400ms pauses,
- * live progress, and optional AbortSignal / cancellation support.
+ * Mode 4: Intensive Deep Study Session — fetches up to `count` (15 / 30 / 50) studies with ResourceGuard pauses,
+ * live progress, and AbortSignal / Emergency RAM Brake cancellation support.
  */
 export async function runDeepStudyBatch(
   domain: ExpertDomain | 'all',
@@ -676,99 +752,124 @@ export async function runDeepStudyBatch(
   onProgress?: (progress: DeepStudyProgress) => void,
   customTopics?: string[],
   signal?: AbortSignal,
-): Promise<{ addedCount: number; totalLibraryCount: number; aborted?: boolean }> {
-  const existing = await getAllWebKnowledge();
-  const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
-
-  const targetDomains: ExpertDomain[] =
-    domain === 'all' ? ['sport', 'health', 'sexology_love'] : [domain];
-
-  const queue: Array<{ domain: ExpertDomain; topic: string }> = [];
-  const addedTopicSet = new Set<string>();
-
-  // Prioritize custom topics first
-  if (Array.isArray(customTopics)) {
-    for (const ct of customTopics) {
-      const clean = ct.trim();
-      if (!clean || addedTopicSet.has(clean.toLowerCase())) continue;
-      const dom = targetDomains[queue.length % targetDomains.length];
-      queue.push({ domain: dom, topic: clean });
-      addedTopicSet.add(clean.toLowerCase());
-    }
+): Promise<{ addedCount: number; totalLibraryCount: number; aborted?: boolean; skippedReason?: string }> {
+  const guardCheck = resourceGuard.canRunBackgroundTask({ isManualUserTriggered: true });
+  if (!guardCheck.allowed) {
+    const existing = await getAllWebKnowledge();
+    return {
+      addedCount: 0,
+      totalLibraryCount: existing.length,
+      aborted: true,
+      skippedReason: guardCheck.reason,
+    };
   }
 
-  // Round-robin built-in scientific topics across target domains
-  const maxPerDomain = Math.max(...targetDomains.map((d) => AUTONOMOUS_STUDY_TOPICS[d].length));
-  for (let i = 0; i < maxPerDomain; i += 1) {
-    for (const dom of targetDomains) {
-      const topic = AUTONOMOUS_STUDY_TOPICS[dom][i];
-      if (!topic || addedTopicSet.has(topic.toLowerCase())) continue;
-      // Prefer unseen topics first by putting seen ones at the back
-      if (!seenTopics.has(topic.toLowerCase())) {
+  const controller = new AbortController();
+  const onExternalAbort = () => controller.abort();
+  if (signal?.aborted) {
+    controller.abort();
+  } else {
+    signal?.addEventListener('abort', onExternalAbort, { once: true });
+  }
+  const unregister = resourceGuard.registerTask(controller, `Интензивна сесия (+${count})`);
+
+  try {
+    const existing = await getAllWebKnowledge();
+    const seenTopics = new Set(existing.map((i) => i.topic.toLowerCase()));
+
+    const targetDomains: ExpertDomain[] =
+      domain === 'all' ? ['sport', 'health', 'sexology_love'] : [domain];
+
+    const queue: Array<{ domain: ExpertDomain; topic: string }> = [];
+    const addedTopicSet = new Set<string>();
+
+    // Prioritize custom topics first
+    if (Array.isArray(customTopics)) {
+      for (const ct of customTopics) {
+        const clean = ct.trim();
+        if (!clean || addedTopicSet.has(clean.toLowerCase())) continue;
+        const dom = targetDomains[queue.length % targetDomains.length];
+        queue.push({ domain: dom, topic: clean });
+        addedTopicSet.add(clean.toLowerCase());
+      }
+    }
+
+    // Round-robin built-in scientific topics across target domains
+    const maxPerDomain = Math.max(...targetDomains.map((d) => AUTONOMOUS_STUDY_TOPICS[d].length));
+    for (let i = 0; i < maxPerDomain; i += 1) {
+      for (const dom of targetDomains) {
+        const topic = AUTONOMOUS_STUDY_TOPICS[dom][i];
+        if (!topic || addedTopicSet.has(topic.toLowerCase())) continue;
+        if (!seenTopics.has(topic.toLowerCase())) {
+          queue.push({ domain: dom, topic });
+          addedTopicSet.add(topic.toLowerCase());
+        }
+      }
+    }
+    for (let i = 0; i < maxPerDomain; i += 1) {
+      for (const dom of targetDomains) {
+        const topic = AUTONOMOUS_STUDY_TOPICS[dom][i];
+        if (!topic || addedTopicSet.has(topic.toLowerCase())) continue;
         queue.push({ domain: dom, topic });
         addedTopicSet.add(topic.toLowerCase());
       }
     }
-  }
-  for (let i = 0; i < maxPerDomain; i += 1) {
-    for (const dom of targetDomains) {
-      const topic = AUTONOMOUS_STUDY_TOPICS[dom][i];
-      if (!topic || addedTopicSet.has(topic.toLowerCase())) continue;
-      queue.push({ domain: dom, topic });
-      addedTopicSet.add(topic.toLowerCase());
-    }
-  }
 
-  const maxSteps = Math.min(queue.length, Math.max(4, Math.ceil(count / 2)));
-  let totalAdded = 0;
-  let totalLibraryCount = existing.length;
-  let aborted = false;
+    const maxSteps = Math.min(queue.length, Math.max(4, Math.ceil(count / 2)));
+    let totalAdded = 0;
+    let totalLibraryCount = existing.length;
+    let aborted = false;
 
-  for (let idx = 0; idx < maxSteps; idx += 1) {
-    if (signal?.aborted) {
-      aborted = true;
-      break;
-    }
-    const step = queue[idx];
-    onProgress?.({
-      completedSteps: idx,
-      totalSteps: maxSteps,
-      addedSoFar: totalAdded,
-      currentTopic: step.topic,
-      currentDomain: step.domain,
-    });
-
-    const res = await researchTopicAndLearn(step.topic, step.domain);
-    totalAdded += res.addedCount;
-    totalLibraryCount = res.totalLibraryCount;
-
-    onProgress?.({
-      completedSteps: idx + 1,
-      totalSteps: maxSteps,
-      addedSoFar: totalAdded,
-      currentTopic: step.topic,
-      currentDomain: step.domain,
-    });
-
-    if (signal?.aborted) {
-      aborted = true;
-      break;
-    }
-    if (totalAdded >= count) break;
-    if (idx < maxSteps - 1) {
-      await sleepMs(400);
-      if (signal?.aborted) {
+    for (let idx = 0; idx < maxSteps; idx += 1) {
+      if (controller.signal.aborted) {
         aborted = true;
         break;
       }
-    }
-  }
+      const step = queue[idx];
+      onProgress?.({
+        completedSteps: idx,
+        totalSteps: maxSteps,
+        addedSoFar: totalAdded,
+        currentTopic: step.topic,
+        currentDomain: step.domain,
+      });
 
-  return {
-    addedCount: totalAdded,
-    totalLibraryCount,
-    ...(aborted ? { aborted: true } : {}),
-  };
+      const res = await researchTopicAndLearn(step.topic, step.domain, controller.signal);
+      totalAdded += res.addedCount;
+      totalLibraryCount = res.totalLibraryCount;
+
+      onProgress?.({
+        completedSteps: idx + 1,
+        totalSteps: maxSteps,
+        addedSoFar: totalAdded,
+        currentTopic: step.topic,
+        currentDomain: step.domain,
+      });
+
+      if (controller.signal.aborted) {
+        aborted = true;
+        break;
+      }
+      if (totalAdded >= count) break;
+      if (idx < maxSteps - 1) {
+        const pauseMs = Math.max(250, resourceGuard.getPauseDelayMs() || 400);
+        await sleepMs(pauseMs);
+        if (controller.signal.aborted) {
+          aborted = true;
+          break;
+        }
+      }
+    }
+
+    return {
+      addedCount: totalAdded,
+      totalLibraryCount,
+      ...(aborted ? { aborted: true } : {}),
+    };
+  } finally {
+    unregister();
+    signal?.removeEventListener('abort', onExternalAbort);
+  }
 }
 
 function tokenMatches(qTok: string, docTok: string): boolean {

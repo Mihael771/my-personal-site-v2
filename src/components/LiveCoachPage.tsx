@@ -33,6 +33,8 @@ import {
   Zap,
 } from 'lucide-react';
 import type {
+  AiMessageMeta,
+  AiToneMode,
   BrainRetentionSettings,
   BrainTelemetry,
   DailyBiometricLog,
@@ -45,6 +47,7 @@ import type {
   LiveAiCoachSource,
   LocalBrainRule,
   MediaGalleryItem,
+  ResourceControlSettings,
   SavedCoachProtocol,
   UiAdaptationState,
   WebAutoLearnSettings,
@@ -72,6 +75,7 @@ import {
   type LiveAiCoachHistoryMessage,
   type LiveCoachQuotaState,
 } from '../utils/liveAiCoach';
+import { AiMessageMetaBar } from './AiMessageMetaBar';
 import { DateBlueprintPlannerCard } from './DateBlueprintPlannerCard';
 import { DatingProfilesPanel } from './DatingProfilesPanel';
 import {
@@ -80,6 +84,8 @@ import {
 } from './GeminiChatImportModal';
 import { ImageLightboxModal } from './ImageLightboxModal';
 import { LocalBrainCard } from './LocalBrainCard';
+import { ResourceGuardPanel } from './ResourceGuardPanel';
+import { ResourceGuardStrip } from './ResourceGuardStrip';
 import { UiAdaptationPanel } from './UiAdaptationPanel';
 import { AdaptiveModuleStack } from './AdaptiveModuleStack';
 import { VisualMediaVaultCard } from './VisualMediaVaultCard';
@@ -91,7 +97,6 @@ import {
   applyMessageFeedback,
   calculateBotIQ,
   domainToCategory,
-  evaluateKnowledgeConfidence,
   extractLocalKeywords,
   learnFromUserMessage,
   recordDailyIqHistoryPoint,
@@ -100,6 +105,7 @@ import {
   upsertLocalBrainRuleUnlimited,
 } from '../utils/localBrain';
 import {
+  AI_TONE_META,
   EXPERT_DOMAIN_META,
   resolveEffectiveDomains,
 } from '../utils/expertDomains';
@@ -120,6 +126,12 @@ import {
   saveImageToVault,
   saveWebKnowledgeItems,
 } from '../utils/imageVault';
+import {
+  resourceGuard,
+  resolveAiToneMode,
+  type ResourceGuardSnapshot,
+} from '../utils/resourceGuard';
+import { decideExecutionPlan } from '../utils/smartRouter';
 
 export interface LiveCoachPendingPrompt {
   mode: LiveAiCoachMode;
@@ -147,6 +159,9 @@ interface LiveCoachPageProps {
   mediaGallery?: MediaGalleryItem[];
   webAutoLearnSettings?: WebAutoLearnSettings;
   brainRetentionSettings?: BrainRetentionSettings;
+  aiToneMode?: AiToneMode;
+  autopilotEnabled?: boolean;
+  resourceControlSettings?: ResourceControlSettings;
   diaryState?: DiaryState;
   actualStartupLoadMs?: number | null;
   onSaveGeminiApiKey: (nextKey: string) => Promise<void>;
@@ -160,6 +175,9 @@ interface LiveCoachPageProps {
   onSaveMediaGallery?: (nextGallery: MediaGalleryItem[]) => Promise<void>;
   onSaveWebAutoLearnSettings?: (nextSettings: WebAutoLearnSettings) => Promise<void>;
   onSaveBrainRetentionSettings?: (nextSettings: BrainRetentionSettings) => Promise<void>;
+  onSaveAiToneMode?: (nextTone: AiToneMode) => Promise<void>;
+  onSaveAutopilotEnabled?: (enabled: boolean) => Promise<void>;
+  onSaveResourceControlSettings?: (next: ResourceControlSettings) => Promise<void>;
   uiAdaptation: UiAdaptationState;
   onUpdateUiAdaptation: (next: UiAdaptationState) => void;
   onResetUiAdaptation: () => void;
@@ -186,6 +204,7 @@ interface ChatTurn {
   mentorConsulted?: boolean;
   learnedLessons?: GeminiMentorLesson[];
   rememberedTakeaway?: boolean;
+  aiMeta?: AiMessageMeta;
 }
 
 interface CoachErrorInfo {
@@ -437,11 +456,22 @@ export function LiveCoachPage({
   uiAdaptation,
   onUpdateUiAdaptation,
   onResetUiAdaptation,
+  aiToneMode,
+  autopilotEnabled,
+  onSaveAiToneMode,
+  onSaveAutopilotEnabled,
   onJumpToModule,
   moduleFocusRequest,
   pendingPrompt,
   onConsumePendingPrompt,
 }: LiveCoachPageProps) {
+  const effectiveToneMode: AiToneMode = resolveAiToneMode(aiToneMode);
+  const effectiveAutopilot = autopilotEnabled ?? true;
+  const [deepModeEnabled, setDeepModeEnabled] = useState(false);
+  const [resourceSnapshot, setResourceSnapshot] = useState<ResourceGuardSnapshot>(() =>
+    resourceGuard.getSnapshot(),
+  );
+
   const [activeMode, setActiveMode] = useState<LiveAiCoachMode>(
     pendingPrompt?.mode ?? 'training',
   );
@@ -529,15 +559,29 @@ export function LiveCoachPage({
     void onSaveBrainTelemetry(updated);
   }, [botIq.totalIq, effectiveTelemetry, onSaveBrainTelemetry, webKnowledgeLoaded]);
 
-  // Quiet background study while tab stays open (every backgroundIntervalHours, default 2h, 0 Gemini API calls)
+  // Subscribe to ResourceGuard live telemetry & register RAM cleanup hook (cleans up on unmount)
+  useEffect(() => {
+    const unsub = resourceGuard.subscribe(setResourceSnapshot);
+    const unregCleanup = resourceGuard.registerCleanupCallback(() => {
+      setTurnImagesCache({});
+    });
+    return () => {
+      unsub();
+      unregCleanup();
+    };
+  }, []);
+
+  // Quiet background study while tab stays open (governed by ResourceGuard backgroundMode: paused / eco 3h / normal 2h / turbo 45m)
   useEffect(() => {
     if (!effectiveWebSettings.enabled) return;
-    const intervalHours = Math.max(0.5, effectiveWebSettings.backgroundIntervalHours ?? 2);
-    const intervalMs = Math.round(intervalHours * 3_600_000);
+    if (resourceSnapshot.settings.backgroundMode === 'paused') return;
+    const intervalMs = resourceGuard.getQuietStudyIntervalMs();
+    if (intervalMs <= 0) return;
 
     const timer = window.setInterval(() => {
       if (document.visibilityState !== 'visible') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+      if (!resourceGuard.canRunBackgroundTask().allowed) return;
       void runBackgroundQuietStudy(effectiveWebSettings.customTopics).then(async (res) => {
         if (res.addedCount > 0) {
           await refreshWebKnowledge();
@@ -548,22 +592,25 @@ export function LiveCoachPage({
     return () => window.clearInterval(timer);
   }, [
     effectiveWebSettings.enabled,
-    effectiveWebSettings.backgroundIntervalHours,
     effectiveWebSettings.customTopics,
+    resourceSnapshot.settings.backgroundMode,
     refreshWebKnowledge,
   ]);
 
-  // Daily autonomous study check (non-blocking, 0 Gemini API calls)
+  // Daily autonomous study check (non-blocking, governed by ResourceGuard, 0 Gemini API calls)
   const dailyAutoTriggeredRef = useRef(false);
   useEffect(() => {
     if (!webKnowledgeLoaded || !effectiveWebSettings.enabled || dailyAutoTriggeredRef.current) return;
+    if (resourceSnapshot.settings.backgroundMode === 'paused') return;
     const todayIso = getLocalTodayIso();
     if (effectiveWebSettings.lastAutoSyncDate === todayIso) return;
     if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
     dailyAutoTriggeredRef.current = true;
 
     const timer = window.setTimeout(() => {
+      if (!resourceGuard.canRunBackgroundTask().allowed) return;
       void runDailyAutonomousStudy(effectiveWebSettings.customTopics).then(async (res) => {
+        if (res.skippedReason) return;
         await refreshWebKnowledge();
         if (onSaveWebAutoLearnSettings) {
           await onSaveWebAutoLearnSettings({
@@ -583,6 +630,7 @@ export function LiveCoachPage({
   }, [
     webKnowledgeLoaded,
     effectiveWebSettings,
+    resourceSnapshot.settings.backgroundMode,
     onSaveWebAutoLearnSettings,
     refreshWebKnowledge,
   ]);
@@ -1251,19 +1299,47 @@ export function LiveCoachPage({
         webKnowledge,
       );
 
-      // Part 4: Free internet research (0 €) if toggle is ON and offline library lacks coverage
+      // Detect conflicting biometric cues (e.g. poor sleep or emergency reset active)
+      const latestBio = dailyLogs.length > 0 ? dailyLogs[dailyLogs.length - 1] : null;
+      const hasConflictingBiometrics = Boolean(
+        latestBio &&
+          ((typeof latestBio.sleepHours === 'number' && latestBio.sleepHours < 6.2) ||
+            (typeof latestBio.sleepQuality === 'number' && latestBio.sleepQuality <= 2) ||
+            latestBio.emergencyResetActive === true),
+      );
+
+      // Smart Autopilot Execution Planner (domain, free internet gating, Pro/fast waterfall, Internal Critic)
+      const plan = decideExecutionPlan(
+        effectiveQuestion,
+        imagesToSend.length > 0,
+        matchedLocalRules,
+        matchedWebStudies,
+        resourceGuard.getRouterResourceState(),
+        {
+          explicitDomain: expertDomain,
+          autopilotEnabled: effectiveAutopilot,
+          forceDeepMode: deepModeEnabled,
+          forceMentor: options?.forceMentor,
+          manualAllowInternet: effectiveWebSettings.autoResearchInChat,
+          manualAutoAskMentor: effectiveWebSettings.autoAskGeminiWhenUnsure,
+          hasConflictingBiometrics,
+        },
+      );
+
+      let actuallySearchedInternet = false;
       if (
-        effectiveWebSettings.autoResearchInChat &&
-        matchedWebStudies.length < 2 &&
+        plan.shouldSearchInternet &&
         typeof navigator !== 'undefined' &&
         navigator.onLine !== false
       ) {
+        actuallySearchedInternet = true;
         setLoadingStageLabel(
-          'Търся безплатни научни източници (OpenAlex · EuropePMC · Wikipedia · 0 €)…',
+          'Автопилот: търся безплатни научни източници (OpenAlex · EuropePMC · Wikipedia · 0 €)…',
         );
         const researched = await researchTopicAndLearn(
           effectiveQuestion,
-          domainResolved.primary,
+          plan.primaryDomain,
+          controller.signal,
         );
         if (researched.addedCount > 0) {
           const refreshedAll = await getAllWebKnowledge();
@@ -1277,24 +1353,16 @@ export function LiveCoachPage({
         }
       }
 
-      // Part 5: Confidence evaluation -> automatic single-call Gemini Mentor distillation if < 60%
-      const confidence = evaluateKnowledgeConfidence(
-        effectiveQuestion,
-        matchedLocalRules,
-        matchedWebStudies,
-        { hasImage: imagesToSend.length > 0 },
-      );
-      const shouldConsultMentor = Boolean(
-        options?.forceMentor ||
-          (effectiveWebSettings.autoAskGeminiWhenUnsure && confidence.isUnsure),
-      );
+      const shouldConsultMentor = plan.shouldConsultMentor;
 
       setLoadingStageLabel(
         shouldConsultMentor
-          ? `Увереност ${confidence.score}% → активирам Gemini Ментор & дистилация…`
-          : imagesToSend.length > 0
-            ? 'Анализирам прикачените снимки и биометричните данни…'
-            : 'Подготвям експертен отговор…',
+          ? `Увереност ${plan.confidenceScore}% → активирам Gemini Ментор & дистилация…`
+          : plan.usedDeepMode
+            ? '🎯 Дълбок режим: проверявам биометрията, правилата и пречиствам отговора…'
+            : imagesToSend.length > 0
+              ? 'Анализирам прикачените снимки и биометричните данни…'
+              : 'Подготвям директен отговор…',
       );
 
       const apiParams = {
@@ -1304,6 +1372,7 @@ export function LiveCoachPage({
         history: historyForApi,
         dailyLogs: includeBiometrics ? dailyLogs : [],
         hevyWorkouts: includeBiometrics ? hevyWorkouts : [],
+        illnessEpisodes: includeBiometrics ? (diaryState?.illnessEpisodes ?? []) : [],
         localBrainRules: effectiveBrainRules,
         webKnowledge: matchedWebStudies,
         expertDomain,
@@ -1311,8 +1380,11 @@ export function LiveCoachPage({
           base64: img.base64,
           mimeType: img.mimeType,
         })),
-        confidenceScore: confidence.score,
+        confidenceScore: plan.confidenceScore,
         includeBiometricContext: includeBiometrics,
+        toneMode: effectiveToneMode,
+        deepMode: plan.usedDeepMode,
+        preferProModel: plan.preferProModel,
         signal: controller.signal,
       };
 
@@ -1435,9 +1507,22 @@ export function LiveCoachPage({
         usedBiometrics: includeBiometrics,
         usedRuleIds: result.usedRuleIds,
         detectedDomain: result.detectedDomain,
-        confidenceScore: confidence.score,
+        confidenceScore: plan.confidenceScore,
         mentorConsulted: shouldConsultMentor,
         learnedLessons,
+        aiMeta: {
+          usedGemini: true,
+          modelName: result.modelUsed,
+          fallbackUsed: result.fallbackUsed,
+          toneUsed: result.toneUsed,
+          routingTrace: {
+            ...plan.routingTrace,
+            usedInternet: actuallySearchedInternet,
+            webSourcesCount: matchedWebStudies.length,
+            usedLocalRulesCount: result.usedRuleIds?.length ?? matchedLocalRules.length,
+            usedGemini: true,
+          },
+        },
       };
       setMessages((prev) => [...prev, assistantTurn]);
     } catch (err) {
@@ -1767,71 +1852,161 @@ export function LiveCoachPage({
           </div>
         </div>
 
-        {/* Горна контролна лента: Експертна сфера + Интернет наука (0 €) + Авто-питане към Gemini */}
-        <div className="flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-white/10 bg-[#0F141F] px-3.5 py-2.5">
-          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Експертна сфера">
-            <span className="mr-1 text-[11px] font-semibold text-slate-400">Експерт:</span>
-            {([
-              { id: 'auto', label: 'Авто' },
-              { id: 'sport', label: 'Спорт' },
-              { id: 'health', label: 'Здраве' },
-              { id: 'sexology_love', label: 'Сексология & Любов' },
-            ] as Array<{ id: ExpertDomainSelection; label: string }>).map((opt) => (
+        {/* Постоянна компактна лента за ресурси (RAM / CPU / Фон / 🧹 / 🛑) + Аварийна RAM спирачка */}
+        <ResourceGuardStrip
+          snapshot={resourceSnapshot}
+          onOpenResourcePanel={() => {
+            const el = document.querySelector('[data-module-id="resource-guard-panel"]');
+            if (el) {
+              el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }
+          }}
+        />
+
+        {/* Горна контролна лента: Автопилот, Дълбок режим, Стил на говорене (3 режима) и Експертна сфера */}
+        <div className="space-y-2.5 rounded-xl border border-white/10 bg-[#0F141F] px-3.5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            {/* Автопилот + Дълбок режим */}
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                key={opt.id}
                 type="button"
-                data-testid={`expert-domain-${opt.id}`}
-                aria-pressed={expertDomain === opt.id}
-                onClick={() => setExpertDomain(opt.id)}
-                className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
-                  expertDomain === opt.id
-                    ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-white'
-                    : 'border-white/10 bg-[#131924] text-slate-400 hover:text-white'
+                data-testid="toggle-autopilot"
+                aria-pressed={effectiveAutopilot}
+                onClick={() => void onSaveAutopilotEnabled?.(!effectiveAutopilot)}
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                  effectiveAutopilot
+                    ? 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100'
+                    : 'border-white/12 bg-[#131924] text-slate-300 hover:text-white'
                 }`}
               >
-                {opt.label}
+                <span>🤖 Автопилот: {effectiveAutopilot ? 'ВКЛ' : 'Ръчен'}</span>
               </button>
-            ))}
+
+              <button
+                type="button"
+                data-testid="toggle-deep-mode"
+                aria-pressed={deepModeEnabled}
+                onClick={() => setDeepModeEnabled((prev) => !prev)}
+                title="2-стъпков Вътрешен критик + Pro модел приоритет"
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
+                  deepModeEnabled
+                    ? 'border-violet-400/50 bg-violet-500/20 text-violet-100'
+                    : 'border-white/12 bg-[#131924] text-slate-300 hover:text-white'
+                }`}
+              >
+                <span>🎯 Дълбок режим{deepModeEnabled ? ': ВКЛ' : ''}</span>
+              </button>
+            </div>
+
+            {/* 3-степенен превключвател за стил на езика */}
+            <div
+              role="group"
+              aria-label="Стил на отговорите"
+              className="inline-flex flex-wrap items-center rounded-lg border border-white/12 bg-[#131924] p-0.5"
+            >
+              {(['human', 'balanced', 'scientific'] as AiToneMode[]).map((toneId) => {
+                const meta = AI_TONE_META[toneId];
+                const isSelected = effectiveToneMode === toneId;
+                return (
+                  <button
+                    key={toneId}
+                    type="button"
+                    data-testid={`tone-mode-${toneId}`}
+                    aria-pressed={isSelected}
+                    title={meta.description}
+                    onClick={() => void onSaveAiToneMode?.(toneId)}
+                    className={`min-h-[30px] rounded-md px-2.5 text-xs font-semibold transition whitespace-nowrap ${
+                      isSelected
+                        ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                        : 'text-slate-300 hover:text-white'
+                    }`}
+                  >
+                    {meta.label}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              data-testid="toggle-internet-science"
-              aria-pressed={effectiveWebSettings.autoResearchInChat}
-              onClick={() =>
-                void onSaveWebAutoLearnSettings?.({
-                  ...effectiveWebSettings,
-                  autoResearchInChat: !effectiveWebSettings.autoResearchInChat,
-                })
-              }
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                effectiveWebSettings.autoResearchInChat
-                  ? 'border-sky-400/45 bg-sky-500/15 text-sky-200'
-                  : 'border-white/10 bg-[#131924] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <span>🌐 Интернет наука (0 €): {effectiveWebSettings.autoResearchInChat ? 'ВКЛ' : 'ИЗКЛ'}</span>
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-white/[0.06] pt-2">
+            <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Експертна сфера">
+              <span className="mr-1 text-[11px] font-semibold text-slate-400">Експерт:</span>
+              {([
+                { id: 'auto', label: 'Авто' },
+                { id: 'sport', label: 'Спорт' },
+                { id: 'health', label: 'Здраве' },
+                { id: 'sexology_love', label: 'Сексология & Любов' },
+              ] as Array<{ id: ExpertDomainSelection; label: string }>).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  data-testid={`expert-domain-${opt.id}`}
+                  aria-pressed={expertDomain === opt.id}
+                  onClick={() => setExpertDomain(opt.id)}
+                  className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+                    expertDomain === opt.id
+                      ? 'border-[var(--accent)] bg-[var(--accent)]/20 text-white'
+                      : 'border-white/10 bg-[#131924] text-slate-400 hover:text-white'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              ))}
+            </div>
 
-            <button
-              type="button"
-              data-testid="toggle-auto-ask-gemini"
-              aria-pressed={effectiveWebSettings.autoAskGeminiWhenUnsure}
-              onClick={() =>
-                void onSaveWebAutoLearnSettings?.({
-                  ...effectiveWebSettings,
-                  autoAskGeminiWhenUnsure: !effectiveWebSettings.autoAskGeminiWhenUnsure,
-                })
-              }
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition ${
-                effectiveWebSettings.autoAskGeminiWhenUnsure
-                  ? 'border-amber-400/45 bg-amber-500/15 text-amber-200'
-                  : 'border-white/10 bg-[#131924] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <span>⚡ Авто-питане към Gemini: {effectiveWebSettings.autoAskGeminiWhenUnsure ? 'ВКЛ' : 'ИЗКЛ'}</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                data-testid="toggle-internet-science"
+                aria-pressed={effectiveWebSettings.autoResearchInChat}
+                onClick={() =>
+                  void onSaveWebAutoLearnSettings?.({
+                    ...effectiveWebSettings,
+                    autoResearchInChat: !effectiveWebSettings.autoResearchInChat,
+                  })
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  effectiveWebSettings.autoResearchInChat
+                    ? 'border-sky-400/40 bg-sky-500/12 text-sky-200'
+                    : 'border-white/10 bg-[#131924] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span>
+                  🌐 Интернет наука (0 €):{' '}
+                  {effectiveAutopilot
+                    ? 'Авто'
+                    : effectiveWebSettings.autoResearchInChat
+                      ? 'ВКЛ'
+                      : 'ИЗКЛ'}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                data-testid="toggle-auto-ask-gemini"
+                aria-pressed={effectiveWebSettings.autoAskGeminiWhenUnsure}
+                onClick={() =>
+                  void onSaveWebAutoLearnSettings?.({
+                    ...effectiveWebSettings,
+                    autoAskGeminiWhenUnsure: !effectiveWebSettings.autoAskGeminiWhenUnsure,
+                  })
+                }
+                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                  effectiveWebSettings.autoAskGeminiWhenUnsure
+                    ? 'border-amber-400/40 bg-amber-500/12 text-amber-200'
+                    : 'border-white/10 bg-[#131924] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span>
+                  ⚡ Ментор:{' '}
+                  {effectiveAutopilot
+                    ? 'Авто'
+                    : effectiveWebSettings.autoAskGeminiWhenUnsure
+                      ? 'ВКЛ'
+                      : 'ИЗКЛ'}
+                </span>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -2445,6 +2620,9 @@ export function LiveCoachPage({
 
                             <FormattedAnswer text={turn.text} />
 
+                            {/* Видим бадж за точния Gemini модел + решенията на Автопилота */}
+                            <AiMessageMetaBar aiMeta={turn.aiMeta} messageId={turn.id} />
+
                             {/* Проверени научни източници */}
                             {turn.sources && turn.sources.length > 0 && (
                               <div className="border-t border-white/[0.07] pt-3.5">
@@ -3022,6 +3200,12 @@ export function LiveCoachPage({
           <DatingProfilesPanel
             profiles={datingProfiles}
             dailyLogs={dailyLogs}
+            hevyWorkouts={hevyWorkouts}
+            geminiApiKey={geminiApiKey}
+            aiToneMode={effectiveToneMode}
+            autopilotEnabled={effectiveAutopilot}
+            localBrainRules={localBrainRules}
+            webKnowledge={webKnowledge}
             onSaveProfile={onSaveDatingProfile}
             onDeleteProfile={onDeleteDatingProfile}
             expandFlagsRadarSeq={flagsRadarExpandSeq}
@@ -3382,6 +3566,16 @@ export function LiveCoachPage({
                   void handleTransferGalleryImageToCoach(item, dataUrl)
                 }
                 onOpenLightbox={(src, caption) => setLightboxData({ src, caption })}
+              />
+            ),
+          },
+          {
+            id: 'resource-guard-panel',
+            node: (
+              <ResourceGuardPanel
+                snapshot={resourceSnapshot}
+                diaryState={diaryState}
+                actualStartupLoadMs={actualStartupLoadMs}
               />
             ),
           },
