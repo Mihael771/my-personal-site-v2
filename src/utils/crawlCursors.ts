@@ -293,6 +293,7 @@ export function buildPrioritizedTopicQueue(params: {
 export function formatStudySessionReport(
   stats: StudySessionDiagnostics & {
     sessionLabel?: string;
+    stopReason?: string;
   },
 ): string {
   const label = stats.sessionLabel ?? 'Интензивната сесия';
@@ -313,11 +314,23 @@ export function formatStudySessionReport(
     return `⏹️ ${label} беше спряна: +${added} нови (${duplicates} вече научени • ${failed} таймаута) • Общо: ${total} • Безплатно (0 API)`;
   }
 
+  if (stats.stopReason && added > 0) {
+    return `⏹️ ${label} спря рано (${stats.stopReason.trim()}): +${added} нови (${duplicates} вече научени • ${failed} таймаута)${prunedSuffix} • Общо: ${total} • Безплатно (0 API)`;
+  }
+
   if (added > 0) {
     return `✅ ${label} завърши: +${added} нови (${duplicates} вече научени • ${failed} таймаута)${prunedSuffix} • Общо: ${total} • Безплатно (0 API)`;
   }
 
   // added === 0 — always explain the exact diagnostic reason
+  if (stats.stopReason) {
+    const dupPart = duplicates > 0 ? `${duplicates} вече научени` : '';
+    const failPart = failed > 0 ? `${failed} таймаута` : '';
+    const details = [dupPart, failPart].filter(Boolean).join(' • ');
+    const detailsSuffix = details ? ` (${details})` : '';
+    return `⚠️ ${stats.stopReason.trim()}${detailsSuffix} • Общо: ${total} • Безплатно (0 API)`;
+  }
+
   if (duplicates > 0) {
     const failPart = failed > 0 ? ` • ${failed} таймаута` : '';
     return `⚠️ Всички ${duplicates} проверени резултата вече са научени${failPart} — курсорите са преместени на следващи страници, пробвай пак • Общо: ${total} • Безплатно (0 API)`;

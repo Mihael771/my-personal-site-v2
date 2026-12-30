@@ -20,6 +20,7 @@ import {
   LiveAiCoachMode,
   LiveAiCoachSource,
   LocalBrainRule,
+  MuscleGrowthSettings,
   SavedCoachProtocol,
   WebKnowledgeItem,
 } from '../types/fitness';
@@ -49,6 +50,8 @@ import {
   computeVitalsBaselines,
   extractLatestVitalsSnapshot,
 } from './vitalsTriageEngine';
+import { formatSignedGrams } from './fitnessMath';
+import { computeMuscleAndHealthReport } from './muscleAndHealthEngine';
 import { resolveModelExecutionOrder } from './aiModelRegistry';
 import {
   estimateTokensFromText,
@@ -704,7 +707,8 @@ export function buildUserBiometricContext(
   dailyLogs: DailyBiometricLog[] = [],
   hevyWorkouts: HevyWorkout[] = [],
   illnessEpisodes: IllnessEpisode[] = [],
-  intradayHealthCheckins: IntradayHealthCheckin[] = []
+  intradayHealthCheckins: IntradayHealthCheckin[] = [],
+  muscleGrowthSettings?: MuscleGrowthSettings
 ): string {
   const sortedLogsAsc = [...dailyLogs]
     .filter((log) => Boolean(log?.date))
@@ -876,6 +880,36 @@ export function buildUserBiometricContext(
   }
   if (bodyParts.length > 0) {
     lines.push(`- Тяло/Хранене: ${bodyParts.join(' | ')}`);
+  }
+
+  if (sortedLogsAsc.length > 0 || sortedWorkoutsDesc.length > 0) {
+    const inferredWeight =
+      weightVals.length > 0
+        ? weightVals[weightVals.length - 1]
+        : isValidNumber(latestAnyWeight)
+          ? latestAnyWeight
+          : '';
+    const muscleReport = computeMuscleAndHealthReport({
+      dailyLogs: sortedLogsAsc,
+      hevyWorkouts: sortedWorkoutsDesc,
+      habitItems: [],
+      profile: { name: '', heightCm: '', weightKg: inferredWeight },
+      todayKey: anchorDate,
+      illnessEpisodes,
+      intradayHealthCheckins,
+      muscleGrowthSettings,
+    });
+    const modeLabel =
+      muscleReport.settingsUsed.calculationMode === 'legacy_auto'
+        ? 'класически'
+        : 'био-реалистичен';
+    const vitalsTag =
+      muscleReport.vitalsHealthState !== 'healthy'
+        ? ` | Vitals: ${muscleReport.vitalsHealthState}`
+        : '';
+    lines.push(
+      `- Мускулен модел (${modeLabel}, таван +${muscleReport.settingsUsed.maxDailyGainGrams}г/д): днес ${formatSignedGrams(muscleReport.dailyMuscleChangeGrams)}г | 7д ${formatSignedGrams(muscleReport.last7dMuscleChangeGrams)}г | ${muscleReport.recompositionLabel}${vitalsTag}`
+    );
   }
 
   // 4. Male health, libido, ejaculation streak, morning erections

@@ -104,6 +104,7 @@ export function validateBackupJsonFile(rawText: string): BackupValidationResult 
     'userSettings',
     'dailyMuscleGainGrams',
     'muscleAllocations',
+    'muscleGrowthSettings',
     'entries',
   ];
   const hasKnownKey = KNOWN_BACKUP_KEYS.some((key) => key in inspectTarget);

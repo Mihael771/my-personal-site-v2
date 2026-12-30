@@ -2,6 +2,7 @@ import type {
   AiModelSelection,
   ApiQuotaState,
   FitnessHealthDomain,
+  LearningSessionProgress,
   LearningSourceId,
   SiteLimitsConfig,
   WebKnowledgeItem,
@@ -31,6 +32,11 @@ import {
   loadCrawlCursors,
   type StudySessionDiagnostics,
 } from './crawlCursors';
+import {
+  LearningSessionEtaTracker,
+  LearningSessionPauseController,
+  sanitizeBatchTarget,
+} from './learningSessionProgress';
 
 export const DEFAULT_LEARNING_SOURCES: LearningSourceId[] = [
   'science',
@@ -1300,11 +1306,30 @@ function mapLearningSourcesToCursorKeys(sources: LearningSourceId[]): string[] {
   return keys.length > 0 ? keys : ['openalex', 'europepmc'];
 }
 
+function formatActiveSourcesLabel(
+  sources: LearningSourceId[],
+  page: number,
+  topic: string,
+): string {
+  const names: string[] = [];
+  if (sources.includes('science')) names.push('OpenAlex / EuropePMC');
+  if (sources.includes('stackexchange')) names.push('StackExchange');
+  if (sources.includes('reddit')) names.push('Reddit');
+  if (sources.includes('youtube')) names.push('YouTube');
+  const sourcePart = names.length > 0 ? names.slice(0, 2).join(' + ') : 'OpenAlex';
+  const shortTopic = topic.length > 48 ? `${topic.slice(0, 47).trim()}…` : topic;
+  return `${sourcePart} (стр. ${Math.max(1, page)}) • ${shortTopic}`;
+}
+
+export const MAX_CONSECUTIVE_ZERO_NEW_STEPS = 15;
+const PERIODIC_LIMIT_CHECK_INTERVAL = 10;
+
 /**
  * Runs an intensive or daily multi-source Fitness & Health study batch across the selected sources
- * (`science`, `youtube`, `reddit`, `stackexchange`), with persistent pagination cursors,
- * automatic duplicate skipping across pages/topics, ResourceGuard RAM & SiteLimitsConfig checks,
- * and full diagnostic counters (`addedCount`, `duplicateCount`, `failedOrTimeoutCount`, `blockedByLimitReason`).
+ * (`science`, `youtube`, `reddit`, `stackexchange`), supporting arbitrary `targetCount` (1..10000),
+ * multi-pass persistent pagination cursors, Pause/Resume + AbortController cancellation,
+ * live EMA ETA telemetry (`LearningSessionProgress`), anti-ban 350-650ms pacing,
+ * every-10-added RAM/storage checks, and 15-consecutive-zero-new loop protection.
  */
 export async function runMultiSourceStudySession(params: {
   domain: FitnessHealthDomain | 'all';
@@ -1315,12 +1340,29 @@ export async function runMultiSourceStudySession(params: {
   databaseJsonBytes?: number;
   cursors?: Record<string, number>;
   pauseMsOverride?: number;
+  pauseController?: LearningSessionPauseController;
+  now?: () => number;
   onProgress?: (progress: DeepStudyProgress) => void;
+  onSessionProgress?: (progress: LearningSessionProgress) => void;
   signal?: AbortSignal;
-}): Promise<StudySessionDiagnostics & { skippedReason?: string }> {
+}): Promise<
+  StudySessionDiagnostics & {
+    skippedReason?: string;
+    stopReason?: string;
+    finalProgress?: LearningSessionProgress;
+  }
+> {
+  const safeTargetCount = sanitizeBatchTarget(params.targetCount, 15);
+  const tracker = new LearningSessionEtaTracker({
+    targetCount: safeTargetCount,
+    now: params.now,
+  });
+
   const guardCheck = resourceGuard.canRunBackgroundTask({ isManualUserTriggered: true });
   if (!guardCheck.allowed) {
     const existing = await getAllWebKnowledge();
+    const finalProgress = tracker.finish('stopped', guardCheck.reason);
+    params.onSessionProgress?.(finalProgress);
     return {
       addedCount: 0,
       duplicateCount: 0,
@@ -1329,6 +1371,8 @@ export async function runMultiSourceStudySession(params: {
       aborted: true,
       skippedReason: guardCheck.reason,
       blockedByLimitReason: guardCheck.reason,
+      stopReason: guardCheck.reason,
+      finalProgress,
     };
   }
 
@@ -1339,6 +1383,8 @@ export async function runMultiSourceStudySession(params: {
   });
   if (!storagePre.allowed) {
     const existing = await getAllWebKnowledge();
+    const finalProgress = tracker.finish('stopped', storagePre.reason);
+    params.onSessionProgress?.(finalProgress);
     return {
       addedCount: 0,
       duplicateCount: 0,
@@ -1347,6 +1393,8 @@ export async function runMultiSourceStudySession(params: {
       aborted: true,
       skippedReason: storagePre.reason,
       blockedByLimitReason: storagePre.reason,
+      stopReason: storagePre.reason,
+      finalProgress,
     };
   }
 
@@ -1357,9 +1405,19 @@ export async function runMultiSourceStudySession(params: {
   } else {
     params.signal?.addEventListener('abort', onExternalAbort, { once: true });
   }
+
+  const unsubscribePause = params.pauseController?.onChange((isPaused) => {
+    const snap = isPaused ? tracker.pause() : tracker.resume();
+    params.onSessionProgress?.(snap);
+  });
+
+  if (params.pauseController?.isPaused()) {
+    params.onSessionProgress?.(tracker.pause());
+  }
+
   const unregister = resourceGuard.registerTask(
     controller,
-    `Фитнес & Здраве обучение (+${params.targetCount})`,
+    `Фитнес & Здраве обучение (+${safeTargetCount})`,
   );
 
   try {
@@ -1377,7 +1435,7 @@ export async function runMultiSourceStudySession(params: {
           ? ['health']
           : ['sport', 'health'];
 
-    const queue = buildPrioritizedTopicQueue({
+    let queue = buildPrioritizedTopicQueue({
       topicPools: AUTONOMOUS_STUDY_TOPICS,
       domains: targetDomains,
       customTopics: params.customTopics,
@@ -1386,41 +1444,84 @@ export async function runMultiSourceStudySession(params: {
       cursorSources: cursorSourceKeys,
     });
 
-    // Generous step budget so auto-skipping duplicate pages actually finds fresh studies
-    const maxSteps = Math.min(queue.length, Math.max(12, Math.ceil(params.targetCount * 1.2)));
+    if (queue.length === 0) {
+      const finalProgress = tracker.finish('completed');
+      params.onSessionProgress?.(finalProgress);
+      return {
+        addedCount: 0,
+        duplicateCount: 0,
+        failedOrTimeoutCount: 0,
+        totalLibraryCount: existing.length,
+        finalProgress,
+      };
+    }
+
+    let queueIdx = 0;
+    let completedSteps = 0;
     let totalAdded = 0;
     let totalDuplicates = 0;
     let totalFailed = 0;
     let totalPruned = storagePre.prunedCount;
     let cursorsAdvancedCount = 0;
+    let consecutiveZeroNewSteps = 0;
     let consecutiveOfflineSteps = 0;
+    let lastLimitCheckAtAdded = 0;
     let totalLibraryCount = existing.length;
     let aborted = false;
+    let stopReason: string | undefined;
+    let blockedByLimitReason: string | undefined;
 
-    for (let idx = 0; idx < maxSteps; idx += 1) {
+    // Hard safety cap so even adversarial mocks can never spin forever
+    const absoluteMaxSteps = Math.max(60, Math.min(25000, safeTargetCount * 5));
+
+    while (totalAdded < safeTargetCount && completedSteps < absoluteMaxSteps) {
+      if (params.pauseController?.isPaused()) {
+        await params.pauseController.waitWhilePaused(controller.signal);
+      }
       if (controller.signal.aborted) {
         aborted = true;
         break;
       }
 
-      const snap = resourceGuard.getSnapshot();
-      if (snap.emergencyBrake?.active) {
-        return {
-          addedCount: totalAdded,
-          duplicateCount: totalDuplicates,
-          failedOrTimeoutCount: totalFailed,
-          totalLibraryCount,
-          ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
-          cursorsAdvancedCount,
-          skippedReason: snap.emergencyBrake.reason,
-          blockedByLimitReason: `Аварийна RAM спирачка (${snap.emergencyBrake.reason})`,
-        };
+      // Rebuild prioritized queue for the next pagination pass when exhausted
+      if (queueIdx >= queue.length) {
+        queue = buildPrioritizedTopicQueue({
+          topicPools: AUTONOMOUS_STUDY_TOPICS,
+          domains: targetDomains,
+          customTopics: params.customTopics,
+          existingTopics: seenTopics,
+          cursors,
+          cursorSources: cursorSourceKeys,
+        });
+        queueIdx = 0;
       }
 
-      const step = queue[idx];
+      const snap = resourceGuard.getSnapshot();
+      if (snap.emergencyBrake?.active) {
+        blockedByLimitReason = `Аварийна RAM спирачка (${snap.emergencyBrake.reason})`;
+        stopReason = blockedByLimitReason;
+        break;
+      }
+
+      const step = queue[queueIdx];
+      queueIdx += 1;
+      const estimatedStepsTotal = Math.max(
+        completedSteps + 1,
+        Math.min(queue.length, Math.max(12, Math.ceil(safeTargetCount * 1.2))),
+      );
+      const sourceLabel = formatActiveSourcesLabel(activeSources, step.minCursor, step.topic);
+
+      const preSnap = tracker.setCurrentActivity({
+        sourceLabel,
+        topic: step.topic,
+        domain: step.domain,
+        page: step.minCursor,
+      });
+      params.onSessionProgress?.(preSnap);
+
       params.onProgress?.({
-        completedSteps: idx,
-        totalSteps: maxSteps,
+        completedSteps,
+        totalSteps: estimatedStepsTotal,
         addedSoFar: totalAdded,
         duplicatesSoFar: totalDuplicates,
         failedSoFar: totalFailed,
@@ -1439,6 +1540,7 @@ export async function runMultiSourceStudySession(params: {
         signal: controller.signal,
       });
 
+      completedSteps += 1;
       totalAdded += res.addedCount;
       totalDuplicates += res.duplicateCount;
       totalFailed += res.failedOrTimeoutCount;
@@ -1446,58 +1548,138 @@ export async function runMultiSourceStudySession(params: {
       cursorsAdvancedCount += res.cursorsAdvancedCount ?? 0;
       totalLibraryCount = res.totalLibraryCount;
 
+      const effectivePage = res.pageUsed ?? step.minCursor;
+      const postSourceLabel = formatActiveSourcesLabel(activeSources, effectivePage, step.topic);
+      const postSnap = tracker.recordStep({
+        added: res.addedCount,
+        duplicates: res.duplicateCount,
+        failed: res.failedOrTimeoutCount,
+        sourceLabel: postSourceLabel,
+        topic: step.topic,
+        domain: step.domain,
+        page: effectivePage,
+      });
+      params.onSessionProgress?.(postSnap);
+
       params.onProgress?.({
-        completedSteps: idx + 1,
-        totalSteps: maxSteps,
+        completedSteps,
+        totalSteps: Math.max(completedSteps, estimatedStepsTotal),
         addedSoFar: totalAdded,
         duplicatesSoFar: totalDuplicates,
         failedSoFar: totalFailed,
         currentTopic: step.topic,
         currentDomain: step.domain,
-        currentPage: res.pageUsed ?? step.minCursor,
+        currentPage: effectivePage,
       });
 
       if (res.skippedReason) {
-        return {
-          addedCount: totalAdded,
-          duplicateCount: totalDuplicates,
-          failedOrTimeoutCount: totalFailed,
-          totalLibraryCount,
-          ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
-          cursorsAdvancedCount,
-          skippedReason: res.skippedReason,
-          blockedByLimitReason: res.blockedByLimitReason ?? res.skippedReason,
-        };
+        blockedByLimitReason = res.blockedByLimitReason ?? res.skippedReason;
+        stopReason = blockedByLimitReason;
+        break;
+      }
+
+      if (controller.signal.aborted) {
+        const abortSnap = resourceGuard.getSnapshot();
+        if (abortSnap.emergencyBrake?.active) {
+          blockedByLimitReason = `Аварийна RAM спирачка (${abortSnap.emergencyBrake.reason})`;
+          stopReason = blockedByLimitReason;
+        } else {
+          aborted = true;
+        }
+        break;
+      }
+
+      // Every 10 newly added records, explicitly check RAM & storage limits from siteLimitsConfig
+      if (totalAdded - lastLimitCheckAtAdded >= PERIODIC_LIMIT_CHECK_INTERVAL) {
+        lastLimitCheckAtAdded = totalAdded;
+        const midRamSnap = resourceGuard.getSnapshot();
+        if (
+          midRamSnap.emergencyBrake?.active ||
+          (midRamSnap.siteLimits.autoRamBrakeEnabled && midRamSnap.ramPercentOfLimit >= 100)
+        ) {
+          blockedByLimitReason =
+            midRamSnap.emergencyBrake?.reason ??
+            `Достигнат е RAM лимитът (${midRamSnap.ramUsedMb}/${midRamSnap.ramLimitMb} MB)`;
+          stopReason = blockedByLimitReason;
+          break;
+        }
+        const midStorageCheck = await enforceKnowledgeStorageLimit({
+          limits: activeLimits,
+          incomingBytes: 0,
+          databaseJsonBytes: params.databaseJsonBytes,
+        });
+        totalPruned += midStorageCheck.prunedCount;
+        if (!midStorageCheck.allowed) {
+          blockedByLimitReason = midStorageCheck.reason ?? 'Достигнат е файловият лимит за знания.';
+          stopReason = blockedByLimitReason;
+          break;
+        }
+      }
+
+      // Track consecutive zero-new steps (infinite-loop protection at 15 consecutive zero-new requests)
+      if (res.addedCount === 0) {
+        consecutiveZeroNewSteps += 1;
+      } else {
+        consecutiveZeroNewSteps = 0;
+      }
+
+      if (res.fetchedCount === 0 && res.failedOrTimeoutCount > 0) {
+        consecutiveOfflineSteps += 1;
+      } else {
+        consecutiveOfflineSteps = 0;
+      }
+
+      if (consecutiveOfflineSteps >= 6 && totalAdded === 0) {
+        stopReason =
+          'Източниците не отговориха при 6 поредни опита (липса на интернет или временно ограничение).';
+        break;
+      }
+
+      if (consecutiveZeroNewSteps >= MAX_CONSECUTIVE_ZERO_NEW_STEPS) {
+        stopReason =
+          totalFailed > 0 && totalDuplicates === 0
+            ? `15 поредни заявки към източниците върнаха грешка/таймаут (автоматично спиране).`
+            : `15 поредни заявки към различни теми и страници върнаха 0 нови записа (вече са научени или изчерпани за текущите страници).`;
+        break;
+      }
+
+      if (totalAdded >= safeTargetCount) break;
+
+      // Adaptive anti-ban pacing (350-650ms) between consecutive network calls
+      const pauseMs =
+        typeof params.pauseMsOverride === 'number'
+          ? Math.max(0, params.pauseMsOverride)
+          : Math.max(
+              350,
+              Math.min(
+                650,
+                (resourceGuard.getPauseDelayMs() || 450) + ((completedSteps * 53) % 150),
+              ),
+            );
+      await sleepPauseAbortable(pauseMs, controller.signal);
+      if (params.pauseController?.isPaused()) {
+        await params.pauseController.waitWhilePaused(controller.signal);
       }
       if (controller.signal.aborted) {
         aborted = true;
         break;
       }
-
-      // If all fetched records on this step were duplicates, immediately try page + 1 on the next topic
-      // (cursors were already incremented to page + 1 by researchMultiSourceFitnessHealth)
-      if (res.fetchedCount === 0 && res.failedOrTimeoutCount > 0) {
-        consecutiveOfflineSteps += 1;
-        if (consecutiveOfflineSteps >= 4 && totalAdded === 0) {
-          break;
-        }
-      } else {
-        consecutiveOfflineSteps = 0;
-      }
-
-      if (totalAdded >= params.targetCount) break;
-      if (idx < maxSteps - 1) {
-        const pauseMs =
-          typeof params.pauseMsOverride === 'number'
-            ? Math.max(0, params.pauseMsOverride)
-            : Math.max(300, Math.min(500, resourceGuard.getPauseDelayMs() || 350));
-        await sleepPauseAbortable(pauseMs, controller.signal);
-        if (controller.signal.aborted) {
-          aborted = true;
-          break;
-        }
-      }
     }
+
+    const finalStatus: 'completed' | 'stopped' | 'error' = aborted
+      ? 'stopped'
+      : blockedByLimitReason
+        ? 'stopped'
+        : stopReason && totalAdded === 0 && totalFailed > 0 && totalDuplicates === 0
+          ? 'error'
+          : totalAdded >= safeTargetCount
+            ? 'completed'
+            : stopReason
+              ? 'stopped'
+              : 'completed';
+
+    const finalProgress = tracker.finish(finalStatus, stopReason);
+    params.onSessionProgress?.(finalProgress);
 
     return {
       addedCount: totalAdded,
@@ -1507,8 +1689,14 @@ export async function runMultiSourceStudySession(params: {
       ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
       cursorsAdvancedCount,
       ...(aborted ? { aborted: true } : {}),
+      ...(blockedByLimitReason
+        ? { skippedReason: blockedByLimitReason, blockedByLimitReason }
+        : {}),
+      ...(stopReason ? { stopReason } : {}),
+      finalProgress,
     };
   } finally {
+    unsubscribePause?.();
     unregister();
     params.signal?.removeEventListener('abort', onExternalAbort);
   }

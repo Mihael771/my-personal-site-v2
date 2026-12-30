@@ -13,11 +13,18 @@ import type {
   DayLog,
   MuscleAllocationConfig,
   MuscleGainMode,
+  MuscleGrowthSettings,
   RecoveryInfo,
   RecoveryMode,
   UserProfile,
 } from '../types/fitness';
-import { formatGrams, roundGrams, type HuaweiSleepImportEntry } from '../utils/fitnessMath';
+import {
+  formatGrams,
+  formatSignedGrams,
+  roundGrams,
+  type HuaweiSleepImportEntry,
+} from '../utils/fitnessMath';
+import type { MuscleAndHealthReport } from '../utils/muscleAndHealthEngine';
 import { BulkMuscleBackfillPanel } from './BulkMuscleBackfillPanel';
 import { HuaweiSleepSyncPanel } from './HuaweiSleepSyncPanel';
 
@@ -52,6 +59,9 @@ interface ProfileSleepToolbarProps {
   allocationConfig?: MuscleAllocationConfig;
   onApplyBackfill: (mergedLogs: Record<string, DayLog>) => void;
   onJumpToAllocation?: () => void;
+  muscleGrowthReport?: MuscleAndHealthReport;
+  muscleGrowthSettings?: MuscleGrowthSettings;
+  onUpdateMuscleGrowthSettings?: (patch: Partial<MuscleGrowthSettings>) => void;
 }
 
 const HUAWEI_SCORE_PRESETS = [50, 65, 75, 85, 95];
@@ -88,9 +98,22 @@ export function ProfileSleepToolbar({
   allocationConfig,
   onApplyBackfill,
   onJumpToAllocation,
+  muscleGrowthReport,
+  muscleGrowthSettings,
+  onUpdateMuscleGrowthSettings,
 }: ProfileSleepToolbarProps) {
   const [showImport, setShowImport] = useState(false);
   const [showBackfill, setShowBackfill] = useState(false);
+
+  const isBioMode =
+    (muscleGrowthSettings?.calculationMode ??
+      muscleGrowthReport?.settingsUsed.calculationMode ??
+      'bio_realistic') === 'bio_realistic';
+  const baseMuscleMassKg = muscleGrowthReport?.settingsUsed.baseMuscleMassKg ?? null;
+  const estimatedCurrentKg =
+    baseMuscleMassKg !== null
+      ? Math.round((baseMuscleMassKg + totalCumulativeGrams / 1000) * 100) / 100
+      : null;
 
   const scaledCustomDailyGrams =
     dailyBaseGainGrams !== undefined
@@ -355,14 +378,18 @@ export function ProfileSleepToolbar({
               </div>
 
               <div>
-                <div className="text-xs text-slate-400">Днес качено</div>
+                <div className="text-xs text-slate-400">Днес промяна</div>
                 <div
                   data-testid="today-gained-grams"
                   className={`mt-0.5 font-mono text-base font-bold tabular-nums ${
-                    recovery.isFatigued ? 'text-rose-300' : 'text-[var(--accent-text)]'
+                    gainedTodayGrams < 0 || recovery.isFatigued
+                      ? 'text-rose-300'
+                      : gainedTodayGrams > 0
+                        ? 'text-[var(--accent-text)]'
+                        : 'text-slate-300'
                   }`}
                 >
-                  +{formatGrams(gainedTodayGrams)} г
+                  {formatSignedGrams(gainedTodayGrams)} г
                 </div>
               </div>
 
@@ -378,7 +405,9 @@ export function ProfileSleepToolbar({
                   data-testid="total-gained-kg"
                   className="font-mono text-[11px] tabular-nums text-slate-400"
                 >
-                  {(totalCumulativeGrams / 1000).toFixed(3)} кг
+                  {estimatedCurrentKg !== null
+                    ? `${estimatedCurrentKg.toFixed(2)} кг чиста`
+                    : `${(totalCumulativeGrams / 1000).toFixed(3)} кг`}
                 </div>
               </div>
 
@@ -410,13 +439,52 @@ export function ProfileSleepToolbar({
             </div>
           </div>
 
-          {/* Дневен мускулен прираст (Автоматично от сън/възстановяване или Ръчно) */}
+          {/* Дневен мускулен прираст (Био-реалистичен / Класически авто или Ръчно) */}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-white/8 pt-3">
             <div className="flex flex-wrap items-center gap-2.5">
               <div className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
                 <Dumbbell className="h-3.5 w-3.5 text-[var(--accent-text)]" aria-hidden="true" />
                 <span>Прираст на ден (г)</span>
               </div>
+
+              {onUpdateMuscleGrowthSettings && (
+                <div
+                  role="group"
+                  aria-label="Модел на мускулно покачване"
+                  className="inline-flex h-8.5 items-center rounded-lg border border-white/12 bg-[#141B27] p-0.5"
+                >
+                  <button
+                    type="button"
+                    data-testid="toolbar-model-bio-btn"
+                    aria-pressed={isBioMode}
+                    onClick={() =>
+                      onUpdateMuscleGrowthSettings({ calculationMode: 'bio_realistic' })
+                    }
+                    className={`h-7 rounded-md px-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      isBioMode
+                        ? 'bg-emerald-500/20 text-emerald-300'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Био-реалистичен
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="toolbar-model-legacy-btn"
+                    aria-pressed={!isBioMode}
+                    onClick={() =>
+                      onUpdateMuscleGrowthSettings({ calculationMode: 'legacy_auto' })
+                    }
+                    className={`h-7 rounded-md px-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                      !isBioMode
+                        ? 'bg-white/15 text-white'
+                        : 'text-slate-400 hover:text-white'
+                    }`}
+                  >
+                    Класически авто
+                  </button>
+                </div>
+              )}
 
               <div
                 role="group"
@@ -458,67 +526,85 @@ export function ProfileSleepToolbar({
               </div>
 
               {todayGainMode === 'auto' ? (
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <label htmlFor="daily-base-gain-input" className="sr-only">
-                    Базов мускулен прираст на ден в грамове (при 100% сън и възстановяване)
-                  </label>
-                  <input
-                    id="daily-base-gain-input"
-                    data-testid="daily-base-gain-input"
-                    type="number"
-                    min={0.5}
-                    max={500}
-                    step="0.5"
-                    value={dailyBaseGainGrams ?? ''}
-                    placeholder="Авто (по мускули)"
-                    onChange={(e) => {
-                      const val = e.target.value;
-                      if (val === '') {
-                        onDailyBaseGainChange(undefined);
-                      } else {
-                        const num = parseFloat(val);
-                        onDailyBaseGainChange(Number.isNaN(num) ? undefined : num);
-                      }
-                    }}
-                    className="h-8.5 w-36 rounded-lg border border-white/15 bg-[#141B27] px-2.5 font-mono text-xs font-semibold tabular-nums text-white placeholder:font-sans placeholder:font-normal placeholder:text-slate-500 focus:border-[var(--accent)]"
-                  />
+                isBioMode && muscleGrowthReport ? (
                   <div
-                    className="flex flex-wrap items-center gap-1"
-                    role="group"
-                    aria-label="Бърз избор на грамаж на ден"
+                    data-testid="toolbar-bio-summary"
+                    className={`flex flex-wrap items-center gap-2 rounded-lg border px-2.5 py-1 text-xs ${
+                      muscleGrowthReport.vitalsHealthState !== 'healthy' ||
+                      muscleGrowthReport.dailyMuscleChangeGrams < 0
+                        ? 'border-rose-500/35 bg-rose-950/25 text-rose-200'
+                        : 'border-white/10 bg-[#141B27] text-slate-300'
+                    }`}
                   >
-                    <button
-                      type="button"
-                      data-testid="daily-base-gain-auto-muscles"
-                      onClick={() => onDailyBaseGainChange(undefined)}
-                      className={`h-8.5 rounded-lg border px-2 text-xs font-medium transition-colors whitespace-nowrap ${
-                        dailyBaseGainGrams === undefined
-                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                          : 'border-white/10 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
-                      }`}
-                    >
-                      По мускули
-                    </button>
-                    {DAILY_GAIN_PRESETS.map((preset) => {
-                      const active = dailyBaseGainGrams === preset;
-                      return (
-                        <button
-                          key={preset}
-                          type="button"
-                          data-testid={`daily-base-gain-preset-${preset}`}
-                          onClick={() => onDailyBaseGainChange(preset)}
-                          className={`h-8.5 min-w-[38px] rounded-lg border px-2 font-mono text-xs font-medium tabular-nums transition-colors ${
-                            active
-                              ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
-                              : 'border-white/10 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
-                          }`}
-                        >
-                          {preset}г
-                        </button>
-                      );
-                    })}
+                    <span className="font-mono font-semibold tabular-nums text-white">
+                      Таван +{muscleGrowthReport.settingsUsed.maxDailyGainGrams} г/д
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>{muscleGrowthReport.todayPoint.shortReasonBg}</span>
                   </div>
-                </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label htmlFor="daily-base-gain-input" className="sr-only">
+                      Базов мускулен прираст на ден в грамове (при 100% сън и възстановяване)
+                    </label>
+                    <input
+                      id="daily-base-gain-input"
+                      data-testid="daily-base-gain-input"
+                      type="number"
+                      min={0.5}
+                      max={500}
+                      step="0.5"
+                      value={dailyBaseGainGrams ?? ''}
+                      placeholder="Авто (по мускули)"
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        if (val === '') {
+                          onDailyBaseGainChange(undefined);
+                        } else {
+                          const num = parseFloat(val);
+                          onDailyBaseGainChange(Number.isNaN(num) ? undefined : num);
+                        }
+                      }}
+                      className="h-8.5 w-36 rounded-lg border border-white/15 bg-[#141B27] px-2.5 font-mono text-xs font-semibold tabular-nums text-white placeholder:font-sans placeholder:font-normal placeholder:text-slate-500 focus:border-[var(--accent)]"
+                    />
+                    <div
+                      className="flex flex-wrap items-center gap-1"
+                      role="group"
+                      aria-label="Бърз избор на грамаж на ден"
+                    >
+                      <button
+                        type="button"
+                        data-testid="daily-base-gain-auto-muscles"
+                        onClick={() => onDailyBaseGainChange(undefined)}
+                        className={`h-8.5 rounded-lg border px-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                          dailyBaseGainGrams === undefined
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                            : 'border-white/10 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
+                        }`}
+                      >
+                        По мускули
+                      </button>
+                      {DAILY_GAIN_PRESETS.map((preset) => {
+                        const active = dailyBaseGainGrams === preset;
+                        return (
+                          <button
+                            key={preset}
+                            type="button"
+                            data-testid={`daily-base-gain-preset-${preset}`}
+                            onClick={() => onDailyBaseGainChange(preset)}
+                            className={`h-8.5 min-w-[38px] rounded-lg border px-2 font-mono text-xs font-medium tabular-nums transition-colors ${
+                              active
+                                ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent-text)]'
+                                : 'border-white/10 bg-[#141B27] text-slate-300 hover:border-white/25 hover:text-white'
+                            }`}
+                          >
+                            {preset}г
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )
               ) : (
                 <div className="flex items-center gap-1.5">
                   <label htmlFor="manual-today-gain-input" className="sr-only">
@@ -544,41 +630,47 @@ export function ProfileSleepToolbar({
             </div>
 
             <div className="flex flex-wrap items-center gap-4">
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 hover:text-white">
-                <input
-                  type="checkbox"
-                  data-testid="accrue-rest-days-checkbox"
-                  checked={accrueOnRestDays}
-                  onChange={(e) => onAccrueOnRestDaysChange(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-white/25 bg-[#141B27] accent-[var(--accent)]"
-                />
-                <span>Начислявай и в почивни дни</span>
-              </label>
+              {!isBioMode && (
+                <>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 hover:text-white">
+                    <input
+                      type="checkbox"
+                      data-testid="accrue-rest-days-checkbox"
+                      checked={accrueOnRestDays}
+                      onChange={(e) => onAccrueOnRestDaysChange(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-white/25 bg-[#141B27] accent-[var(--accent)]"
+                    />
+                    <span>Начислявай и в почивни дни</span>
+                  </label>
 
-              <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 hover:text-white">
-                <input
-                  type="checkbox"
-                  data-testid="auto-accrue-daily-checkbox"
-                  checked={autoAccrueDaily}
-                  onChange={(e) => onAutoAccrueDailyChange(e.target.checked)}
-                  className="h-3.5 w-3.5 rounded border-white/25 bg-[#141B27] accent-[var(--accent)]"
-                />
-                <span>Авто-добавяне на нови дни</span>
-              </label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-xs text-slate-300 hover:text-white">
+                    <input
+                      type="checkbox"
+                      data-testid="auto-accrue-daily-checkbox"
+                      checked={autoAccrueDaily}
+                      onChange={(e) => onAutoAccrueDailyChange(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-white/25 bg-[#141B27] accent-[var(--accent)]"
+                    />
+                    <span>Авто-добавяне на нови дни</span>
+                  </label>
+                </>
+              )}
 
               <div
                 data-testid="daily-gain-formula-note"
                 className={`font-mono text-xs tabular-nums ${
-                  recovery.isFatigued && todayGainMode === 'auto'
+                  (gainedTodayGrams < 0 || recovery.isFatigued) && todayGainMode === 'auto'
                     ? 'text-rose-300'
                     : 'text-slate-300'
                 }`}
               >
                 {todayGainMode === 'manual'
-                  ? `Ръчно: +${formatGrams(gainedTodayGrams)} г днес`
-                  : scaledCustomDailyGrams !== undefined && dailyBaseGainGrams !== undefined
-                    ? `${formatGrams(dailyBaseGainGrams)} г × ${recovery.percentage}% сън/възст. = +${formatGrams(scaledCustomDailyGrams)} г`
-                    : `По мускули × ${recovery.percentage}% сън/възст.`}
+                  ? `Ръчно: ${formatSignedGrams(gainedTodayGrams)} г днес`
+                  : isBioMode
+                    ? `Био-реалистично: ${formatSignedGrams(gainedTodayGrams)} г днес`
+                    : scaledCustomDailyGrams !== undefined && dailyBaseGainGrams !== undefined
+                      ? `${formatGrams(dailyBaseGainGrams)} г × ${recovery.percentage}% сън/възст. = +${formatGrams(scaledCustomDailyGrams)} г`
+                      : `По мускули × ${recovery.percentage}% сън/възст.`}
               </div>
             </div>
           </div>

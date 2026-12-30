@@ -6,6 +6,9 @@ import type {
   IllnessEpisode,
   LocalBrainRule,
 } from '../types/fitness';
+import { DEFAULT_DAILY_STEPS_GOAL, DEFAULT_HABIT_ITEMS } from './dailyLogs';
+import { formatSignedGrams } from './fitnessMath';
+import { computeMuscleAndHealthReport } from './muscleAndHealthEngine';
 
 export type GeminiExportRange = '1' | '2' | '3' | '7' | '14' | 'all';
 export type GeminiExportFormat = 'markdown' | 'json';
@@ -288,6 +291,50 @@ function buildMarkdownContent(
   }
   lines.push('');
 
+  // Physiological Muscle Growth Model Summary
+  const muscleReport = computeMuscleAndHealthReport({
+    dailyLogs: state.dailyLogs ?? [],
+    hevyWorkouts: state.hevyWorkouts ?? [],
+    habitItems: state.habitItems ?? DEFAULT_HABIT_ITEMS,
+    profile: state.profile,
+    todayKey: slice.endDate,
+    dailyStepsGoal: state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL,
+    trainingGoal: state.userSettings?.goal ?? 'hypertrophy',
+    customExerciseMappings: state.customExerciseMappings,
+    illnessEpisodes: state.illnessEpisodes,
+    intradayHealthCheckins: state.intradayHealthCheckins,
+    legacyLogs: state.logs,
+    muscleGrowthSettings: state.muscleGrowthSettings,
+  });
+  const modeBg =
+    muscleReport.settingsUsed.calculationMode === 'legacy_auto'
+      ? 'Класически авто'
+      : 'Био-реалистичен';
+  lines.push('## Физиологичен модел за мускулен растеж');
+  lines.push(
+    `- Режим: **${modeBg}** | Опит: ${muscleReport.settingsUsed.trainingExperience} (таван +${muscleReport.settingsUsed.maxDailyGainGrams} г/ден) | Катаболизъм при болест: ${muscleReport.settingsUsed.allowMildCatabolismOnIllness ? 'включен' : 'изключен'}`,
+  );
+  lines.push(
+    `- Днес (${muscleReport.anchorDate}): **${formatSignedGrams(muscleReport.dailyMuscleChangeGrams)} г** | 7д: **${formatSignedGrams(muscleReport.last7dMuscleChangeGrams)} г** | 30д: **${formatSignedGrams(muscleReport.last30dMuscleChangeGrams)} г** | Статус: **${muscleReport.recompositionLabel}**`,
+  );
+  if (muscleReport.estimatedCurrentMuscleMassKg !== null && muscleReport.baseMuscleMassKg !== null) {
+    lines.push(
+      `- Чиста мускулна маса: база ${muscleReport.baseMuscleMassKg.toFixed(2)} кг → текуща оценка **${muscleReport.estimatedCurrentMuscleMassKg.toFixed(2)} кг**`,
+    );
+  }
+  lines.push(
+    `- Vitals анаболен статус: **${muscleReport.vitalsHealthState}**${muscleReport.vitalsReasonBg ? ` (${muscleReport.vitalsReasonBg})` : ''} | Резюме: ${muscleReport.todayPoint.shortReasonBg}`,
+  );
+  if (muscleReport.limitingFactors.length > 0) {
+    lines.push(
+      `- Ограничаващи фактори: ${muscleReport.limitingFactors
+        .slice(0, 3)
+        .map((f) => `${f.label} (${f.impactText})`)
+        .join('; ')}`,
+    );
+  }
+  lines.push('');
+
   // Aggregated Biometrics Summary
   if (slice.dailyLogs.length > 0) {
     lines.push('## Обобщение на биометрията за периода');
@@ -398,6 +445,21 @@ function buildJsonContent(
   state: DiaryState,
   slice: ReturnType<typeof buildSanitizedFilteredSlice>,
 ): string {
+  const muscleReport = computeMuscleAndHealthReport({
+    dailyLogs: state.dailyLogs ?? [],
+    hevyWorkouts: state.hevyWorkouts ?? [],
+    habitItems: state.habitItems ?? DEFAULT_HABIT_ITEMS,
+    profile: state.profile,
+    todayKey: slice.endDate,
+    dailyStepsGoal: state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL,
+    trainingGoal: state.userSettings?.goal ?? 'hypertrophy',
+    customExerciseMappings: state.customExerciseMappings,
+    illnessEpisodes: state.illnessEpisodes,
+    intradayHealthCheckins: state.intradayHealthCheckins,
+    legacyLogs: state.logs,
+    muscleGrowthSettings: state.muscleGrowthSettings,
+  });
+
   const payload = {
     meta: {
       app: 'ФизиоПрогрес',
@@ -412,6 +474,30 @@ function buildJsonContent(
     goals: state.goals,
     dailyStepsGoal: state.dailyStepsGoal,
     userSettings: slice.safeUserSettings,
+    ...(state.muscleGrowthSettings
+      ? { muscleGrowthSettings: state.muscleGrowthSettings }
+      : {}),
+    muscleGrowthSummary: {
+      calculationMode: muscleReport.settingsUsed.calculationMode,
+      trainingExperience: muscleReport.settingsUsed.trainingExperience,
+      maxDailyGainGrams: muscleReport.settingsUsed.maxDailyGainGrams,
+      allowMildCatabolismOnIllness:
+        muscleReport.settingsUsed.allowMildCatabolismOnIllness,
+      baseMuscleMassKg: muscleReport.baseMuscleMassKg,
+      estimatedCurrentMuscleMassKg: muscleReport.estimatedCurrentMuscleMassKg,
+      anchorDate: muscleReport.anchorDate,
+      dailyMuscleChangeGrams: muscleReport.dailyMuscleChangeGrams,
+      last7dMuscleChangeGrams: muscleReport.last7dMuscleChangeGrams,
+      last30dMuscleChangeGrams: muscleReport.last30dMuscleChangeGrams,
+      cumulativeMuscleChangeGrams: muscleReport.cumulativeMuscleChangeGrams,
+      vitalsHealthState: muscleReport.vitalsHealthState,
+      ...(muscleReport.vitalsReasonBg
+        ? { vitalsReasonBg: muscleReport.vitalsReasonBg }
+        : {}),
+      recompositionStatus: muscleReport.recompositionStatus,
+      recompositionLabel: muscleReport.recompositionLabel,
+      shortReasonBg: muscleReport.todayPoint.shortReasonBg,
+    },
     supplementCycles: state.supplementCycles ?? {},
     dailyLogs: slice.dailyLogs,
     hevyWorkouts: slice.hevyWorkouts,

@@ -83,6 +83,10 @@ import {
 } from '../utils/testosteroneAndHabits';
 import { AntiSpiralResetBanner } from './AntiSpiralResetBanner';
 import { DailyActivityEnergyCharts } from './DailyActivityEnergyCharts';
+import {
+  DEFAULT_FEATURE_TOGGLES,
+  type ResolvedFeatureToggles,
+} from '../utils/moduleToggleManager';
 import { VitalsIllnessTriageCard } from './VitalsIllnessTriageCard';
 import { IntradayHealthTrackerCard } from './IntradayHealthTrackerCard';
 import { detectEarlyIllnessWarning } from '../utils/vitalsTriageEngine';
@@ -119,6 +123,7 @@ interface DailyCheckInPageProps {
   emergencyResetActive?: boolean;
   onToggleEmergencyReset?: (nextActive: boolean) => Promise<void> | void;
   uiAdaptation?: UiAdaptationState;
+  featureToggles?: ResolvedFeatureToggles;
 }
 
 const FRESHNESS_LABELS: Record<number, string> = {
@@ -178,6 +183,7 @@ export function DailyCheckInPage({
   emergencyResetActive = false,
   onToggleEmergencyReset,
   uiAdaptation,
+  featureToggles = DEFAULT_FEATURE_TOGGLES,
 }: DailyCheckInPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -1540,7 +1546,7 @@ export function DailyCheckInPage({
       aria-label="Дневен запис"
       className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6"
     >
-      {onToggleEmergencyReset && (
+      {featureToggles.moduleAntiSpiral && onToggleEmergencyReset && (
         <AntiSpiralResetBanner
           todayKey={todayKey}
           active={emergencyResetActive}
@@ -3557,57 +3563,68 @@ export function DailyCheckInPage({
       </form>
 
       {/* Интерактивен API асистент: 🩺 Болен ли съм или недоспал? */}
-      <div className="mt-6">
-        <VitalsIllnessTriageCard
-          dailyLogs={dailyLogs}
-          hevyWorkouts={hevyWorkouts}
-          todayKey={todayKey}
-          geminiApiKey={geminiApiKey}
-          externalGeminiFitnessUrl={externalGeminiFitnessUrl}
-          aiModelSelection={aiModelSelection}
-          apiQuotaState={apiQuotaState}
-          intradayHealthCheckins={intradayHealthCheckins}
-          illnessEpisodes={illnessEpisodes}
-          localBrainRules={localBrainRules}
-          onSaveAiModelSelection={onSaveAiModelSelection}
-          onSaveApiQuotaState={onSaveApiQuotaState}
-          onSaveIllnessEpisode={
-            onSaveIllnessEpisode ?? (async () => undefined)
-          }
-          onAddIntradayCheckin={
-            onSaveIntradayHealthCheckins
-              ? async (entry) => {
-                  await onSaveIntradayHealthCheckins([
-                    ...intradayHealthCheckins,
-                    entry,
-                  ]);
-                }
-              : undefined
-          }
-          onOpenVitalsMonitor={onOpenVitalsMonitor}
-        />
-      </div>
+      {featureToggles.aiVitalsTriageAndChat && (
+        <div className="mt-6">
+          <VitalsIllnessTriageCard
+            dailyLogs={dailyLogs}
+            hevyWorkouts={hevyWorkouts}
+            todayKey={todayKey}
+            geminiApiKey={geminiApiKey}
+            externalGeminiFitnessUrl={externalGeminiFitnessUrl}
+            aiModelSelection={aiModelSelection}
+            apiQuotaState={apiQuotaState}
+            intradayHealthCheckins={intradayHealthCheckins}
+            illnessEpisodes={illnessEpisodes}
+            localBrainRules={localBrainRules}
+            onSaveAiModelSelection={onSaveAiModelSelection}
+            onSaveApiQuotaState={onSaveApiQuotaState}
+            onSaveIllnessEpisode={
+              onSaveIllnessEpisode ?? (async () => undefined)
+            }
+            onAddIntradayCheckin={
+              onSaveIntradayHealthCheckins
+                ? async (entry) => {
+                    await onSaveIntradayHealthCheckins([
+                      ...intradayHealthCheckins,
+                      entry,
+                    ]);
+                  }
+                : undefined
+            }
+            onOpenVitalsMonitor={
+              featureToggles.moduleVitals14dMonitor ? onOpenVitalsMonitor : undefined
+            }
+            geminiApiEnabled={featureToggles.aiGeminiApiEngine}
+            geminiBridgeEnabled={featureToggles.aiGeminiExportAndBridge}
+          />
+        </div>
+      )}
 
       {/* Почасов здравен чекин & Интерактивен чат за лечение (100% локално + Gemini API) */}
-      <div className="mt-6">
-        <IntradayHealthTrackerCard
-          todayKey={todayKey}
-          dailyLogs={dailyLogs}
-          hevyWorkouts={hevyWorkouts}
-          illnessEpisodes={illnessEpisodes}
-          intradayHealthCheckins={intradayHealthCheckins}
-          localBrainRules={localBrainRules}
-          geminiApiKey={geminiApiKey}
-          aiModelSelection={aiModelSelection}
-          apiQuotaState={apiQuotaState}
-          onSaveIntradayHealthCheckins={
-            onSaveIntradayHealthCheckins ?? (async () => undefined)
-          }
-          onSaveAiModelSelection={onSaveAiModelSelection}
-          onSaveApiQuotaState={onSaveApiQuotaState}
-          onHandoffToLiveCoach={onHandoffToLiveCoach}
-        />
-      </div>
+      {featureToggles.aiVitalsTriageAndChat && (
+        <div className="mt-6">
+          <IntradayHealthTrackerCard
+            todayKey={todayKey}
+            dailyLogs={dailyLogs}
+            hevyWorkouts={hevyWorkouts}
+            illnessEpisodes={illnessEpisodes}
+            intradayHealthCheckins={intradayHealthCheckins}
+            localBrainRules={localBrainRules}
+            geminiApiKey={geminiApiKey}
+            aiModelSelection={aiModelSelection}
+            apiQuotaState={apiQuotaState}
+            onSaveIntradayHealthCheckins={
+              onSaveIntradayHealthCheckins ?? (async () => undefined)
+            }
+            onSaveAiModelSelection={onSaveAiModelSelection}
+            onSaveApiQuotaState={onSaveApiQuotaState}
+            onHandoffToLiveCoach={
+              featureToggles.aiGeneralFitnessCoach ? onHandoffToLiveCoach : undefined
+            }
+            geminiApiEnabled={featureToggles.aiGeminiApiEngine}
+          />
+        </div>
+      )}
 
       {/* Компактна лента с последните 7 дни (от вчера назад) за редакция с 1 клик */}
       <div
@@ -3704,15 +3721,17 @@ export function DailyCheckInPage({
       </div>
 
       {/* SVG Графики: Дневни крачки и Приети vs Изгорени калории (TDEE) */}
-      <div data-module-id="checkin-activity-charts">
-        <DailyActivityEnergyCharts
-          dailyLogs={dailyLogs}
-          dailyStepsGoal={effectiveStepsGoal}
-          latestWeightKg={referenceWeightForProtein?.value ?? null}
-          profileHeightCm={profileHeightCm}
-          todayKey={todayKey}
-        />
-      </div>
+      {featureToggles.moduleActivityCharts && (
+        <div data-module-id="checkin-activity-charts">
+          <DailyActivityEnergyCharts
+            dailyLogs={dailyLogs}
+            dailyStepsGoal={effectiveStepsGoal}
+            latestWeightKg={referenceWeightForProtein?.value ?? null}
+            profileHeightCm={profileHeightCm}
+            todayKey={todayKey}
+          />
+        </div>
+      )}
 
       {/* История на записаните дневни записи */}
       <div className="mt-8 rounded-2xl border border-white/10 bg-[#0F141F] p-5 sm:p-6">

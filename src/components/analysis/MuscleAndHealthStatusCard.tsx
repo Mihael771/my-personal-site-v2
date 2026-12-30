@@ -1,4 +1,4 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
@@ -7,13 +7,19 @@ import {
   HeartPulse,
   Info,
   Scale,
+  Settings2,
+  ShieldAlert,
   TrendingDown,
   TrendingUp,
 } from 'lucide-react';
 import type {
   CustomExerciseMappings,
   DailyBiometricLog,
+  DayLog,
   HevyWorkout,
+  IllnessEpisode,
+  IntradayHealthCheckin,
+  MuscleGrowthSettings,
   TrainingGoalPhase,
   UserProfile,
 } from '../../types/fitness';
@@ -27,6 +33,7 @@ import {
   type MuscleAndHealthReport,
   type RecompositionStatus,
 } from '../../utils/muscleAndHealthEngine';
+import { MuscleGrowthModelBar } from '../MuscleGrowthModelBar';
 
 interface MuscleAndHealthStatusCardProps {
   dailyLogs?: DailyBiometricLog[];
@@ -37,7 +44,12 @@ interface MuscleAndHealthStatusCardProps {
   dailyStepsGoal?: number;
   trainingGoal?: TrainingGoalPhase;
   customExerciseMappings?: CustomExerciseMappings;
-  /** Optional precomputed report (e.g. shared from GoalsSection) */
+  illnessEpisodes?: IllnessEpisode[];
+  intradayHealthCheckins?: IntradayHealthCheckin[];
+  legacyLogs?: Record<string, DayLog>;
+  muscleGrowthSettings?: MuscleGrowthSettings;
+  onUpdateMuscleGrowthSettings?: (patch: Partial<MuscleGrowthSettings>) => void;
+  /** Optional precomputed report (e.g. shared from App / GoalsSection) */
   reportOverride?: MuscleAndHealthReport;
   compact?: boolean;
 }
@@ -84,9 +96,16 @@ export function MuscleAndHealthStatusCard({
   dailyStepsGoal,
   trainingGoal,
   customExerciseMappings,
+  illnessEpisodes,
+  intradayHealthCheckins,
+  legacyLogs,
+  muscleGrowthSettings,
+  onUpdateMuscleGrowthSettings,
   reportOverride,
   compact = false,
 }: MuscleAndHealthStatusCardProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+
   const report = useMemo(
     () =>
       reportOverride ??
@@ -99,6 +118,10 @@ export function MuscleAndHealthStatusCard({
         dailyStepsGoal,
         trainingGoal,
         customExerciseMappings,
+        illnessEpisodes,
+        intradayHealthCheckins,
+        legacyLogs,
+        muscleGrowthSettings,
       }),
     [
       reportOverride,
@@ -110,6 +133,10 @@ export function MuscleAndHealthStatusCard({
       dailyStepsGoal,
       trainingGoal,
       customExerciseMappings,
+      illnessEpisodes,
+      intradayHealthCheckins,
+      legacyLogs,
+      muscleGrowthSettings,
     ],
   );
 
@@ -194,15 +221,63 @@ export function MuscleAndHealthStatusCard({
           <p className="mt-1 text-xs text-slate-300">{report.summaryExplanation}</p>
         </div>
 
-        <div
-          data-testid="recomposition-status-badge"
-          className={`inline-flex h-8 items-center rounded-lg border px-3 text-xs font-semibold whitespace-nowrap shrink-0 ${getRecompositionBadgeStyle(
-            report.recompositionStatus,
-          )}`}
-        >
-          {report.recompositionLabel}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {report.vitalsHealthState !== 'healthy' && (
+            <div
+              data-testid="card-vitals-warning-badge"
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold whitespace-nowrap ${
+                report.vitalsHealthState === 'illness_severe'
+                  ? 'border-rose-500/45 bg-rose-950/50 text-rose-200'
+                  : report.vitalsHealthState === 'illness_mild'
+                    ? 'border-amber-500/45 bg-amber-950/45 text-amber-200'
+                    : 'border-sky-500/40 bg-sky-950/40 text-sky-200'
+              }`}
+            >
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                {report.vitalsHealthState === 'illness_severe'
+                  ? 'Болест · 0% синтез'
+                  : report.vitalsHealthState === 'illness_mild'
+                    ? 'Vitals предупреждение'
+                    : 'Възстановяване'}
+              </span>
+            </div>
+          )}
+
+          <div
+            data-testid="recomposition-status-badge"
+            className={`inline-flex h-8 items-center rounded-lg border px-3 text-xs font-semibold whitespace-nowrap ${getRecompositionBadgeStyle(
+              report.recompositionStatus,
+            )}`}
+          >
+            {report.recompositionLabel}
+          </div>
+
+          {onUpdateMuscleGrowthSettings && (
+            <button
+              type="button"
+              data-testid="status-card-toggle-settings-btn"
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen((prev) => !prev)}
+              className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-white/15 bg-[#141B27] px-2.5 text-xs font-medium text-slate-200 transition-colors hover:border-[var(--accent-border)] hover:text-white whitespace-nowrap"
+            >
+              <Settings2 className="h-3.5 w-3.5 text-[var(--accent-text)]" aria-hidden="true" />
+              <span>Настройки</span>
+            </button>
+          )}
         </div>
       </div>
+
+      {settingsOpen && onUpdateMuscleGrowthSettings && (
+        <div className="mt-4">
+          <MuscleGrowthModelBar
+            report={report}
+            settings={muscleGrowthSettings}
+            onUpdateSettings={onUpdateMuscleGrowthSettings}
+            controlsOnly
+          />
+        </div>
+      )}
 
       {/* 4 основни KPI карти */}
       <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
@@ -233,7 +308,7 @@ export function MuscleAndHealthStatusCard({
           </div>
           <div className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
             7д средно: {report.avgDailyRate7dGrams >= 0 ? '+' : ''}
-            {formatGrams(report.avgDailyRate7dGrams)} г/ден · Диапазон [-15..+25]
+            {formatGrams(report.avgDailyRate7dGrams)} г/ден · Таван +{report.settingsUsed.maxDailyGainGrams} г/ден
           </div>
         </div>
 
@@ -251,6 +326,9 @@ export function MuscleAndHealthStatusCard({
             {formatGrams(report.cumulativeMuscleChangeGrams)} г
           </div>
           <div className="mt-1 font-mono text-[11px] tabular-nums text-slate-400">
+            {report.estimatedCurrentMuscleMassKg !== null
+              ? `Текуща: ${report.estimatedCurrentMuscleMassKg.toFixed(2)} кг · `
+              : ''}
             7д: {report.last7dMuscleChangeGrams >= 0 ? '+' : ''}
             {formatGrams(report.last7dMuscleChangeGrams)} г · 30д:{' '}
             {report.last30dMuscleChangeGrams >= 0 ? '+' : ''}

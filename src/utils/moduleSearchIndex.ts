@@ -422,10 +422,20 @@ export const LEGEND_MODULES: LegendModuleItem[] = [
   {
     id: 'muscles-growth',
     title: 'Мускулен растеж & разпределение',
-    subtitle: 'Дневни грамове и графики по мускулни групи',
+    subtitle: 'Физиологичен модел (Vitals, сън, Hevy, хранене), дневни грамове и графики',
     groupId: 'training-body',
     importance: 15,
-    keywords: ['мускулен растеж', 'мускули', 'грамове', 'хипертрофия'],
+    keywords: [
+      'мускулен растеж',
+      'мускулна маса',
+      'мускули',
+      'грамове',
+      'хипертрофия',
+      'физиологичен модел',
+      'био-реалистичен',
+      'катаболизъм',
+      'vitals',
+    ],
     location: { page: 'muscles' },
   },
 
@@ -969,6 +979,25 @@ export const LEGEND_MODULES: LegendModuleItem[] = [
     importance: 8,
     keywords: ['история', 'база данни', 'таблица', 'записи', 'календар'],
     location: { page: 'history' },
+  },
+  {
+    id: 'module-control-center',
+    title: 'Контролен център за модули (Вкл./Изкл.)',
+    subtitle: 'Избери кои AI функции и модули да останат + избирателно чистене на знания',
+    groupId: 'ai-system',
+    importance: 1,
+    isTopPriority: true,
+    keywords: [
+      'модули',
+      'контролен център',
+      'превключватели',
+      'изключи ai',
+      'локален режим',
+      '0 api',
+      'чистене на знания',
+      'скриване',
+    ],
+    location: { page: 'checkin' },
   },
 ];
 

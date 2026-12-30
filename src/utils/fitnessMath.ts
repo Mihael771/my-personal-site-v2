@@ -1,4 +1,5 @@
 import type {
+  BioDayMuscleSummary,
   BodyMeasurements,
   DateSnapshotStats,
   DayLog,
@@ -15,6 +16,8 @@ import type {
   MuscleDefinition,
   MuscleGainMode,
   MuscleGoalUnit,
+  MuscleGrowthCalculationMode,
+  MuscleGrowthSettings,
   MuscleId,
   RecoveryInfo,
   RecoveryMode,
@@ -24,7 +27,9 @@ import type {
   SleepAdviceItem,
   SleepRecoveryInsights,
   ThemeAccent,
+  TrainingExperienceLevel,
   UserProfile,
+  VitalsAnabolicState,
 } from '../types/fitness';
 import {
   sanitizeDailyLogsArray,
@@ -63,6 +68,8 @@ import {
 import { sanitizeAiModelSelection } from './aiModelRegistry';
 import { sanitizeApiQuotaState } from './quotaTracker';
 import { sanitizeBrainRetentionSettings } from './storageDiagnostics';
+import { sanitizeSiteUiMode } from './moduleToggleManager';
+import { sanitizeBackgroundLearningConfig } from './learningSessionProgress';
 
 export const MUSCLE_GROUPS: MuscleDefinition[] = [
   {
@@ -183,6 +190,45 @@ export function clampDailyMuscleGainGrams(grams: unknown): number | undefined {
   const num = typeof grams === 'number' ? grams : Number(grams);
   if (!Number.isFinite(num) || num <= 0) return undefined;
   return roundGrams(Math.max(0.5, Math.min(500, num)));
+}
+
+export function sanitizeMuscleGrowthSettings(
+  raw: unknown,
+): MuscleGrowthSettings | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: MuscleGrowthSettings = {};
+  if (obj.calculationMode === 'bio_realistic' || obj.calculationMode === 'legacy_auto') {
+    out.calculationMode = obj.calculationMode as MuscleGrowthCalculationMode;
+  }
+  if (
+    obj.trainingExperience === 'beginner' ||
+    obj.trainingExperience === 'intermediate' ||
+    obj.trainingExperience === 'advanced'
+  ) {
+    out.trainingExperience = obj.trainingExperience as TrainingExperienceLevel;
+  }
+  if (
+    typeof obj.baseMuscleMassKg === 'number' &&
+    Number.isFinite(obj.baseMuscleMassKg) &&
+    obj.baseMuscleMassKg >= 5 &&
+    obj.baseMuscleMassKg <= 200
+  ) {
+    out.baseMuscleMassKg = Math.round(obj.baseMuscleMassKg * 100) / 100;
+  }
+  if (typeof obj.allowMildCatabolismOnIllness === 'boolean') {
+    out.allowMildCatabolismOnIllness = obj.allowMildCatabolismOnIllness;
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+export function formatSignedGrams(grams: number): string {
+  const rounded = roundGrams(grams);
+  if (Math.abs(rounded) < 0.05) return '0';
+  const sign = rounded > 0 ? '+' : '-';
+  const abs = Math.abs(rounded);
+  const absStr = Number.isInteger(abs) ? String(abs) : abs.toFixed(1);
+  return `${sign}${absStr}`;
 }
 
 export function clampManualDayGainGrams(grams: unknown): number | undefined {
@@ -467,6 +513,9 @@ export interface DayGainsBreakdown {
   gainMode: MuscleGainMode;
   recovery: RecoveryInfo;
   effectiveBaseGrams?: number;
+  calculationMode?: MuscleGrowthCalculationMode;
+  vitalsHealthState?: VitalsAnabolicState;
+  bioReasonBg?: string;
 }
 
 function distributeTotalAcrossMuscles(
@@ -530,11 +579,28 @@ function hasCustomAllocationWeights(
   return MUSCLE_GROUPS.some((m) => (allocationConfig.percents?.[m.id] ?? 0) > 0);
 }
 
+function distributeSignedTotalAcrossMuscles(
+  muscles: MuscleId[],
+  totalGrams: number,
+  customWeights?: Partial<Record<MuscleId, number>>,
+): Partial<Record<MuscleId, number>> {
+  if (totalGrams >= 0) {
+    return distributeTotalAcrossMuscles(muscles, totalGrams, customWeights);
+  }
+  const absDist = distributeTotalAcrossMuscles(muscles, Math.abs(totalGrams), customWeights);
+  const out: Partial<Record<MuscleId, number>> = {};
+  for (const [k, v] of Object.entries(absDist)) {
+    out[k as MuscleId] = v ? roundGrams(-v) : 0;
+  }
+  return out;
+}
+
 export function calculateDayGainsBreakdown(
   entry?: Partial<DayLog> | null,
   defaultDailyBaseGrams?: number,
   accrueOnRestDays?: boolean,
   allocationConfig?: MuscleAllocationConfig,
+  bioOverride?: BioDayMuscleSummary | null,
 ): DayGainsBreakdown {
   const sleepHours = entry ? clampSleepHours(entry.sleepHours ?? DEFAULT_SLEEP_HOURS) : DEFAULT_SLEEP_HOURS;
   const recovery = getSleepRecoveryInfo(sleepHours, getRecoveryOptionsFromLog(entry));
@@ -582,6 +648,51 @@ export function calculateDayGainsBreakdown(
       ),
       gainMode: 'manual',
       recovery,
+    };
+  }
+
+  if (bioOverride !== undefined) {
+    const bioGrams = bioOverride ? roundGrams(bioOverride.dailyMuscleChangeGrams) : 0;
+    if (bioGrams === 0) {
+      return {
+        totalGrams: 0,
+        byMuscle: {},
+        gainMode: 'auto',
+        recovery,
+        calculationMode: 'bio_realistic',
+        vitalsHealthState: bioOverride?.vitalsHealthState ?? 'healthy',
+        bioReasonBg: bioOverride?.shortReasonBg,
+      };
+    }
+
+    const hevyMuscles = (bioOverride?.trainedMusclesFromHevy ?? []).filter((id) =>
+      VALID_MUSCLE_IDS.has(id),
+    );
+    const activeMuscles =
+      uniqueMuscles.length > 0
+        ? uniqueMuscles
+        : hevyMuscles.length > 0
+          ? hevyMuscles
+          : allMuscleIds;
+    const targetMuscles =
+      bioGrams < 0
+        ? allMuscleIds
+        : useCustomAllocation && allocationScope === 'all_groups'
+          ? allMuscleIds
+          : activeMuscles;
+
+    return {
+      totalGrams: bioGrams,
+      byMuscle: distributeSignedTotalAcrossMuscles(
+        targetMuscles,
+        bioGrams,
+        bioGrams > 0 && useCustomAllocation ? allocationConfig.percents : undefined,
+      ),
+      gainMode: 'auto',
+      recovery,
+      calculationMode: 'bio_realistic',
+      vitalsHealthState: bioOverride?.vitalsHealthState ?? 'healthy',
+      bioReasonBg: bioOverride?.shortReasonBg,
     };
   }
 
@@ -697,6 +808,7 @@ export function computeStatsUpToDate(
   defaultDailyBaseGrams?: number,
   accrueOnRestDays?: boolean,
   allocationConfig?: MuscleAllocationConfig,
+  bioDailyMap?: Record<string, BioDayMuscleSummary>,
 ): DateSnapshotStats {
   const byMuscle = {} as Record<MuscleId, MuscleCumulativeStats>;
   for (const def of MUSCLE_GROUPS) {
@@ -709,7 +821,13 @@ export function computeStatsUpToDate(
     };
   }
 
-  const sortedDates = Object.keys(logs)
+  const allDateKeys = new Set<string>(Object.keys(logs));
+  if (bioDailyMap) {
+    for (const d of Object.keys(bioDailyMap)) {
+      allDateKeys.add(d);
+    }
+  }
+  const sortedDates = Array.from(allDateKeys)
     .filter((d) => isValidDateKey(d) && d <= targetDate)
     .sort();
 
@@ -718,33 +836,39 @@ export function computeStatsUpToDate(
 
   for (const dateKey of sortedDates) {
     const entry = logs[dateKey];
-    if (!entry) continue;
-    const uniqueMuscles = Array.from(new Set(entry.muscles)).filter((id) =>
+    const bioOverride = bioDailyMap ? (bioDailyMap[dateKey] ?? null) : undefined;
+    if (!entry && !bioOverride) continue;
+    const uniqueMuscles = entry
+      ? Array.from(new Set(entry.muscles)).filter((id) => VALID_MUSCLE_IDS.has(id))
+      : [];
+    const hevyMuscles = (bioOverride?.trainedMusclesFromHevy ?? []).filter((id) =>
       VALID_MUSCLE_IDS.has(id),
     );
+    const effectiveMuscles = uniqueMuscles.length > 0 ? uniqueMuscles : hevyMuscles;
     const breakdown = calculateDayGainsBreakdown(
       entry,
       defaultDailyBaseGrams,
       accrueOnRestDays,
       allocationConfig,
+      bioOverride,
     );
     const hasPerMuscleManual =
       breakdown.gainMode === 'manual' &&
-      Boolean(entry.manualMuscleGrams && Object.values(entry.manualMuscleGrams).some((v) => (v ?? 0) > 0));
-    if (uniqueMuscles.length > 0 || entry.trained || hasPerMuscleManual) {
+      Boolean(entry?.manualMuscleGrams && Object.values(entry.manualMuscleGrams).some((v) => (v ?? 0) > 0));
+    if (effectiveMuscles.length > 0 || entry?.trained || hasPerMuscleManual) {
       totalWorkouts += 1;
     }
 
     let allocated = 0;
     for (const def of MUSCLE_GROUPS) {
       const gained = breakdown.byMuscle[def.id] ?? 0;
-      if (gained > 0) {
-        byMuscle[def.id].totalGrams = roundGrams(byMuscle[def.id].totalGrams + gained);
+      if (gained !== 0) {
+        byMuscle[def.id].totalGrams = Math.max(0, roundGrams(byMuscle[def.id].totalGrams + gained));
         allocated = roundGrams(allocated + gained);
       }
       const trainedThisMuscle =
-        uniqueMuscles.includes(def.id) ||
-        (breakdown.gainMode === 'manual' && (entry.manualMuscleGrams?.[def.id] ?? 0) > 0);
+        effectiveMuscles.includes(def.id) ||
+        (breakdown.gainMode === 'manual' && (entry?.manualMuscleGrams?.[def.id] ?? 0) > 0);
       if (trainedThisMuscle) {
         byMuscle[def.id].workoutCount += 1;
       }
@@ -763,17 +887,24 @@ export function computeStatsUpToDate(
   }
 
   const targetEntry = logs[targetDate];
+  const targetBio = bioDailyMap ? (bioDailyMap[targetDate] ?? null) : undefined;
   const targetBreakdown = calculateDayGainsBreakdown(
     targetEntry,
     defaultDailyBaseGrams,
     accrueOnRestDays,
     allocationConfig,
+    targetBio,
   );
   const sleepHours = targetEntry ? clampSleepHours(targetEntry.sleepHours) : DEFAULT_SLEEP_HOURS;
   const recovery = targetBreakdown.recovery;
-  const trainedMuscles = targetEntry
+  const targetLoggedMuscles = targetEntry
     ? Array.from(new Set(targetEntry.muscles)).filter((id) => VALID_MUSCLE_IDS.has(id))
     : [];
+  const targetHevyMuscles = (targetBio?.trainedMusclesFromHevy ?? []).filter((id) =>
+    VALID_MUSCLE_IDS.has(id),
+  );
+  const trainedMuscles =
+    targetLoggedMuscles.length > 0 ? targetLoggedMuscles : targetHevyMuscles;
 
   const gainedOnDateTotal = targetBreakdown.totalGrams;
 
@@ -792,6 +923,9 @@ export function computeStatsUpToDate(
     totalCumulativeGrams,
     totalWorkouts,
     byMuscle,
+    calculationMode: bioDailyMap ? 'bio_realistic' : 'legacy_auto',
+    vitalsHealthState: targetBreakdown.vitalsHealthState,
+    bioReasonBg: targetBreakdown.bioReasonBg,
   };
 }
 
@@ -810,6 +944,8 @@ export interface DailyTrendPoint {
   recoveryPercentage: number;
   recoverySource: RecoveryInfo['source'];
   isFatigued: boolean;
+  vitalsHealthState?: VitalsAnabolicState;
+  bioReasonBg?: string;
 }
 
 export interface ThirtyDayTrendSummary {
@@ -827,6 +963,7 @@ export function computeLast30DaysTrend(
   defaultDailyBaseGrams?: number,
   accrueOnRestDays?: boolean,
   allocationConfig?: MuscleAllocationConfig,
+  bioDailyMap?: Record<string, BioDayMuscleSummary>,
 ): ThirtyDayTrendSummary {
   const safeDays = Math.max(1, daysCount);
   const windowStartKey = shiftDateKey(todayKey, -(safeDays - 1));
@@ -838,23 +975,30 @@ export function computeLast30DaysTrend(
     runningByMuscle[def.id] = 0;
   }
 
-  const sortedDates = Object.keys(logs)
+  const priorDateKeys = new Set<string>(Object.keys(logs));
+  if (bioDailyMap) {
+    for (const d of Object.keys(bioDailyMap)) priorDateKeys.add(d);
+  }
+  const sortedDates = Array.from(priorDateKeys)
     .filter((d) => isValidDateKey(d) && d < windowStartKey)
     .sort();
 
   for (const d of sortedDates) {
     const entry = logs[d];
-    if (!entry) continue;
+    const bioOverride = bioDailyMap ? (bioDailyMap[d] ?? null) : undefined;
+    if (!entry && !bioOverride) continue;
     const breakdown = calculateDayGainsBreakdown(
       entry,
       defaultDailyBaseGrams,
       accrueOnRestDays,
       allocationConfig,
+      bioOverride,
     );
-    runningTotal = roundGrams(runningTotal + breakdown.totalGrams);
+    runningTotal = Math.max(0, roundGrams(runningTotal + breakdown.totalGrams));
     for (const def of MUSCLE_GROUPS) {
-      runningByMuscle[def.id] = roundGrams(
-        runningByMuscle[def.id] + (breakdown.byMuscle[def.id] ?? 0),
+      runningByMuscle[def.id] = Math.max(
+        0,
+        roundGrams(runningByMuscle[def.id] + (breakdown.byMuscle[def.id] ?? 0)),
       );
     }
   }
@@ -866,15 +1010,21 @@ export function computeLast30DaysTrend(
   for (let i = 0; i < safeDays; i++) {
     const dateKey = shiftDateKey(windowStartKey, i);
     const entry = logs[dateKey];
-    const muscles = entry
+    const bioOverride = bioDailyMap ? (bioDailyMap[dateKey] ?? null) : undefined;
+    const loggedMuscles = entry
       ? Array.from(new Set(entry.muscles)).filter((id) => VALID_MUSCLE_IDS.has(id))
       : [];
+    const hevyMuscles = (bioOverride?.trainedMusclesFromHevy ?? []).filter((id) =>
+      VALID_MUSCLE_IDS.has(id),
+    );
+    const muscles = loggedMuscles.length > 0 ? loggedMuscles : hevyMuscles;
     const sleepHours = entry ? clampSleepHours(entry.sleepHours) : DEFAULT_SLEEP_HOURS;
     const breakdown = calculateDayGainsBreakdown(
       entry,
       defaultDailyBaseGrams,
       entry ? accrueOnRestDays : false,
       allocationConfig,
+      bioOverride,
     );
     const recovery = breakdown.recovery;
     const dailyGainGrams = breakdown.totalGrams;
@@ -882,22 +1032,27 @@ export function computeLast30DaysTrend(
     if (
       muscles.length > 0 ||
       entry?.trained ||
-      (breakdown.gainMode === 'manual' && dailyGainGrams > 0)
+      (breakdown.gainMode === 'manual' && dailyGainGrams > 0) ||
+      (bioOverride !== null && bioOverride !== undefined && bioOverride.stimulusScore > 0)
     ) {
       activeDaysCount += 1;
     }
 
-    runningTotal = roundGrams(runningTotal + dailyGainGrams);
+    runningTotal = Math.max(0, roundGrams(runningTotal + dailyGainGrams));
     const byMuscleCumulative = {} as Record<MuscleId, number>;
     const byMuscleDaily = {} as Record<MuscleId, number>;
     for (const def of MUSCLE_GROUPS) {
       const mDaily = breakdown.byMuscle[def.id] ?? 0;
       byMuscleDaily[def.id] = mDaily;
-      runningByMuscle[def.id] = roundGrams(runningByMuscle[def.id] + mDaily);
+      runningByMuscle[def.id] = Math.max(0, roundGrams(runningByMuscle[def.id] + mDaily));
       byMuscleCumulative[def.id] = runningByMuscle[def.id];
     }
 
     const [, m, d] = dateKey.split('-');
+    const isIllOrCatabolic =
+      dailyGainGrams < 0 ||
+      bioOverride?.vitalsHealthState === 'illness_severe' ||
+      bioOverride?.vitalsHealthState === 'illness_mild';
 
     points.push({
       dateKey,
@@ -913,7 +1068,11 @@ export function computeLast30DaysTrend(
       huaweiSleepScore: recovery.huaweiSleepScore,
       recoveryPercentage: recovery.percentage,
       recoverySource: recovery.source,
-      isFatigued: (muscles.length > 0 || Boolean(entry?.trained)) && recovery.isFatigued,
+      isFatigued:
+        isIllOrCatabolic ||
+        ((muscles.length > 0 || Boolean(entry?.trained)) && recovery.isFatigued),
+      vitalsHealthState: bioOverride?.vitalsHealthState,
+      bioReasonBg: bioOverride?.shortReasonBg,
     });
   }
 
@@ -937,6 +1096,8 @@ export interface HistoryLogRow {
   huaweiSleepScore?: number;
   recoveryPercentage: number;
   gainMode: MuscleGainMode;
+  vitalsHealthState?: VitalsAnabolicState;
+  bioReasonBg?: string;
 }
 
 export function buildChronologicalHistoryRows(
@@ -944,35 +1105,48 @@ export function buildChronologicalHistoryRows(
   defaultDailyBaseGrams?: number,
   accrueOnRestDays?: boolean,
   allocationConfig?: MuscleAllocationConfig,
+  bioDailyMap?: Record<string, BioDayMuscleSummary>,
 ): HistoryLogRow[] {
-  const sortedDates = Object.keys(logs)
+  const allDates = new Set<string>(Object.keys(logs));
+  if (bioDailyMap) {
+    for (const d of Object.keys(bioDailyMap)) allDates.add(d);
+  }
+  const sortedDates = Array.from(allDates)
     .filter((d) => isValidDateKey(d))
     .sort();
 
   let cumulative = 0;
   return sortedDates.map((dateKey, idx) => {
     const entry = logs[dateKey];
-    const muscles = Array.from(new Set(entry.muscles)).filter((id) =>
+    const bioOverride = bioDailyMap ? (bioDailyMap[dateKey] ?? null) : undefined;
+    const loggedMuscles = entry
+      ? Array.from(new Set(entry.muscles)).filter((id) => VALID_MUSCLE_IDS.has(id))
+      : [];
+    const hevyMuscles = (bioOverride?.trainedMusclesFromHevy ?? []).filter((id) =>
       VALID_MUSCLE_IDS.has(id),
     );
+    const muscles = loggedMuscles.length > 0 ? loggedMuscles : hevyMuscles;
     const breakdown = calculateDayGainsBreakdown(
       entry,
       defaultDailyBaseGrams,
       accrueOnRestDays,
       allocationConfig,
+      bioOverride,
     );
-    cumulative = roundGrams(cumulative + breakdown.totalGrams);
+    cumulative = Math.max(0, roundGrams(cumulative + breakdown.totalGrams));
     return {
       dayNumber: idx + 1,
       date: dateKey,
-      trained: Boolean(entry.trained || muscles.length > 0),
+      trained: Boolean(entry?.trained || muscles.length > 0),
       muscles,
       dailyGainGrams: breakdown.totalGrams,
       cumulativeGrams: cumulative,
-      sleepHours: clampSleepHours(entry.sleepHours),
+      sleepHours: entry ? clampSleepHours(entry.sleepHours) : DEFAULT_SLEEP_HOURS,
       huaweiSleepScore: breakdown.recovery.huaweiSleepScore,
       recoveryPercentage: breakdown.recovery.percentage,
       gainMode: breakdown.gainMode,
+      vitalsHealthState: bioOverride?.vitalsHealthState,
+      bioReasonBg: bioOverride?.shortReasonBg,
     };
   });
 }
@@ -2206,6 +2380,7 @@ export function parseDiaryPayload(rawText: string): {
           ? 'trained_only'
           : undefined;
     const muscleAllocations = sanitizeMusclePercentMap(candidate.muscleAllocations);
+    const muscleGrowthSettings = sanitizeMuscleGrowthSettings(candidate.muscleGrowthSettings);
 
     const numericWeight = typeof weightKg === 'number' ? weightKg : undefined;
     const rawGoals = Array.isArray(candidate.goals) ? candidate.goals : [];
@@ -2250,6 +2425,9 @@ export function parseDiaryPayload(rawText: string): {
     const brainTelemetry = sanitizeBrainTelemetry(candidate.brainTelemetry);
     const mediaGallery = sanitizeMediaGallery(candidate.mediaGallery);
     const webAutoLearnSettings = sanitizeWebAutoLearnSettings(candidate.webAutoLearnSettings);
+    const backgroundLearningConfig = sanitizeBackgroundLearningConfig(
+      candidate.backgroundLearningConfig,
+    );
     const brainRetentionSettings = sanitizeBrainRetentionSettings(
       candidate.brainRetentionSettings,
     );
@@ -2269,6 +2447,7 @@ export function parseDiaryPayload(rawText: string): {
     );
     const aiModelSelection = sanitizeAiModelSelection(candidate.aiModelSelection);
     const apiQuotaState = sanitizeApiQuotaState(candidate.apiQuotaState);
+    const siteUiMode = sanitizeSiteUiMode(candidate.siteUiMode);
 
     return {
       ok: true,
@@ -2281,6 +2460,7 @@ export function parseDiaryPayload(rawText: string): {
         ...(muscleAllocationMode !== undefined ? { muscleAllocationMode } : {}),
         ...(muscleAllocationScope !== undefined ? { muscleAllocationScope } : {}),
         ...(muscleAllocations !== undefined ? { muscleAllocations } : {}),
+        ...(muscleGrowthSettings !== undefined ? { muscleGrowthSettings } : {}),
         logs,
         goals,
         ...(hevyWorkouts !== undefined ? { hevyWorkouts } : {}),
@@ -2302,6 +2482,7 @@ export function parseDiaryPayload(rawText: string): {
         ...(brainTelemetry !== undefined ? { brainTelemetry } : {}),
         ...(mediaGallery !== undefined ? { mediaGallery } : {}),
         ...(webAutoLearnSettings !== undefined ? { webAutoLearnSettings } : {}),
+        ...(backgroundLearningConfig !== undefined ? { backgroundLearningConfig } : {}),
         ...(brainRetentionSettings !== undefined ? { brainRetentionSettings } : {}),
         ...(uiAdaptation !== undefined ? { uiAdaptation } : {}),
         ...(aiToneMode !== undefined ? { aiToneMode } : {}),
@@ -2312,6 +2493,7 @@ export function parseDiaryPayload(rawText: string): {
         ...(intradayHealthCheckins !== undefined ? { intradayHealthCheckins } : {}),
         ...(aiModelSelection !== undefined ? { aiModelSelection } : {}),
         ...(apiQuotaState !== undefined ? { apiQuotaState } : {}),
+        ...(siteUiMode !== undefined ? { siteUiMode } : {}),
       },
     };
   } catch {

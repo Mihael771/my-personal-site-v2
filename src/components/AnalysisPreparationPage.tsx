@@ -2,10 +2,13 @@ import { useMemo } from 'react';
 import type {
   CustomExerciseMappings,
   DailyBiometricLog,
+  DayLog,
   DecisionLogEntry,
   DiaryState,
   HevyWorkout,
   IllnessEpisode,
+  IntradayHealthCheckin,
+  MuscleGrowthSettings,
   NutritionGoal,
   PersonalCodexRule,
   PersonalWinEntry,
@@ -14,6 +17,7 @@ import type {
   UiAdaptationState,
   UserProfile,
 } from '../types/fitness';
+import type { MuscleAndHealthReport } from '../utils/muscleAndHealthEngine';
 import {
   formatBgNumericDate,
   getLocalDateKey,
@@ -50,6 +54,10 @@ import { SleepArchitectureCard } from './coach/SleepArchitectureCard';
 import { WeeklyScorecardPanel } from './coach/WeeklyScorecardPanel';
 import { AdaptiveModuleStack } from './AdaptiveModuleStack';
 import { ExtendedVitalsMonitorCard } from './ExtendedVitalsMonitorCard';
+import {
+  DEFAULT_FEATURE_TOGGLES,
+  type ResolvedFeatureToggles,
+} from '../utils/moduleToggleManager';
 
 interface AnalysisPreparationPageProps {
   activeSubTab: AnalysisHubSubTab;
@@ -85,10 +93,16 @@ interface AnalysisPreparationPageProps {
   onNavigateLocation: (location: NavLocation) => void;
   onNavigate?: (page: AppPage) => void;
   illnessEpisodes?: IllnessEpisode[];
+  intradayHealthCheckins?: IntradayHealthCheckin[];
+  legacyLogs?: Record<string, DayLog>;
+  muscleGrowthSettings?: MuscleGrowthSettings;
+  onUpdateMuscleGrowthSettings?: (patch: Partial<MuscleGrowthSettings>) => void;
+  muscleAndHealthReport?: MuscleAndHealthReport;
   onUpdateIllnessEpisodes?: (nextEpisodes: IllnessEpisode[]) => Promise<void>;
   onOpenVitalsTriage?: () => void;
   moduleFocusRequest?: ModuleFocusRequest | null;
   uiAdaptation?: UiAdaptationState;
+  featureToggles?: ResolvedFeatureToggles;
 }
 
 const AUXILIARY_TAB_LABELS: Partial<Record<AnalysisHubSubTab, string>> = {
@@ -128,10 +142,16 @@ export function AnalysisPreparationPage({
   onSaveNutritionSettings,
   onNavigateLocation,
   illnessEpisodes = [],
+  intradayHealthCheckins = [],
+  legacyLogs,
+  muscleGrowthSettings,
+  onUpdateMuscleGrowthSettings,
+  muscleAndHealthReport,
   onUpdateIllnessEpisodes,
   onOpenVitalsTriage,
   moduleFocusRequest,
   uiAdaptation,
+  featureToggles = DEFAULT_FEATURE_TOGGLES,
 }: AnalysisPreparationPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -261,24 +281,30 @@ export function AnalysisPreparationPage({
               adaptation={uiAdaptation}
               className="space-y-6"
               items={[
-                {
-                  id: 'extended-vitals-monitor',
-                  node: (
-                    <ExtendedVitalsMonitorCard
-                      dailyLogs={dailyLogs}
-                      hevyWorkouts={hevyWorkouts}
-                      todayKey={todayKey}
-                      illnessEpisodes={illnessEpisodes}
-                      onUpdateIllnessEpisodes={
-                        onUpdateIllnessEpisodes ?? (async () => undefined)
-                      }
-                      onOpenTriage={
-                        onOpenVitalsTriage ??
-                        (() => onNavigateLocation({ page: 'checkin' }))
-                      }
-                    />
-                  ),
-                },
+                ...(featureToggles.moduleVitals14dMonitor
+                  ? [
+                      {
+                        id: 'extended-vitals-monitor',
+                        node: (
+                          <ExtendedVitalsMonitorCard
+                            dailyLogs={dailyLogs}
+                            hevyWorkouts={hevyWorkouts}
+                            todayKey={todayKey}
+                            illnessEpisodes={illnessEpisodes}
+                            onUpdateIllnessEpisodes={
+                              onUpdateIllnessEpisodes ?? (async () => undefined)
+                            }
+                            onOpenTriage={
+                              featureToggles.aiVitalsTriageAndChat
+                                ? onOpenVitalsTriage ??
+                                  (() => onNavigateLocation({ page: 'checkin' }))
+                                : undefined
+                            }
+                          />
+                        ),
+                      },
+                    ]
+                  : []),
                 {
                   id: 'analysis-hrv-timing',
                   node: (
@@ -354,6 +380,12 @@ export function AnalysisPreparationPage({
               dailyStepsGoal={dailyStepsGoal}
               trainingGoal={trainingGoal}
               customExerciseMappings={customExerciseMappings}
+              illnessEpisodes={illnessEpisodes}
+              intradayHealthCheckins={intradayHealthCheckins}
+              legacyLogs={legacyLogs}
+              muscleGrowthSettings={muscleGrowthSettings}
+              onUpdateMuscleGrowthSettings={onUpdateMuscleGrowthSettings}
+              reportOverride={muscleAndHealthReport}
             />
 
             <AdaptiveModuleStack

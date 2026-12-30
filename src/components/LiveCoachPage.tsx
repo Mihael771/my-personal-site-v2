@@ -23,6 +23,7 @@ import {
   RotateCcw,
   Search,
   Send,
+  SlidersHorizontal,
   Sparkles,
   Square,
   ThumbsDown,
@@ -32,6 +33,10 @@ import {
   X,
   Zap,
 } from 'lucide-react';
+import {
+  DEFAULT_FEATURE_TOGGLES,
+  type ResolvedFeatureToggles,
+} from '../utils/moduleToggleManager';
 import type {
   AiMessageMeta,
   AiModelSelection,
@@ -203,6 +208,8 @@ interface LiveCoachPageProps {
   moduleFocusRequest?: ModuleFocusRequest | null;
   pendingPrompt?: LiveCoachPendingPrompt | null;
   onConsumePendingPrompt?: () => void;
+  featureToggles?: ResolvedFeatureToggles;
+  onOpenModuleControlCenter?: () => void;
 }
 
 interface ChatTurn {
@@ -490,6 +497,8 @@ export function LiveCoachPage({
   moduleFocusRequest,
   pendingPrompt,
   onConsumePendingPrompt,
+  featureToggles = DEFAULT_FEATURE_TOGGLES,
+  onOpenModuleControlCenter,
 }: LiveCoachPageProps) {
   const effectiveToneMode: AiToneMode = resolveAiToneMode(aiToneMode);
   const effectiveAutopilot = autopilotEnabled ?? true;
@@ -597,8 +606,9 @@ export function LiveCoachPage({
     };
   }, []);
 
-  // Quiet background study while tab stays open (governed by ResourceGuard backgroundMode: paused / eco 3h / normal 2h / turbo 45m)
+  // Quiet background study while tab stays open (governed by ResourceGuard + featureToggles.aiBackgroundWebLearning)
   useEffect(() => {
+    if (!featureToggles.aiBackgroundWebLearning || !featureToggles.aiSelfLearningBrain) return;
     if (!effectiveWebSettings.enabled) return;
     if (resourceSnapshot.settings.backgroundMode === 'paused') return;
     const intervalMs = resourceGuard.getQuietStudyIntervalMs();
@@ -608,7 +618,11 @@ export function LiveCoachPage({
       if (document.visibilityState !== 'visible') return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
       if (!resourceGuard.canRunBackgroundTask().allowed) return;
-      void runBackgroundQuietStudy(effectiveWebSettings.customTopics).then(async (res) => {
+      void runBackgroundQuietStudy(effectiveWebSettings.customTopics, {
+        itemsPerCycle: effectiveWebSettings.backgroundLearningConfig?.itemsPerCycle,
+        dailyMaxItems: effectiveWebSettings.backgroundLearningConfig?.dailyMaxItems,
+        todayIso: getLocalTodayIso(),
+      }).then(async (res) => {
         if (res.addedCount > 0) {
           await refreshWebKnowledge();
         }
@@ -617,15 +631,20 @@ export function LiveCoachPage({
 
     return () => window.clearInterval(timer);
   }, [
+    featureToggles.aiBackgroundWebLearning,
+    featureToggles.aiSelfLearningBrain,
     effectiveWebSettings.enabled,
     effectiveWebSettings.customTopics,
+    effectiveWebSettings.backgroundLearningConfig?.itemsPerCycle,
+    effectiveWebSettings.backgroundLearningConfig?.dailyMaxItems,
     resourceSnapshot.settings.backgroundMode,
     refreshWebKnowledge,
   ]);
 
-  // Daily autonomous study check (non-blocking, governed by ResourceGuard, 0 Gemini API calls)
+  // Daily autonomous study check (non-blocking, governed by ResourceGuard + featureToggles.aiBackgroundWebLearning, 0 Gemini API calls)
   const dailyAutoTriggeredRef = useRef(false);
   useEffect(() => {
+    if (!featureToggles.aiBackgroundWebLearning || !featureToggles.aiSelfLearningBrain) return;
     if (!webKnowledgeLoaded || !effectiveWebSettings.enabled || dailyAutoTriggeredRef.current) return;
     if (resourceSnapshot.settings.backgroundMode === 'paused') return;
     const todayIso = getLocalTodayIso();
@@ -654,6 +673,8 @@ export function LiveCoachPage({
 
     return () => window.clearTimeout(timer);
   }, [
+    featureToggles.aiBackgroundWebLearning,
+    featureToggles.aiSelfLearningBrain,
     webKnowledgeLoaded,
     effectiveWebSettings,
     resourceSnapshot.settings.backgroundMode,
@@ -1227,7 +1248,8 @@ export function LiveCoachPage({
     const cleanQuestion = rawQuestion.trim();
     const imagesToSend = [...attachedImages];
     const targetMode = modeOverride ?? activeMode;
-    const useLocalDbOnly = Boolean(options?.forceLocalDb);
+    const useLocalDbOnly =
+      Boolean(options?.forceLocalDb) || !featureToggles.aiGeminiApiEngine;
     if ((!cleanQuestion && imagesToSend.length === 0) || isLoading) return;
     if (!useLocalDbOnly && isCooldownActive) return;
 
@@ -1238,9 +1260,9 @@ export function LiveCoachPage({
       setActiveMode(modeOverride);
     }
 
-    // 100% локално самообучение от съобщението на потребителя (0 API заявки)
+    // 100% локално самообучение от съобщението на потребителя (0 API заявки) — само ако мозъкът е включен
     let effectiveBrainRules = localBrainRules;
-    if (cleanQuestion) {
+    if (cleanQuestion && featureToggles.aiSelfLearningBrain) {
       const localLearn = learnFromUserMessage(
         cleanQuestion,
         localBrainRules,
@@ -1921,65 +1943,85 @@ export function LiveCoachPage({
               <h1 className="font-display text-2xl font-bold tracking-tight text-white sm:text-3xl">
                 AI Коуч (Live)
               </h1>
-              <button
-                type="button"
-                data-testid="live-coach-bot-iq-badge"
-                aria-expanded={iqBreakdownOpen}
-                onClick={() => setIqBreakdownOpen((prev) => !prev)}
-                className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
-                  botIq.totalIq >= 160
-                    ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
-                    : botIq.totalIq >= 145
-                      ? 'border-fuchsia-400/50 bg-fuchsia-500/15 text-fuchsia-200 hover:bg-fuchsia-500/25'
-                      : botIq.totalIq >= 130
-                        ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
-                        : botIq.totalIq >= 115
-                          ? 'border-sky-400/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
-                          : 'border-slate-500/45 bg-slate-800/80 text-slate-200 hover:bg-slate-700/80'
-                }`}
-              >
-                <span>🧠 Bot IQ: {botIq.totalIq} ({botIq.tier})</span>
-                {iqBreakdownOpen ? (
-                  <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
-                ) : (
-                  <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
-                )}
-              </button>
+              {featureToggles.aiSelfLearningBrain && (
+                <button
+                  type="button"
+                  data-testid="live-coach-bot-iq-badge"
+                  aria-expanded={iqBreakdownOpen}
+                  onClick={() => setIqBreakdownOpen((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                    botIq.totalIq >= 160
+                      ? 'border-amber-400/50 bg-amber-500/15 text-amber-200 hover:bg-amber-500/25'
+                      : botIq.totalIq >= 145
+                        ? 'border-fuchsia-400/50 bg-fuchsia-500/15 text-fuchsia-200 hover:bg-fuchsia-500/25'
+                        : botIq.totalIq >= 130
+                          ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                          : botIq.totalIq >= 115
+                            ? 'border-sky-400/50 bg-sky-500/15 text-sky-200 hover:bg-sky-500/25'
+                            : 'border-slate-500/45 bg-slate-800/80 text-slate-200 hover:bg-slate-700/80'
+                  }`}
+                >
+                  <span>🧠 Bot IQ: {botIq.totalIq} ({botIq.tier})</span>
+                  {iqBreakdownOpen ? (
+                    <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                </button>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-slate-400">
-              <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
-                <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                <span>
-                  Интернет наука · Безплатно (0 API): OpenAlex · EuropePMC · Wikipedia ({webKnowledgeStats.total} знания)
-                </span>
-              </span>
-              <span aria-hidden="true" className="text-slate-600">
-                ·
-              </span>
+              {featureToggles.aiSelfLearningBrain && (
+                <>
+                  <span className="inline-flex items-center gap-1.5 font-medium text-emerald-400">
+                    <Globe className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      Интернет наука · Безплатно (0 API): OpenAlex · EuropePMC · Wikipedia ({webKnowledgeStats.total} знания)
+                    </span>
+                  </span>
+                  <span aria-hidden="true" className="text-slate-600">
+                    ·
+                  </span>
+                </>
+              )}
               <span>{currentModeDef.shortDesc}</span>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <button
-              type="button"
-              data-testid="live-coach-api-key-toggle"
-              onClick={() => {
-                setApiPanelOpen((prev) => !prev);
-                setApiKeyFeedback(null);
-              }}
-              aria-expanded={apiPanelOpen}
-              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
-                hasApiKey
-                  ? 'border-white/15 bg-[#131924] text-slate-100 hover:border-white/30'
-                  : 'border-amber-500/45 bg-amber-950/35 text-amber-200 hover:border-amber-400'
-              }`}
-            >
-              <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-              <span>{hasApiKey ? 'API Ключ / Настройки' : 'API Ключ · Липсва'}</span>
-            </button>
+            {onOpenModuleControlCenter && (
+              <button
+                type="button"
+                data-testid="live-coach-open-module-control"
+                onClick={onOpenModuleControlCenter}
+                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-lg border border-white/15 bg-[#131924] px-3.5 py-2 text-xs font-semibold text-slate-200 transition-colors hover:border-[var(--accent)] hover:text-white whitespace-nowrap shrink-0"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>Модули (Вкл./Изкл.)</span>
+              </button>
+            )}
 
-            {messages.length > 0 && activeView === 'chat' && (
+            {featureToggles.aiGeminiApiEngine && (
+              <button
+                type="button"
+                data-testid="live-coach-api-key-toggle"
+                onClick={() => {
+                  setApiPanelOpen((prev) => !prev);
+                  setApiKeyFeedback(null);
+                }}
+                aria-expanded={apiPanelOpen}
+                className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg border px-4 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)] ${
+                  hasApiKey
+                    ? 'border-white/15 bg-[#131924] text-slate-100 hover:border-white/30'
+                    : 'border-amber-500/45 bg-amber-950/35 text-amber-200 hover:border-amber-400'
+                }`}
+              >
+                <KeyRound className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{hasApiKey ? 'API Ключ / Настройки' : 'API Ключ · Липсва'}</span>
+              </button>
+            )}
+
+            {featureToggles.aiGeneralFitnessCoach && messages.length > 0 && activeView === 'chat' && (
               <button
                 type="button"
                 onClick={() => {
@@ -1997,26 +2039,38 @@ export function LiveCoachPage({
         </div>
 
         {/* Постоянна компактна лента за ресурси (RAM / CPU / Фон / 🧹 / 🛑) + Аварийна RAM спирачка */}
-        <ResourceGuardStrip
-          snapshot={resourceSnapshot}
-          onOpenResourcePanel={() => {
-            const el = document.querySelector('[data-module-id="resource-guard-panel"]');
-            if (el) {
-              el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
-          }}
-        />
+        {featureToggles.aiResourceGuardPanel && (
+          <ResourceGuardStrip
+            snapshot={resourceSnapshot}
+            onOpenResourcePanel={() => {
+              const el = document.querySelector('[data-module-id="resource-guard-panel"]');
+              if (el) {
+                el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
+            }}
+          />
+        )}
 
         {/* Видим селектор за свободен избор на AI модели + квота + 429/503 превключване */}
-        <AiModelSelectorBar
-          modelSelection={aiModelSelection}
-          apiQuotaState={apiQuotaState}
-          geminiApiKey={geminiApiKey}
-          testIdPrefix="live-coach-ai-model"
-          onSaveModelSelection={(next) => onSaveAiModelSelection?.(next)}
-        />
+        {featureToggles.aiGeminiApiEngine ? (
+          <AiModelSelectorBar
+            modelSelection={aiModelSelection}
+            apiQuotaState={apiQuotaState}
+            geminiApiKey={geminiApiKey}
+            testIdPrefix="live-coach-ai-model"
+            onSaveModelSelection={(next) => onSaveAiModelSelection?.(next)}
+          />
+        ) : (
+          <div
+            data-testid="live-coach-zero-api-banner"
+            className="rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-4 py-2.5 text-xs text-emerald-100"
+          >
+            100% Локален режим (0 API): Вграденият Gemini API е изключен от Контролния център. Всички включени AI функции работят локално без външни API заявки.
+          </div>
+        )}
 
         {/* Горна контролна лента: Автопилот, Дълбок режим, Стил на говорене (3 режима) и Експертна сфера */}
+        {featureToggles.aiGeneralFitnessCoach && (
         <div className="space-y-2.5 rounded-xl border border-white/10 bg-[#0F141F] px-3.5 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2.5">
             {/* Автопилот + Дълбок режим */}
@@ -2162,9 +2216,10 @@ export function LiveCoachPage({
             </div>
           </div>
         </div>
+        )}
 
         {/* Разгъваем Bot IQ панел */}
-        {iqBreakdownOpen && (
+        {featureToggles.aiSelfLearningBrain && iqBreakdownOpen && (
           <div
             data-testid="live-coach-bot-iq-breakdown"
             className="rounded-xl border border-emerald-400/25 bg-[#0F141F] p-4 space-y-3"
@@ -2216,7 +2271,7 @@ export function LiveCoachPage({
       </div>
 
       {/* Сгъваем панел за Gemini API ключ */}
-      {apiPanelOpen && (
+      {featureToggles.aiGeminiApiEngine && apiPanelOpen && (
         <div
           data-testid="live-coach-api-panel"
           data-module-id="live-coach-api-settings"
@@ -2425,6 +2480,8 @@ export function LiveCoachPage({
       )}
 
       {/* Горен ред с 4-те режима + превключвател Чат / Запазени протоколи */}
+      {featureToggles.aiGeneralFitnessCoach && (
+      <>
       <div className="mt-5 flex flex-col gap-3 xl:flex-row xl:items-center xl:justify-between">
         <div
           role="tablist"
@@ -3252,24 +3309,26 @@ export function LiveCoachPage({
                     </button>
                   ) : (
                     <>
-                      <button
-                        type="submit"
-                        data-testid="live-coach-send-btn"
-                        disabled={(!questionInput.trim() && attachedImages.length === 0) || isCooldownActive}
-                        className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0 tabular-nums"
-                      >
-                        {isCooldownActive ? (
-                          <>
-                            <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            <span>Изчакай ({nextMessageWaitSeconds}с)</span>
-                          </>
-                        ) : (
-                          <>
-                            <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                            <span>Изпрати (API)</span>
-                          </>
-                        )}
-                      </button>
+                      {featureToggles.aiGeminiApiEngine && (
+                        <button
+                          type="submit"
+                          data-testid="live-coach-send-btn"
+                          disabled={(!questionInput.trim() && attachedImages.length === 0) || isCooldownActive}
+                          className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-[var(--accent)] px-5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-40 whitespace-nowrap shrink-0 tabular-nums"
+                        >
+                          {isCooldownActive ? (
+                            <>
+                              <Clock className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Изчакай ({nextMessageWaitSeconds}с)</span>
+                            </>
+                          ) : (
+                            <>
+                              <Send className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                              <span>Изпрати (API)</span>
+                            </>
+                          )}
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -3287,16 +3346,18 @@ export function LiveCoachPage({
                     </>
                   )}
 
-                  <button
-                    type="button"
-                    data-testid="live-coach-open-gemini-btn"
-                    onClick={() => void handleOpenExternalGeminiCoach()}
-                    className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-4 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-300 hover:bg-emerald-500/25 hover:text-white whitespace-nowrap shrink-0"
-                  >
-                    <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>Отвори в Gemini Pro (0 API)</span>
-                    <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
-                  </button>
+                  {featureToggles.aiGeminiExportAndBridge && (
+                    <button
+                      type="button"
+                      data-testid="live-coach-open-gemini-btn"
+                      onClick={() => void handleOpenExternalGeminiCoach()}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-emerald-400/50 bg-emerald-500/15 px-4 text-xs font-semibold text-emerald-200 transition-colors hover:border-emerald-300 hover:bg-emerald-500/25 hover:text-white whitespace-nowrap shrink-0"
+                    >
+                      <Sparkles className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>Отвори в Gemini Pro (0 API)</span>
+                      <ExternalLink className="h-3 w-3 shrink-0" aria-hidden="true" />
+                    </button>
+                  )}
                 </div>
               </div>
 
@@ -3708,104 +3769,144 @@ export function LiveCoachPage({
         </div>
       )}
 
+      </>
+      )}
+
       {/* Тракер на квотата + Експорт за Gemini + Самообучаващ се мозък + Галерия + Адаптация */}
       <AdaptiveModuleStack
         adaptation={uiAdaptation}
         className="mt-6 space-y-6"
         items={[
-          {
-            id: 'ai-quota-tracker',
-            node: (
-              <ApiQuotaTrackerPanel
-                apiQuotaState={apiQuotaState}
-                modelSelection={aiModelSelection}
-                onSaveApiQuotaState={(next) => onSaveApiQuotaState?.(next)}
-                onSelectModel={(modelId) => {
-                  const base = aiModelSelection ?? DEFAULT_AI_MODEL_SELECTION;
-                  void onSaveAiModelSelection?.({
-                    ...base,
-                    mode: 'manual',
-                    selectedModelId: modelId,
-                  });
-                }}
-              />
-            ),
-          },
-          {
-            id: 'gemini-file-export',
-            node: <GeminiExportPanel diaryState={diaryState} />,
-          },
-          {
-            id: 'local-self-learning-brain',
-            node: (
-              <LocalBrainCard
-                rules={localBrainRules}
-                dailyLogs={dailyLogs}
-                hevyWorkouts={hevyWorkouts}
-                webKnowledge={webKnowledge}
-                webKnowledgeStats={webKnowledgeStats}
-                brainTelemetry={effectiveTelemetry}
-                botIq={botIq}
-                webAutoLearnSettings={effectiveWebSettings}
-                brainRetentionSettings={brainRetentionSettings}
-                siteLimitsConfig={siteLimitsConfig}
-                geminiApiKey={geminiApiKey}
-                aiModelSelection={aiModelSelection}
-                apiQuotaState={apiQuotaState}
-                diaryState={diaryState}
-                actualStartupLoadMs={actualStartupLoadMs}
-                onSaveRules={onSaveLocalBrainRules}
-                onSaveBrainTelemetry={(next) => onSaveBrainTelemetry?.(next)}
-                onSaveWebAutoLearnSettings={(next) => onSaveWebAutoLearnSettings?.(next)}
-                onSaveBrainRetentionSettings={(next) => onSaveBrainRetentionSettings?.(next)}
-                onSaveApiQuotaState={(next) => onSaveApiQuotaState?.(next)}
-                onRefreshWebKnowledge={refreshWebKnowledge}
-                onOpenGeminiChatImport={() =>
-                  setGeminiImportModal({
-                    open: true,
-                    target: { type: 'domain', domain: 'general' },
-                  })
-                }
-              />
-            ),
-          },
-          {
-            id: 'visual-media-vault',
-            node: (
-              <VisualMediaVaultCard
-                mediaGallery={mediaGallery}
-                onSaveMediaGallery={(next) => onSaveMediaGallery?.(next)}
-                onAnalyzeWithCoach={(item, dataUrl) =>
-                  void handleTransferGalleryImageToCoach(item, dataUrl)
-                }
-                onOpenLightbox={(src, caption) => setLightboxData({ src, caption })}
-              />
-            ),
-          },
-          {
-            id: 'resource-guard-panel',
-            node: (
-              <ResourceGuardPanel
-                snapshot={resourceSnapshot}
-                diaryState={diaryState}
-                siteLimitsConfig={siteLimitsConfig}
-                actualStartupLoadMs={actualStartupLoadMs}
-                onSaveSiteLimitsConfig={(next) => onSaveSiteLimitsConfig?.(next)}
-                onKnowledgePruned={refreshWebKnowledge}
-              />
-            ),
-          },
-          {
-            id: 'ui-adaptation-panel',
-            node: (
-              <UiAdaptationPanel
-                uiAdaptation={uiAdaptation}
-                onUpdateAdaptation={onUpdateUiAdaptation}
-                onResetAdaptation={onResetUiAdaptation}
-                onJumpToModule={onJumpToModule}
-              />
-            ),
-          },
+          ...(featureToggles.aiGeminiApiEngine
+            ? [
+                {
+                  id: 'ai-quota-tracker',
+                  node: (
+                    <ApiQuotaTrackerPanel
+                      apiQuotaState={apiQuotaState}
+                      modelSelection={aiModelSelection}
+                      onSaveApiQuotaState={(next) => onSaveApiQuotaState?.(next)}
+                      onSelectModel={(modelId) => {
+                        const base = aiModelSelection ?? DEFAULT_AI_MODEL_SELECTION;
+                        void onSaveAiModelSelection?.({
+                          ...base,
+                          mode: 'manual',
+                          selectedModelId: modelId,
+                        });
+                      }}
+                    />
+                  ),
+                },
+              ]
+            : []),
+          ...(featureToggles.aiGeminiExportAndBridge
+            ? [
+                {
+                  id: 'gemini-file-export',
+                  node: <GeminiExportPanel diaryState={diaryState} />,
+                },
+              ]
+            : []),
+          ...(featureToggles.aiSelfLearningBrain
+            ? [
+                {
+                  id: 'local-self-learning-brain',
+                  node: (
+                    <LocalBrainCard
+                      rules={localBrainRules}
+                      dailyLogs={dailyLogs}
+                      hevyWorkouts={hevyWorkouts}
+                      webKnowledge={webKnowledge}
+                      webKnowledgeStats={webKnowledgeStats}
+                      brainTelemetry={effectiveTelemetry}
+                      botIq={botIq}
+                      webAutoLearnSettings={effectiveWebSettings}
+                      brainRetentionSettings={brainRetentionSettings}
+                      siteLimitsConfig={siteLimitsConfig}
+                      geminiApiKey={
+                        featureToggles.aiGeminiApiEngine ? geminiApiKey : ''
+                      }
+                      aiModelSelection={aiModelSelection}
+                      apiQuotaState={apiQuotaState}
+                      diaryState={diaryState}
+                      actualStartupLoadMs={actualStartupLoadMs}
+                      backgroundWebLearningEnabled={
+                        featureToggles.aiBackgroundWebLearning
+                      }
+                      onSaveRules={onSaveLocalBrainRules}
+                      onSaveBrainTelemetry={(next) => onSaveBrainTelemetry?.(next)}
+                      onSaveWebAutoLearnSettings={(next) =>
+                        onSaveWebAutoLearnSettings?.(next)
+                      }
+                      onSaveBrainRetentionSettings={(next) =>
+                        onSaveBrainRetentionSettings?.(next)
+                      }
+                      onSaveApiQuotaState={(next) => onSaveApiQuotaState?.(next)}
+                      onRefreshWebKnowledge={refreshWebKnowledge}
+                      onOpenGeminiChatImport={() =>
+                        setGeminiImportModal({
+                          open: true,
+                          target: { type: 'domain', domain: 'general' },
+                        })
+                      }
+                    />
+                  ),
+                },
+              ]
+            : []),
+          ...(featureToggles.moduleVisualMediaVault
+            ? [
+                {
+                  id: 'visual-media-vault',
+                  node: (
+                    <VisualMediaVaultCard
+                      mediaGallery={mediaGallery}
+                      onSaveMediaGallery={(next) => onSaveMediaGallery?.(next)}
+                      onAnalyzeWithCoach={(item, dataUrl) =>
+                        void handleTransferGalleryImageToCoach(item, dataUrl)
+                      }
+                      onOpenLightbox={(src, caption) =>
+                        setLightboxData({ src, caption })
+                      }
+                    />
+                  ),
+                },
+              ]
+            : []),
+          ...(featureToggles.aiResourceGuardPanel
+            ? [
+                {
+                  id: 'resource-guard-panel',
+                  node: (
+                    <ResourceGuardPanel
+                      snapshot={resourceSnapshot}
+                      diaryState={diaryState}
+                      siteLimitsConfig={siteLimitsConfig}
+                      actualStartupLoadMs={actualStartupLoadMs}
+                      onSaveSiteLimitsConfig={(next) =>
+                        onSaveSiteLimitsConfig?.(next)
+                      }
+                      onKnowledgePruned={refreshWebKnowledge}
+                    />
+                  ),
+                },
+              ]
+            : []),
+          ...(featureToggles.moduleUiAdaptation
+            ? [
+                {
+                  id: 'ui-adaptation-panel',
+                  node: (
+                    <UiAdaptationPanel
+                      uiAdaptation={uiAdaptation}
+                      onUpdateAdaptation={onUpdateUiAdaptation}
+                      onResetAdaptation={onResetUiAdaptation}
+                      onJumpToModule={onJumpToModule}
+                    />
+                  ),
+                },
+              ]
+            : []),
         ]}
       />
 

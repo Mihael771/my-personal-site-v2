@@ -2,6 +2,7 @@ import type {
   ExpertDomain,
   ExpertDomainSelection,
   FitnessHealthDomain,
+  LearningSessionProgress,
   SiteLimitsConfig,
   WebKnowledgeItem,
 } from '../types/fitness';
@@ -23,6 +24,15 @@ import {
   loadCrawlCursors,
   type StudySessionDiagnostics,
 } from './crawlCursors';
+import {
+  DEFAULT_DAILY_MAX_ITEMS,
+  DEFAULT_ITEMS_PER_CYCLE,
+  getQuietLearnedTodayCount,
+  incrementQuietLearnedTodayCount,
+  LearningSessionEtaTracker,
+  LearningSessionPauseController,
+  sanitizeBatchTarget,
+} from './learningSessionProgress';
 
 const REQUEST_TIMEOUT_MS = 6000;
 
@@ -923,7 +933,7 @@ export async function runDailyAutonomousStudy(
       seenTopics.add(topic.toLowerCase());
       if (i < domains.length - 1 && !controller.signal.aborted) {
         const delayMs = Math.max(300, Math.min(500, resourceGuard.getPauseDelayMs() || 350));
-        await sleepMs(delayMs);
+        await sleepMsAbortable(delayMs, controller.signal);
       }
     }
 
@@ -947,6 +957,11 @@ export async function runDailyAutonomousStudy(
  */
 export async function runBackgroundQuietStudy(
   customTopics?: string[],
+  options?: {
+    itemsPerCycle?: number;
+    dailyMaxItems?: number;
+    todayIso?: string;
+  },
 ): Promise<
   StudySessionDiagnostics & {
     domain: FitnessHealthDomain;
@@ -968,6 +983,28 @@ export async function runBackgroundQuietStudy(
       blockedByLimitReason: guardCheck.reason,
     };
   }
+
+  const todayIso = options?.todayIso ?? new Date().toISOString().slice(0, 10);
+  const dailyMax = sanitizeBatchTarget(options?.dailyMaxItems, DEFAULT_DAILY_MAX_ITEMS);
+  const alreadyToday = getQuietLearnedTodayCount(todayIso);
+  if (alreadyToday >= dailyMax) {
+    const existing = await getAllWebKnowledge();
+    const reason = `Достигнат е дневният максимум за тихо учене (${alreadyToday}/${dailyMax}).`;
+    return {
+      addedCount: 0,
+      duplicateCount: 0,
+      failedOrTimeoutCount: 0,
+      totalLibraryCount: existing.length,
+      domain: 'health',
+      topic: '',
+      skippedReason: reason,
+    };
+  }
+
+  const perCycleTarget = Math.min(
+    sanitizeBatchTarget(options?.itemsPerCycle, DEFAULT_ITEMS_PER_CYCLE),
+    Math.max(1, dailyMax - alreadyToday),
+  );
 
   const storagePre = await enforceKnowledgeStorageLimit({
     limits: resourceGuard.getSiteLimitsConfig(),
@@ -1008,7 +1045,7 @@ export async function runBackgroundQuietStudy(
     const oaPage = getCrawlCursor('openalex', topic, cursors);
     const epmcPage = getCrawlCursor('europepmc', topic, cursors);
 
-    // Light footprint: 1 OpenAlex + 1 EuropePMC paginated call, store up to 2 fresh studies
+    // Light footprint: 1 OpenAlex + 1 EuropePMC paginated call, store up to user's itemsPerCycle
     const [oaRes, epmcRes] = await Promise.all([
       fetchOpenAlexStudies(enQuery, topic, domain, controller.signal, oaPage),
       fetchEuropePmcStudies(enQuery, topic, domain, controller.signal, epmcPage),
@@ -1038,7 +1075,11 @@ export async function runBackgroundQuietStudy(
       cursorsAdvancedCount += 1;
     }
 
-    const batch = [...oaRes.items.slice(0, 2), ...epmcRes.items.slice(0, 2)];
+    const half = Math.max(1, Math.ceil(perCycleTarget / 2));
+    const batch = [...oaRes.items.slice(0, half), ...epmcRes.items.slice(0, half)].slice(
+      0,
+      perCycleTarget,
+    );
     if (batch.length === 0) {
       return {
         addedCount: 0,
@@ -1071,6 +1112,9 @@ export async function runBackgroundQuietStudy(
 
     const saved = await saveWebKnowledgeItems(batch);
     const duplicateCount = Math.max(0, batch.length - saved.added.length);
+    if (saved.added.length > 0) {
+      incrementQuietLearnedTodayCount(todayIso, saved.added.length);
+    }
 
     return {
       addedCount: saved.added.length,
@@ -1086,8 +1130,19 @@ export async function runBackgroundQuietStudy(
   }
 }
 
-function sleepMs(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms));
+function sleepMsAbortable(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0 || signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
 
 export interface DeepStudyProgress {
@@ -1102,8 +1157,9 @@ export interface DeepStudyProgress {
 }
 
 /**
- * Mode 4: Intensive Deep Study Session — fetches up to `count` (15 / 30 / 50) studies with pagination cursors,
- * auto-skipping duplicates across pages/topics, ResourceGuard pauses, live progress, and AbortSignal cancellation.
+ * Mode 4: Intensive Deep Study Session — supports arbitrary `count` (1..10000), multi-pass pagination cursors,
+ * Pause/Resume, live ETA (`LearningSessionProgress`), anti-ban 350-650ms pacing, every-10-added RAM/storage checks,
+ * 15-consecutive-zero-new infinite-loop protection, and AbortSignal cancellation.
  */
 export async function runDeepStudyBatch(
   domain: ExpertDomain | 'all',
@@ -1111,10 +1167,26 @@ export async function runDeepStudyBatch(
   onProgress?: (progress: DeepStudyProgress) => void,
   customTopics?: string[],
   signal?: AbortSignal,
-): Promise<StudySessionDiagnostics & { skippedReason?: string }> {
+  options?: {
+    pauseController?: LearningSessionPauseController;
+    onSessionProgress?: (progress: LearningSessionProgress) => void;
+    pauseMsOverride?: number;
+  },
+): Promise<
+  StudySessionDiagnostics & {
+    skippedReason?: string;
+    stopReason?: string;
+    finalProgress?: LearningSessionProgress;
+  }
+> {
+  const safeCount = sanitizeBatchTarget(count, 15);
+  const tracker = new LearningSessionEtaTracker({ targetCount: safeCount });
+
   const guardCheck = resourceGuard.canRunBackgroundTask({ isManualUserTriggered: true });
   if (!guardCheck.allowed) {
     const existing = await getAllWebKnowledge();
+    const finalProgress = tracker.finish('stopped', guardCheck.reason);
+    options?.onSessionProgress?.(finalProgress);
     return {
       addedCount: 0,
       duplicateCount: 0,
@@ -1123,6 +1195,8 @@ export async function runDeepStudyBatch(
       aborted: true,
       skippedReason: guardCheck.reason,
       blockedByLimitReason: guardCheck.reason,
+      stopReason: guardCheck.reason,
+      finalProgress,
     };
   }
 
@@ -1133,7 +1207,11 @@ export async function runDeepStudyBatch(
   } else {
     signal?.addEventListener('abort', onExternalAbort, { once: true });
   }
-  const unregister = resourceGuard.registerTask(controller, `Интензивна сесия (+${count})`);
+  const unsubscribePause = options?.pauseController?.onChange((isPaused) => {
+    const snap = isPaused ? tracker.pause() : tracker.resume();
+    options?.onSessionProgress?.(snap);
+  });
+  const unregister = resourceGuard.registerTask(controller, `Интензивна сесия (+${safeCount})`);
 
   try {
     const existing = await getAllWebKnowledge();
@@ -1147,7 +1225,7 @@ export async function runDeepStudyBatch(
           ? ['health']
           : ['sport', 'health'];
 
-    const queue = buildPrioritizedTopicQueue({
+    let queue = buildPrioritizedTopicQueue({
       topicPools: AUTONOMOUS_STUDY_TOPICS,
       domains: targetDomains,
       customTopics,
@@ -1156,39 +1234,70 @@ export async function runDeepStudyBatch(
       cursorSources: ['openalex', 'europepmc'],
     });
 
-    const maxSteps = Math.min(queue.length, Math.max(10, Math.ceil(count * 1.2)));
+    let queueIdx = 0;
+    let completedSteps = 0;
     let totalAdded = 0;
     let totalDuplicates = 0;
     let totalFailed = 0;
     let totalPruned = 0;
     let cursorsAdvancedCount = 0;
+    let consecutiveZeroNewSteps = 0;
     let consecutiveOfflineFailures = 0;
+    let lastLimitCheckAtAdded = 0;
     let totalLibraryCount = existing.length;
     let aborted = false;
+    let stopReason: string | undefined;
+    let blockedByLimitReason: string | undefined;
 
-    for (let idx = 0; idx < maxSteps; idx += 1) {
+    const absoluteMaxSteps = Math.max(60, Math.min(25000, safeCount * 5));
+
+    while (totalAdded < safeCount && completedSteps < absoluteMaxSteps && queue.length > 0) {
+      if (options?.pauseController?.isPaused()) {
+        await options.pauseController.waitWhilePaused(controller.signal);
+      }
       if (controller.signal.aborted) {
         aborted = true;
         break;
       }
-      const stepGuard = resourceGuard.canRunBackgroundTask({ isManualUserTriggered: true });
-      if (!stepGuard.allowed && resourceGuard.getSnapshot().emergencyBrake?.active) {
-        return {
-          addedCount: totalAdded,
-          duplicateCount: totalDuplicates,
-          failedOrTimeoutCount: totalFailed,
-          totalLibraryCount,
-          ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
-          cursorsAdvancedCount,
-          skippedReason: stepGuard.reason,
-          blockedByLimitReason: stepGuard.reason,
-        };
+
+      if (queueIdx >= queue.length) {
+        queue = buildPrioritizedTopicQueue({
+          topicPools: AUTONOMOUS_STUDY_TOPICS,
+          domains: targetDomains,
+          customTopics,
+          existingTopics: seenTopics,
+          cursors,
+          cursorSources: ['openalex', 'europepmc'],
+        });
+        queueIdx = 0;
       }
 
-      const step = queue[idx];
+      const stepGuard = resourceGuard.canRunBackgroundTask({ isManualUserTriggered: true });
+      if (!stepGuard.allowed && resourceGuard.getSnapshot().emergencyBrake?.active) {
+        blockedByLimitReason = stepGuard.reason;
+        stopReason = stepGuard.reason;
+        break;
+      }
+
+      const step = queue[queueIdx];
+      queueIdx += 1;
+      const estimatedStepsTotal = Math.max(
+        completedSteps + 1,
+        Math.min(queue.length, Math.max(10, Math.ceil(safeCount * 1.2))),
+      );
+
+      options?.onSessionProgress?.(
+        tracker.setCurrentActivity({
+          sourceLabel: `OpenAlex / EuropePMC (стр. ${step.minCursor}) • ${step.topic}`,
+          topic: step.topic,
+          domain: step.domain,
+          page: step.minCursor,
+        }),
+      );
+
       onProgress?.({
-        completedSteps: idx,
-        totalSteps: maxSteps,
+        completedSteps,
+        totalSteps: estimatedStepsTotal,
         addedSoFar: totalAdded,
         duplicatesSoFar: totalDuplicates,
         failedSoFar: totalFailed,
@@ -1198,6 +1307,7 @@ export async function runDeepStudyBatch(
       });
 
       const res = await researchTopicAndLearn(step.topic, step.domain, controller.signal, { cursors });
+      completedSteps += 1;
       totalAdded += res.addedCount;
       totalDuplicates += res.duplicateCount;
       totalFailed += res.failedOrTimeoutCount;
@@ -1205,9 +1315,21 @@ export async function runDeepStudyBatch(
       cursorsAdvancedCount += res.cursorsAdvancedCount ?? 0;
       totalLibraryCount = res.totalLibraryCount;
 
+      options?.onSessionProgress?.(
+        tracker.recordStep({
+          added: res.addedCount,
+          duplicates: res.duplicateCount,
+          failed: res.failedOrTimeoutCount,
+          sourceLabel: `OpenAlex / EuropePMC (стр. ${res.pageUsed ?? step.minCursor}) • ${step.topic}`,
+          topic: step.topic,
+          domain: step.domain,
+          page: res.pageUsed ?? step.minCursor,
+        }),
+      );
+
       onProgress?.({
-        completedSteps: idx + 1,
-        totalSteps: maxSteps,
+        completedSteps,
+        totalSteps: Math.max(completedSteps, estimatedStepsTotal),
         addedSoFar: totalAdded,
         duplicatesSoFar: totalDuplicates,
         failedSoFar: totalFailed,
@@ -1217,40 +1339,74 @@ export async function runDeepStudyBatch(
       });
 
       if (res.skippedReason) {
-        return {
-          addedCount: totalAdded,
-          duplicateCount: totalDuplicates,
-          failedOrTimeoutCount: totalFailed,
-          totalLibraryCount,
-          ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
-          cursorsAdvancedCount,
-          skippedReason: res.skippedReason,
-          blockedByLimitReason: res.blockedByLimitReason ?? res.skippedReason,
-        };
+        blockedByLimitReason = res.blockedByLimitReason ?? res.skippedReason;
+        stopReason = blockedByLimitReason;
+        break;
       }
 
       if (controller.signal.aborted) {
-        aborted = true;
+        const abortSnap = resourceGuard.getSnapshot();
+        if (abortSnap.emergencyBrake?.active) {
+          blockedByLimitReason = `Аварийна RAM спирачка (${abortSnap.emergencyBrake.reason})`;
+          stopReason = blockedByLimitReason;
+        } else {
+          aborted = true;
+        }
         break;
+      }
+
+      if (totalAdded - lastLimitCheckAtAdded >= 10) {
+        lastLimitCheckAtAdded = totalAdded;
+        const midStorageCheck = await enforceKnowledgeStorageLimit({
+          limits: resourceGuard.getSiteLimitsConfig(),
+          incomingBytes: 0,
+        });
+        totalPruned += midStorageCheck.prunedCount;
+        if (!midStorageCheck.allowed) {
+          blockedByLimitReason = midStorageCheck.reason ?? 'Достигнат е файловият лимит за знания.';
+          stopReason = blockedByLimitReason;
+          break;
+        }
+      }
+
+      if (res.addedCount === 0) {
+        consecutiveZeroNewSteps += 1;
+      } else {
+        consecutiveZeroNewSteps = 0;
       }
 
       if (res.fetchedCount === 0 && res.failedOrTimeoutCount > 0) {
         consecutiveOfflineFailures += 1;
-        if (consecutiveOfflineFailures >= 4 && totalAdded === 0) break;
+        if (consecutiveOfflineFailures >= 6 && totalAdded === 0) {
+          stopReason = 'Източниците не отговориха при 6 поредни опита.';
+          break;
+        }
       } else {
         consecutiveOfflineFailures = 0;
       }
 
-      if (totalAdded >= count) break;
-      if (idx < maxSteps - 1) {
-        const pauseMs = Math.max(300, Math.min(500, resourceGuard.getPauseDelayMs() || 350));
-        await sleepMs(pauseMs);
-        if (controller.signal.aborted) {
-          aborted = true;
-          break;
-        }
+      if (consecutiveZeroNewSteps >= 15) {
+        stopReason = '15 поредни заявки върнаха 0 нови записа (автоматично спиране).';
+        break;
+      }
+
+      if (totalAdded >= safeCount) break;
+      const pauseMs =
+        typeof options?.pauseMsOverride === 'number'
+          ? Math.max(0, options.pauseMsOverride)
+          : Math.max(350, Math.min(650, resourceGuard.getPauseDelayMs() || 450));
+      await sleepMsAbortable(pauseMs, controller.signal);
+      if (controller.signal.aborted) {
+        aborted = true;
+        break;
       }
     }
+
+    const finalProgress = tracker.finish(
+      aborted || blockedByLimitReason || stopReason ? 'stopped' : 'completed',
+      stopReason,
+    );
+    options?.onSessionProgress?.(finalProgress);
 
     return {
       addedCount: totalAdded,
@@ -1260,8 +1416,14 @@ export async function runDeepStudyBatch(
       ...(totalPruned > 0 ? { prunedCount: totalPruned } : {}),
       cursorsAdvancedCount,
       ...(aborted ? { aborted: true } : {}),
+      ...(blockedByLimitReason
+        ? { skippedReason: blockedByLimitReason, blockedByLimitReason }
+        : {}),
+      ...(stopReason ? { stopReason } : {}),
+      finalProgress,
     };
   } finally {
+    unsubscribePause?.();
     unregister();
     signal?.removeEventListener('abort', onExternalAbort);
   }

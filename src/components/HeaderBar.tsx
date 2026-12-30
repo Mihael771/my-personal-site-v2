@@ -9,6 +9,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
 } from 'lucide-react';
 import type { CloudSyncStatus } from '../services/storageService';
 import type { ThemeAccent } from '../types/fitness';
@@ -24,6 +25,12 @@ import {
   type NavLocation,
 } from '../utils/navigation';
 import { PWAInstallButton } from './PWAInstallButton';
+import {
+  DEFAULT_FEATURE_TOGGLES,
+  countEnabledFeatures,
+  isPageEnabled,
+  type ResolvedFeatureToggles,
+} from '../utils/moduleToggleManager';
 
 interface HeaderBarProps {
   activeLocation: NavLocation;
@@ -36,6 +43,8 @@ interface HeaderBarProps {
   onOpenLegend?: () => void;
   emergencyResetActive?: boolean;
   onToggleEmergencyReset?: () => void;
+  featureToggles?: ResolvedFeatureToggles;
+  onOpenModuleControlCenter?: () => void;
 }
 
 const MORE_GROUP_LABELS: Record<'training' | 'tools' | 'data', string> = {
@@ -55,6 +64,8 @@ export function HeaderBar({
   onOpenLegend,
   emergencyResetActive = false,
   onToggleEmergencyReset,
+  featureToggles = DEFAULT_FEATURE_TOGGLES,
+  onOpenModuleControlCenter,
 }: HeaderBarProps) {
   const [moreOpen, setMoreOpen] = useState(false);
   const moreRef = useRef<HTMLDivElement | null>(null);
@@ -62,8 +73,16 @@ export function HeaderBar({
   const normalizedActive = normalizeLocation(activeLocation);
   const activeKey = getLocationKey(normalizedActive);
   const breadcrumbs = getBreadcrumbsForLocation(normalizedActive);
+  const featureCounts = countEnabledFeatures(featureToggles);
 
-  const isMoreActive = MORE_MENU_ITEMS.some(
+  const visibleMainMenuItems = MAIN_MENU_ITEMS.filter((item) =>
+    isPageEnabled(item.location.page, featureToggles),
+  );
+  const visibleMoreMenuItems = MORE_MENU_ITEMS.filter((item) =>
+    isPageEnabled(item.location.page, featureToggles),
+  );
+
+  const isMoreActive = visibleMoreMenuItems.some(
     (item) => getLocationKey(item.location) === activeKey,
   );
 
@@ -137,8 +156,26 @@ export function HeaderBar({
               ФизиоПрогрес
             </a>
 
-            {/* Мобилни бързи бутони горе вдясно (Синхронизация + PWA инстал) */}
+            {/* Мобилни бързи бутони горе вдясно (Модули + Синхронизация + PWA инстал) */}
             <div className="flex items-center gap-1.5 md:hidden">
+              {onOpenModuleControlCenter && (
+                <button
+                  type="button"
+                  data-testid="open-module-control-center-btn-mobile"
+                  onClick={onOpenModuleControlCenter}
+                  aria-label="Контролен център за модули"
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                    featureCounts.enabledTotal < featureCounts.total
+                      ? 'border-[var(--accent)]/60 bg-[var(--accent)]/15 text-white'
+                      : 'border-white/15 bg-[#131924] text-slate-200 hover:border-[var(--accent)] hover:text-white'
+                  }`}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  <span>
+                    {featureCounts.enabledTotal}/{featureCounts.total}
+                  </span>
+                </button>
+              )}
               <PWAInstallButton />
               {onOpenCloudSync && (
                 <button
@@ -174,7 +211,7 @@ export function HeaderBar({
             aria-label="Основна навигация"
             className="flex w-full items-center gap-1.5 overflow-x-auto pb-0.5 md:w-auto md:flex-wrap md:overflow-visible md:pb-0"
           >
-            {MAIN_MENU_ITEMS.map((item) => {
+            {visibleMainMenuItems.map((item) => {
               const active = isMainItemActive(item.id);
               return (
                 <a
@@ -240,9 +277,10 @@ export function HeaderBar({
                   className="fixed left-3 right-3 top-[116px] z-50 rounded-xl border border-white/15 bg-[#0F141F] p-2 shadow-2xl md:absolute md:left-0 md:right-auto md:top-11 md:w-64"
                 >
                   {(['training', 'tools', 'data'] as const).map((group, gIdx) => {
-                    const groupItems = MORE_MENU_ITEMS.filter(
+                    const groupItems = visibleMoreMenuItems.filter(
                       (i) => i.group === group,
                     );
+                    if (groupItems.length === 0) return null;
                     return (
                       <div
                         key={group}
@@ -301,6 +339,25 @@ export function HeaderBar({
               />
               <span className="truncate">
                 ⏪ Последно отворено: {getLocationLabel(previousLocation)}
+              </span>
+            </button>
+          )}
+
+          {onOpenModuleControlCenter && (
+            <button
+              type="button"
+              data-testid="open-module-control-center-btn"
+              onClick={onOpenModuleControlCenter}
+              title="Избери кои AI функции и модули да останат активни + избирателно чистене на знания"
+              className={`inline-flex h-9 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                featureCounts.enabledTotal < featureCounts.total
+                  ? 'border-[var(--accent)]/60 bg-[var(--accent)]/15 text-white hover:bg-[var(--accent)]/25'
+                  : 'border-white/15 bg-[#131924] text-slate-200 hover:border-[var(--accent)] hover:text-white'
+              }`}
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>
+                Модули ({featureCounts.enabledTotal}/{featureCounts.total})
               </span>
             </button>
           )}
@@ -397,7 +454,7 @@ export function HeaderBar({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {onToggleEmergencyReset && (
+            {featureToggles.moduleAntiSpiral && onToggleEmergencyReset && (
               <button
                 type="button"
                 data-testid="header-anti-spiral-btn"

@@ -1,10 +1,15 @@
 import { Database, Edit3, FastForward, Trash2 } from 'lucide-react';
-import type { DayLog, MuscleAllocationConfig } from '../types/fitness';
+import type {
+  BioDayMuscleSummary,
+  DayLog,
+  MuscleAllocationConfig,
+} from '../types/fitness';
 import {
   MUSCLE_MAP,
   buildChronologicalHistoryRows,
   formatBgDate,
   formatGrams,
+  formatSignedGrams,
 } from '../utils/fitnessMath';
 
 interface DatabaseHistoryTableProps {
@@ -12,6 +17,7 @@ interface DatabaseHistoryTableProps {
   dailyBaseGainGrams?: number;
   accrueOnRestDays?: boolean;
   allocationConfig?: MuscleAllocationConfig;
+  bioDailyMap?: Record<string, BioDayMuscleSummary>;
   onToggleTrained: (dateKey: string) => void;
   onSelectDateForEdit: (dateKey: string) => void;
   onDeleteDayLog: (dateKey: string) => void;
@@ -23,6 +29,7 @@ export function DatabaseHistoryTable({
   dailyBaseGainGrams,
   accrueOnRestDays,
   allocationConfig,
+  bioDailyMap,
   onToggleTrained,
   onSelectDateForEdit,
   onDeleteDayLog,
@@ -33,6 +40,7 @@ export function DatabaseHistoryTable({
     dailyBaseGainGrams,
     accrueOnRestDays,
     allocationConfig,
+    bioDailyMap,
   ).reverse();
 
   return (
@@ -108,6 +116,19 @@ export function DatabaseHistoryTable({
                       <div className="mt-0.5 font-mono text-[11px] tabular-nums text-slate-500">
                         {row.date} · {row.recoveryPercentage}% възст.
                       </div>
+                      {row.bioReasonBg && (
+                        <div
+                          className={`mt-0.5 max-w-[240px] truncate text-[11px] ${
+                            row.vitalsHealthState === 'illness_severe' ||
+                            row.dailyGainGrams < 0
+                              ? 'text-rose-300/90'
+                              : 'text-slate-400'
+                          }`}
+                          title={row.bioReasonBg}
+                        >
+                          {row.bioReasonBg}
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 whitespace-nowrap">
                       <button
@@ -138,19 +159,25 @@ export function DatabaseHistoryTable({
                         </div>
                       ) : (
                         <span className="text-xs text-slate-500">
-                          {row.dailyGainGrams > 0 ? 'Почивка / Базово' : 'Почивка'}
+                          {row.dailyGainGrams < 0
+                            ? 'Катаболизъм / Болест'
+                            : row.dailyGainGrams > 0
+                              ? 'Почивка / Базово'
+                              : 'Почивка'}
                         </span>
                       )}
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-xs font-semibold tabular-nums whitespace-nowrap">
                       <span
                         className={
-                          row.dailyGainGrams > 0
-                            ? 'text-[var(--accent-text)]'
-                            : 'text-slate-500'
+                          row.dailyGainGrams < 0
+                            ? 'text-rose-400'
+                            : row.dailyGainGrams > 0
+                              ? 'text-[var(--accent-text)]'
+                              : 'text-slate-500'
                         }
                       >
-                        +{formatGrams(row.dailyGainGrams)} г
+                        {formatSignedGrams(row.dailyGainGrams)} г
                       </span>
                     </td>
                     <td className="px-4 py-3 text-right font-mono text-xs font-bold tabular-nums text-white whitespace-nowrap">

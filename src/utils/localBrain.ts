@@ -15,6 +15,7 @@ import type {
   WebKnowledgeItem,
 } from '../types/fitness';
 import type { WebKnowledgeStats } from './imageVault';
+import { sanitizeBackgroundLearningConfig } from './learningSessionProgress';
 
 const MIN_RULE_WEIGHT = 1;
 const MAX_RULE_WEIGHT = 50;
@@ -465,6 +466,8 @@ export function sanitizeWebAutoLearnSettings(raw: unknown): WebAutoLearnSettings
     }
   }
 
+  const backgroundLearningConfig = sanitizeBackgroundLearningConfig(obj.backgroundLearningConfig);
+
   return {
     enabled: obj.enabled !== false,
     backgroundIntervalHours: intervalRaw,
@@ -476,6 +479,7 @@ export function sanitizeWebAutoLearnSettings(raw: unknown): WebAutoLearnSettings
       ? { enabledLearningSources }
       : {}),
     ...(Object.keys(crawlCursors).length > 0 ? { crawlCursors } : {}),
+    ...(backgroundLearningConfig ? { backgroundLearningConfig } : {}),
   };
 }
 

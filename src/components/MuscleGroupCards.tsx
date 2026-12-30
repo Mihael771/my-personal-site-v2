@@ -3,6 +3,7 @@ import type {
   DateSnapshotStats,
   DayLog,
   MuscleAllocationConfig,
+  MuscleGrowthSettings,
   MuscleId,
 } from '../types/fitness';
 import {
@@ -10,10 +11,13 @@ import {
   calculateDayGainsBreakdown,
   calculateMuscleGainForDay,
   formatGrams,
+  formatSignedGrams,
   getMuscleProgress,
   roundGrams,
 } from '../utils/fitnessMath';
+import type { MuscleAndHealthReport } from '../utils/muscleAndHealthEngine';
 import { MuscleAllocationPanel } from './MuscleAllocationPanel';
+import { MuscleGrowthModelBar } from './MuscleGrowthModelBar';
 
 interface MuscleGroupCardsProps {
   todayStats: DateSnapshotStats;
@@ -25,6 +29,9 @@ interface MuscleGroupCardsProps {
   onAllocationChange: (next: MuscleAllocationConfig) => void;
   onTodayPerMuscleManualChange: (nextMap: Partial<Record<MuscleId, number>>) => void;
   onClearTodayPerMuscleManual: () => void;
+  muscleGrowthReport?: MuscleAndHealthReport;
+  muscleGrowthSettings?: MuscleGrowthSettings;
+  onUpdateMuscleGrowthSettings?: (patch: Partial<MuscleGrowthSettings>) => void;
 }
 
 export function MuscleGroupCards({
@@ -37,8 +44,13 @@ export function MuscleGroupCards({
   onAllocationChange,
   onTodayPerMuscleManualChange,
   onClearTodayPerMuscleManual,
+  muscleGrowthReport,
+  muscleGrowthSettings,
+  onUpdateMuscleGrowthSettings,
 }: MuscleGroupCardsProps) {
   const isFatigued = todayStats.recovery.isFatigued;
+  const isBioMode =
+    muscleGrowthReport?.settingsUsed.calculationMode === 'bio_realistic';
   const recoveryOpts = {
     huaweiSleepScore: todayStats.recovery.huaweiSleepScore,
     recoveryMode: todayStats.recovery.mode,
@@ -63,36 +75,68 @@ export function MuscleGroupCards({
             Мускулни групи и прогрес
           </h2>
           <p className="mt-1 text-sm text-slate-400">
-            Прогрес баровете се пълнят постепенно с всяка тренировка. Потенциал днес{' '}
-            {todayStats.recovery.source === 'huawei_gt6' &&
-            todayStats.recovery.huaweiSleepScore !== undefined ? (
+            {isBioMode && todayStats.gainMode !== 'manual' ? (
               <>
-                при{' '}
+                Физиологичен модел (таван{' '}
                 <span className="font-mono font-semibold text-slate-200">
-                  Huawei GT 6: {todayStats.recovery.huaweiSleepScore} т.
+                  +{muscleGrowthReport.settingsUsed.maxDailyGainGrams} г/ден
                 </span>
-              </>
-            ) : todayStats.recovery.source === 'manual' ? (
-              <>
-                (ръчен режим)
+                ) — синтезът зависи от Vitals/здраве, сън, Hevy стимул и хранене. Днес:{' '}
+                <span
+                  className={`font-mono font-semibold ${
+                    todayStats.gainedOnDateTotal < 0
+                      ? 'text-rose-400'
+                      : todayStats.gainedOnDateTotal > 0
+                        ? 'text-emerald-300'
+                        : 'text-slate-300'
+                  }`}
+                >
+                  {formatSignedGrams(todayStats.gainedOnDateTotal)} г
+                </span>
+                .
               </>
             ) : (
               <>
-                при{' '}
-                <span className="font-mono font-semibold text-slate-200">
-                  {todayStats.sleepHours} ч сън
-                </span>
+                Прогрес баровете се пълнят постепенно с всяка тренировка. Потенциал днес{' '}
+                {todayStats.recovery.source === 'huawei_gt6' &&
+                todayStats.recovery.huaweiSleepScore !== undefined ? (
+                  <>
+                    при{' '}
+                    <span className="font-mono font-semibold text-slate-200">
+                      Huawei GT 6: {todayStats.recovery.huaweiSleepScore} т.
+                    </span>
+                  </>
+                ) : todayStats.recovery.source === 'manual' ? (
+                  <>(ръчен режим)</>
+                ) : (
+                  <>
+                    при{' '}
+                    <span className="font-mono font-semibold text-slate-200">
+                      {todayStats.sleepHours} ч сън
+                    </span>
+                  </>
+                )}
+                : {todayStats.recovery.percentage}%
+                {todayStats.gainMode === 'manual'
+                  ? ` · ръчен прираст днес: ${formatSignedGrams(todayStats.gainedOnDateTotal)} г.`
+                  : scaledDailyTarget !== undefined && effectiveBase !== undefined
+                    ? ` · дневна цел: ${formatGrams(effectiveBase)} г × ${todayStats.recovery.percentage}% = +${formatGrams(scaledDailyTarget)} г/ден.`
+                    : '.'}
               </>
             )}
-            : {todayStats.recovery.percentage}%
-            {todayStats.gainMode === 'manual'
-              ? ` · ръчен прираст днес: +${formatGrams(todayStats.gainedOnDateTotal)} г.`
-              : scaledDailyTarget !== undefined && effectiveBase !== undefined
-                ? ` · дневна цел: ${formatGrams(effectiveBase)} г × ${todayStats.recovery.percentage}% = +${formatGrams(scaledDailyTarget)} г/ден.`
-                : '.'}
           </p>
         </div>
       </div>
+
+      {muscleGrowthReport && (
+        <MuscleGrowthModelBar
+          report={muscleGrowthReport}
+          settings={muscleGrowthSettings}
+          onUpdateSettings={onUpdateMuscleGrowthSettings}
+          totalCumulativeGrams={todayStats.totalCumulativeGrams}
+          todayGramsOverride={todayStats.gainedOnDateTotal}
+        />
+      )}
 
       <MuscleAllocationPanel
         todayStats={todayStats}
@@ -176,10 +220,20 @@ export function MuscleGroupCards({
                     >
                       {formatGrams(mStats.totalGrams)} г
                     </div>
-                    <div className="font-mono text-[11px] tabular-nums text-slate-400">
-                      {trained || hasGainedToday
-                        ? `+${formatGrams(mStats.gainedOnDate)} г днес`
-                        : `+${formatGrams(potentialToday)} г при тренировка`}
+                    <div
+                      className={`font-mono text-[11px] tabular-nums ${
+                        mStats.gainedOnDate < 0
+                          ? 'text-rose-400'
+                          : mStats.gainedOnDate > 0
+                            ? 'text-emerald-300'
+                            : 'text-slate-400'
+                      }`}
+                    >
+                      {trained || mStats.gainedOnDate !== 0
+                        ? `${formatSignedGrams(mStats.gainedOnDate)} г днес`
+                        : isBioMode
+                          ? '0 г (чака стимул)'
+                          : `+${formatGrams(potentialToday)} г при тренировка`}
                     </div>
                   </div>
                 </div>

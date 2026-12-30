@@ -1,12 +1,21 @@
 import type {
+  BioDayMuscleSummary,
   CustomExerciseMappings,
   DailyBiometricLog,
+  DayLog,
   DiaryState,
   FitnessGoal,
   GoalEvaluation,
   HevyWorkout,
+  IllnessEpisode,
+  IntradayHealthCheckin,
+  MuscleGrowthCalculationMode,
+  MuscleGrowthSettings,
+  MuscleId,
+  TrainingExperienceLevel,
   TrainingGoalPhase,
   UserProfile,
+  VitalsAnabolicState,
 } from '../types/fitness';
 import {
   DEFAULT_DAILY_STEPS_GOAL,
@@ -15,8 +24,10 @@ import {
   estimateRestingCaloriesBmr,
 } from './dailyLogs';
 import {
+  MUSCLE_META_15_MAP,
   getWorkingSetsCount,
   normalizeExerciseKey,
+  resolveExerciseMuscles,
 } from './exerciseMuscleEngine';
 import {
   GOAL_TIME_MODE_LABELS,
@@ -29,6 +40,8 @@ import {
   formatDurationBg,
   formatGrams,
   formatNumberBg,
+  getRecoveryOptionsFromLog,
+  getSleepRecoveryInfo,
   isValidDateKey,
   roundGrams,
   shiftDateKey,
@@ -40,6 +53,75 @@ import { isBoxingWorkout } from './relativeStrengthAndBiorhythm';
 export const MIN_DAILY_MUSCLE_GRAMS = -15;
 export const MAX_DAILY_MUSCLE_GRAMS = 25;
 
+export const EXPERIENCE_DAILY_CAPS: Record<TrainingExperienceLevel, number> = {
+  beginner: 25,
+  intermediate: 15,
+  advanced: 8,
+};
+
+export const EXPERIENCE_LABELS_BG: Record<TrainingExperienceLevel, string> = {
+  beginner: 'Начинаещ (до 25 г/ден)',
+  intermediate: 'Средно напреднал (до 15 г/ден)',
+  advanced: 'Напреднал (до 8 г/ден)',
+};
+
+export interface ResolvedMuscleGrowthSettings {
+  calculationMode: MuscleGrowthCalculationMode;
+  trainingExperience: TrainingExperienceLevel;
+  maxDailyGainGrams: number;
+  baseMuscleMassKg: number | null;
+  allowMildCatabolismOnIllness: boolean;
+}
+
+export function resolveMuscleGrowthSettings(
+  settings?: MuscleGrowthSettings,
+  legacyLogs?: Record<string, DayLog>,
+): ResolvedMuscleGrowthSettings {
+  const calculationMode: MuscleGrowthCalculationMode =
+    settings?.calculationMode === 'legacy_auto' ? 'legacy_auto' : 'bio_realistic';
+  const trainingExperience: TrainingExperienceLevel =
+    settings?.trainingExperience === 'beginner' ||
+    settings?.trainingExperience === 'advanced'
+      ? settings.trainingExperience
+      : 'intermediate';
+  const allowMildCatabolismOnIllness =
+    settings?.allowMildCatabolismOnIllness !== false;
+  const maxDailyGainGrams = EXPERIENCE_DAILY_CAPS[trainingExperience];
+
+  let baseMuscleMassKg: number | null =
+    typeof settings?.baseMuscleMassKg === 'number' &&
+    Number.isFinite(settings.baseMuscleMassKg) &&
+    settings.baseMuscleMassKg >= 5 &&
+    settings.baseMuscleMassKg <= 200
+      ? Math.round(settings.baseMuscleMassKg * 100) / 100
+      : null;
+
+  if (baseMuscleMassKg === null && legacyLogs) {
+    const datedWithMass = Object.values(legacyLogs)
+      .filter(
+        (l) =>
+          l &&
+          isValidDateKey(l.date) &&
+          typeof l.muscleMassKg === 'number' &&
+          Number.isFinite(l.muscleMassKg) &&
+          l.muscleMassKg >= 5 &&
+          l.muscleMassKg <= 200,
+      )
+      .sort((a, b) => a.date.localeCompare(b.date));
+    if (datedWithMass.length > 0) {
+      baseMuscleMassKg = Math.round((datedWithMass[0].muscleMassKg as number) * 100) / 100;
+    }
+  }
+
+  return {
+    calculationMode,
+    trainingExperience,
+    maxDailyGainGrams,
+    baseMuscleMassKg,
+    allowMildCatabolismOnIllness,
+  };
+}
+
 export interface MuscleAndHealthInput {
   dailyLogs: DailyBiometricLog[];
   hevyWorkouts: HevyWorkout[];
@@ -49,6 +131,10 @@ export interface MuscleAndHealthInput {
   dailyStepsGoal?: number;
   trainingGoal?: TrainingGoalPhase;
   customExerciseMappings?: CustomExerciseMappings;
+  illnessEpisodes?: IllnessEpisode[];
+  intradayHealthCheckins?: IntradayHealthCheckin[];
+  legacyLogs?: Record<string, DayLog>;
+  muscleGrowthSettings?: MuscleGrowthSettings;
 }
 
 export type MuscleHealthFactorDirection = 'helping' | 'limiting' | 'neutral';
@@ -104,6 +190,14 @@ export interface DailyMuscleAndHealthPoint {
   hrvBaseline30d: number | null;
   restingHr: number | null;
   restingHrBaseline30d: number | null;
+  bodyTempC: number | null;
+  spo2Percent: number | null;
+  respiratoryRate: number | null;
+  vitalsHealthState: VitalsAnabolicState;
+  vitalsReasonBg?: string;
+  vitalsMultiplier: number;
+  trainedMusclesFromHevy: MuscleId[];
+  shortReasonBg: string;
   habitsCompletedCount: number;
   habitsTotalCount: number;
   habitsPct: number | null;
@@ -118,6 +212,7 @@ export interface DailyMuscleAndHealthPoint {
   };
   dailyMuscleChangeGrams: number;
   cumulativeMuscleChangeGrams: number;
+  estimatedMuscleMassKg: number | null;
 }
 
 export interface MuscleAndHealthReport {
@@ -142,6 +237,12 @@ export interface MuscleAndHealthReport {
   limitingFactors: MuscleHealthFactor[];
   factors: MuscleHealthFactor[];
   dataCoverageDays: number;
+  settingsUsed: ResolvedMuscleGrowthSettings;
+  baseMuscleMassKg: number | null;
+  estimatedCurrentMuscleMassKg: number | null;
+  vitalsHealthState: VitalsAnabolicState;
+  vitalsReasonBg?: string;
+  bioDailyMap: Record<string, BioDayMuscleSummary>;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -700,12 +801,294 @@ function hasUsableDayData(log: DailyBiometricLog | undefined): boolean {
     isPositiveNum(log.sleepQuality) ||
     isPositiveNum(log.restingHr) ||
     isPositiveNum(log.hrv) ||
+    isPositiveNum(log.bodyTempC) ||
+    isPositiveNum(log.spo2Percent) ||
+    isPositiveNum(log.respiratoryRate) ||
     isPositiveNum(log.caloriesKcal) ||
     (typeof log.proteinGrams === 'number' && log.proteinGrams > 0) ||
     isPositiveNum(log.steps) ||
     isPositiveNum(log.activeCalories) ||
     (log.completedHabits?.length ?? 0) > 0
   );
+}
+
+function mapHevyWorkoutsToMacroMuscles(
+  workouts: HevyWorkout[],
+  customExerciseMappings?: CustomExerciseMappings,
+): MuscleId[] {
+  const result = new Set<MuscleId>();
+  for (const w of workouts) {
+    for (const ex of w.exercises ?? []) {
+      const res = resolveExerciseMuscles(ex.title, customExerciseMappings);
+      for (const detailedId of [...res.primary, ...res.secondary]) {
+        const meta = MUSCLE_META_15_MAP[detailedId];
+        if (!meta) continue;
+        const macro = meta.macroGroupId === 'core' ? 'abs' : meta.macroGroupId;
+        result.add(macro as MuscleId);
+      }
+    }
+  }
+  return Array.from(result);
+}
+
+interface DayVitalsGateResult {
+  state: VitalsAnabolicState;
+  vitalsMultiplier: number;
+  illnessCatabolismGrams: number;
+  reasonBg?: string;
+  bodyTempC: number | null;
+  spo2Percent: number | null;
+  respiratoryRate: number | null;
+}
+
+const INFECTION_SYMPTOM_TOKENS = [
+  'гърло',
+  'нос',
+  'синус',
+  'кашлиц',
+  'втрисан',
+  'хрема',
+  'температур',
+  'стомах',
+  'гадене',
+  'тръпки',
+  'грип',
+  'вирус',
+];
+
+function evaluateDayVitalsAnabolicGate(params: {
+  dateKey: string;
+  log: DailyBiometricLog | undefined;
+  hrv: number | null;
+  hrvBaseline30d: number | null;
+  restingHr: number | null;
+  restingHrBaseline30d: number | null;
+  respRateByDate: Map<string, number>;
+  illnessEpisodes: IllnessEpisode[];
+  intradayCheckinsForDate: IntradayHealthCheckin[];
+  allowMildCatabolismOnIllness: boolean;
+  proteinPerKg: number | null;
+  energyBalanceKcal: number | null;
+}): DayVitalsGateResult {
+  const {
+    dateKey,
+    log,
+    hrv,
+    hrvBaseline30d,
+    restingHr,
+    restingHrBaseline30d,
+    respRateByDate,
+    illnessEpisodes,
+    intradayCheckinsForDate,
+    allowMildCatabolismOnIllness,
+    proteinPerKg,
+    energyBalanceKcal,
+  } = params;
+
+  const intradayTemps = intradayCheckinsForDate
+    .map((c) => c.tempC)
+    .filter((v): v is number => isPositiveNum(v));
+  const intradaySpo2s = intradayCheckinsForDate
+    .map((c) => c.spo2Percent)
+    .filter((v): v is number => isPositiveNum(v));
+
+  const bodyTempC =
+    intradayTemps.length > 0
+      ? round1(Math.max(...intradayTemps, isPositiveNum(log?.bodyTempC) ? log!.bodyTempC! : 0))
+      : isPositiveNum(log?.bodyTempC)
+        ? round1(log!.bodyTempC!)
+        : null;
+  const spo2Percent =
+    intradaySpo2s.length > 0
+      ? Math.round(Math.min(...intradaySpo2s, isPositiveNum(log?.spo2Percent) ? log!.spo2Percent! : 100))
+      : isPositiveNum(log?.spo2Percent)
+        ? Math.round(log!.spo2Percent!)
+        : null;
+  const respiratoryRate = isPositiveNum(log?.respiratoryRate)
+    ? round1(log!.respiratoryRate!)
+    : null;
+  const skinTempDev =
+    typeof log?.skinTempDeviationC === 'number' && Number.isFinite(log.skinTempDeviationC)
+      ? round1(log.skinTempDeviationC)
+      : null;
+
+  const priorResp: number[] = [];
+  for (let offset = 1; offset <= 14; offset++) {
+    const rv = respRateByDate.get(shiftDateKey(dateKey, -offset));
+    if (rv !== undefined) priorResp.push(rv);
+  }
+  const respBaseline14d = priorResp.length >= 3 ? safeMean(priorResp) : null;
+  const respDelta =
+    respiratoryRate !== null && respBaseline14d !== null
+      ? round1(respiratoryRate - respBaseline14d)
+      : null;
+
+  const rhrDelta =
+    restingHr !== null && restingHrBaseline30d !== null
+      ? round1(restingHr - restingHrBaseline30d)
+      : null;
+  const hrvDropPct =
+    hrv !== null && hrvBaseline30d !== null && hrvBaseline30d > 0
+      ? round1(((hrvBaseline30d - hrv) / hrvBaseline30d) * 100)
+      : null;
+
+  const severeReasons: string[] = [];
+  const mildReasons: string[] = [];
+  let isRecoveringEpisode = false;
+
+  // 1. Direct biometric illness signals (aligned with vitalsTriageEngine)
+  if (bodyTempC !== null) {
+    if (bodyTempC >= 38.0) {
+      severeReasons.push(`температура ${bodyTempC.toFixed(1)}°C`);
+    } else if (bodyTempC >= 37.2) {
+      mildReasons.push(`повишена темп. ${bodyTempC.toFixed(1)}°C`);
+    }
+  }
+  if (spo2Percent !== null) {
+    if (spo2Percent < 94) {
+      severeReasons.push(`нисък SpO2 (${spo2Percent}%)`);
+    } else if (spo2Percent < 95) {
+      mildReasons.push(`SpO2 ${spo2Percent}% (<95%)`);
+    }
+  }
+  if (respiratoryRate !== null) {
+    if (respiratoryRate >= 22) {
+      severeReasons.push(`учестено дишане (${respiratoryRate}/мин)`);
+    } else if (respiratoryRate >= 20 || (respDelta !== null && respDelta >= 2)) {
+      mildReasons.push(`повишено дишане (${respiratoryRate}/мин)`);
+    }
+  }
+  if (rhrDelta !== null && rhrDelta >= 5 && hrvDropPct !== null && hrvDropPct >= 15) {
+    if (rhrDelta >= 8 || hrvDropPct >= 25) {
+      severeReasons.push(`RHR +${rhrDelta} bpm и HRV -${Math.round(hrvDropPct)}%`);
+    } else {
+      mildReasons.push(`RHR +${rhrDelta} bpm и HRV -${Math.round(hrvDropPct)}%`);
+    }
+  }
+  if (skinTempDev !== null && skinTempDev >= 0.8 && severeReasons.length === 0 && mildReasons.length === 0) {
+    mildReasons.push(`кожна темп. +${skinTempDev.toFixed(1)}°C`);
+  }
+
+  // 2. Active/Recovering Illness Episodes
+  for (const ep of illnessEpisodes) {
+    if (!ep || !isValidDateKey(ep.startDate) || dateKey < ep.startDate) continue;
+    const daysSinceStart = diffCalendarDays(ep.startDate, dateKey);
+    const hasCheckinOnDate = ep.dailyCheckins?.some((ci) => ci.date === dateKey) ?? false;
+    const maxWindow = Math.max((ep.estimatedRecoveryDays || 4) + 3, 10);
+
+    let coversDate = false;
+    if (ep.status === 'resolved') {
+      coversDate = Boolean(ep.endDate && isValidDateKey(ep.endDate) && dateKey <= ep.endDate);
+    } else {
+      coversDate = hasCheckinOnDate || daysSinceStart <= maxWindow;
+    }
+    if (!coversDate) continue;
+
+    const dayCi = ep.dailyCheckins?.find((ci) => ci.date === dateKey);
+    if (ep.status === 'recovering') {
+      isRecoveringEpisode = true;
+    } else if (ep.primaryClassification === 'illness') {
+      const severeEp =
+        (ep.peakTempC !== undefined && ep.peakTempC >= 38.0) ||
+        (dayCi?.tempC !== undefined && dayCi.tempC >= 38.0) ||
+        (dayCi?.severity1to10 !== undefined && dayCi.severity1to10 >= 6) ||
+        ep.status === 'active';
+      if (severeEp) {
+        severeReasons.push(`активен епизод (${ep.symptoms.slice(0, 2).join(', ') || 'инфекция'})`);
+      } else {
+        mildReasons.push(`здравен епизод (${ep.symptoms.slice(0, 2).join(', ') || 'неразположение'})`);
+      }
+    } else if (ep.status === 'active') {
+      mildReasons.push(
+        ep.primaryClassification === 'overtraining'
+          ? 'активна претренираност (Vitals)'
+          : 'натрупан сънен дълг (Vitals)',
+      );
+    }
+  }
+
+  // 3. Intraday Health Check-ins
+  for (const ci of intradayCheckinsForDate) {
+    const symLower = `${(ci.symptoms ?? []).join(' ')} ${ci.note ?? ''}`.toLowerCase();
+    const hasInfectionSym = INFECTION_SYMPTOM_TOKENS.some((tok) => symLower.includes(tok));
+    if (ci.feelingScore1to10 !== undefined && ci.feelingScore1to10 <= 3 && hasInfectionSym) {
+      severeReasons.push(`интрадей статус ${ci.feelingScore1to10}/10 (${ci.symptoms.slice(0, 2).join(', ')})`);
+    } else if (
+      (ci.feelingScore1to10 !== undefined && ci.feelingScore1to10 <= 5 && hasInfectionSym) ||
+      (ci.trend === 'worse' && hasInfectionSym)
+    ) {
+      mildReasons.push(`симптоми през деня (${ci.symptoms.slice(0, 2).join(', ')})`);
+    }
+  }
+
+  if (severeReasons.length > 0) {
+    let illnessCatabolismGrams = 0;
+    if (allowMildCatabolismOnIllness) {
+      let loss = 5.5;
+      if ((bodyTempC !== null && bodyTempC >= 38.5) || (spo2Percent !== null && spo2Percent < 94)) {
+        loss += 2.0;
+      }
+      if (proteinPerKg !== null && proteinPerKg >= 1.6) {
+        loss -= 2.0;
+      } else if (proteinPerKg !== null && proteinPerKg < 1.2) {
+        loss += 1.5;
+      }
+      if (energyBalanceKcal !== null && energyBalanceKcal < -300) {
+        loss += 1.5;
+      }
+      illnessCatabolismGrams = round1(clamp(loss, 3.0, 10.0));
+    }
+    return {
+      state: 'illness_severe',
+      vitalsMultiplier: 0,
+      illnessCatabolismGrams,
+      reasonBg: `Имунен приоритет (${severeReasons.slice(0, 2).join(' · ')})`,
+      bodyTempC,
+      spo2Percent,
+      respiratoryRate,
+    };
+  }
+
+  if (mildReasons.length > 0) {
+    let illnessCatabolismGrams = 0;
+    if (
+      allowMildCatabolismOnIllness &&
+      ((energyBalanceKcal !== null && energyBalanceKcal < -350) ||
+        (proteinPerKg !== null && proteinPerKg < 1.1))
+    ) {
+      illnessCatabolismGrams = 3.5;
+    }
+    return {
+      state: 'illness_mild',
+      vitalsMultiplier: 0.15,
+      illnessCatabolismGrams,
+      reasonBg: `Vitals сигнал (${mildReasons.slice(0, 2).join(' · ')})`,
+      bodyTempC,
+      spo2Percent,
+      respiratoryRate,
+    };
+  }
+
+  if (isRecoveringEpisode) {
+    return {
+      state: 'recovering',
+      vitalsMultiplier: 0.45,
+      illnessCatabolismGrams: 0,
+      reasonBg: 'Фаза на възстановяване след боледуване (45% анаболен капацитет)',
+      bodyTempC,
+      spo2Percent,
+      respiratoryRate,
+    };
+  }
+
+  return {
+    state: 'healthy',
+    vitalsMultiplier: 1.0,
+    illnessCatabolismGrams: 0,
+    bodyTempC,
+    spo2Percent,
+    respiratoryRate,
+  };
 }
 
 function buildFactorsAndExplanation(params: {
@@ -741,8 +1124,44 @@ function buildFactorsAndExplanation(params: {
     };
   }
 
+  // 0. Health / Vitals & Illness Gate (highest physiological priority!)
+  if (point.vitalsHealthState === 'illness_severe') {
+    limitingFactors.push({
+      id: 'vitals-illness-severe',
+      direction: 'limiting',
+      category: 'vitals',
+      label: point.vitalsReasonBg ?? 'Активно боледуване / висока температура',
+      detail:
+        'При остра инфекция или повишена температура организмът насочва ресурсите към имунитета. Мускулният синтез е стопиран (0%), а при нисък протеин/калории се отчита лек катаболизъм.',
+      impactText:
+        point.dailyMuscleChangeGrams < 0
+          ? `${formatGrams(point.dailyMuscleChangeGrams)} г/ден`
+          : 'Синтез 0%',
+    });
+  } else if (point.vitalsHealthState === 'illness_mild') {
+    limitingFactors.push({
+      id: 'vitals-illness-mild',
+      direction: 'limiting',
+      category: 'vitals',
+      label: point.vitalsReasonBg ?? 'Ранен Vitals сигнал за натоварване/инфекция',
+      detail:
+        'Отклоненията в температура, SpO2, дишане или HRV+RHR ограничават анаболния капацитет до ~15%, докато показателите се нормализират.',
+      impactText: 'Капацитет 15%',
+    });
+  } else if (point.vitalsHealthState === 'recovering') {
+    limitingFactors.push({
+      id: 'vitals-recovering',
+      direction: 'limiting',
+      category: 'vitals',
+      label: 'Възстановяване след боледуване',
+      detail:
+        'Тялото излиза от здравен епизод — анаболният отговор постепенно се връща (~45% капацитет). Фокус върху сън, течности и плавно натоварване.',
+      impactText: 'Капацитет 45%',
+    });
+  }
+
   // 1. Mechanical stimulus
-  if (point.workingSets48h > 0) {
+  if (point.workingSets48h > 0 || point.stimulusScore > 0) {
     const progSuffix =
       point.progressionPct48h !== null
         ? `, прогресия ${point.progressionPct48h >= 0 ? '+' : ''}${point.progressionPct48h}%`
@@ -751,8 +1170,14 @@ function buildFactorsAndExplanation(params: {
       id: 'stimulus-active',
       direction: 'helping',
       category: 'stimulus',
-      label: `Активен силов стимул (48 ч.): ${point.workingSets48h} работни серии`,
-      detail: `Тонаж ${formatNumberBg(point.tonnageKg48h)} кг${progSuffix} в прозореца на последните 24–48 часа поддържа висок мускулен протеинов синтез.`,
+      label:
+        point.workingSets48h > 0
+          ? `Активен силов стимул (48 ч.): ${point.workingSets48h} работни серии`
+          : 'Активна силова тренировка (48 ч. прозорец)',
+      detail:
+        point.workingSets48h > 0
+          ? `Тонаж ${formatNumberBg(point.tonnageKg48h)} кг${progSuffix} в прозореца на последните 24–48 часа поддържа висок мускулен протеинов синтез.`
+          : 'Отбелязаната тренировка в дневника активира мускулния протеинов синтез в 48-часовия прозорец. Импортирай Hevy за още по-точна оценка по серии и прогресия.',
       impactText: `Стимул ${point.stimulusScore}/100`,
     });
   } else {
@@ -762,7 +1187,7 @@ function buildFactorsAndExplanation(params: {
       category: 'stimulus',
       label: 'Няма силов стимул в последните 48 часа',
       detail:
-        'Без скорошна силова тренировка базовият мускулен синтез е минимален — тялото само поддържа наличната тъкан.',
+        'Без скорошна силова тренировка базовият мускулен синтез е минимален — тялото само поддържа наличната тъкан (без изкуствено дневно качване).',
       impactText: 'Стимул 0/100',
     });
   }
@@ -1076,7 +1501,15 @@ export function computeMuscleAndHealthReport(
     todayKey,
     dailyStepsGoal = DEFAULT_DAILY_STEPS_GOAL,
     trainingGoal = 'hypertrophy',
+    customExerciseMappings,
+    illnessEpisodes = [],
+    intradayHealthCheckins = [],
+    legacyLogs,
+    muscleGrowthSettings,
   } = input;
+
+  const settingsUsed = resolveMuscleGrowthSettings(muscleGrowthSettings, legacyLogs);
+  const dailyMaxCap = settingsUsed.maxDailyGainGrams;
 
   const beneficialHabitList = (() => {
     const source = habitItems.length > 0 ? habitItems : DEFAULT_HABIT_ITEMS;
@@ -1090,6 +1523,7 @@ export function computeMuscleAndHealthReport(
   const weightByDate = new Map<string, number>();
   const hrvByDate = new Map<string, number>();
   const rhrByDate = new Map<string, number>();
+  const respRateByDate = new Map<string, number>();
 
   for (const log of dailyLogs) {
     if (!log || !isValidDateKey(log.date) || log.date > todayKey) continue;
@@ -1097,9 +1531,21 @@ export function computeMuscleAndHealthReport(
     if (isPositiveNum(log.weightKg)) weightByDate.set(log.date, log.weightKg);
     if (isPositiveNum(log.hrv)) hrvByDate.set(log.date, log.hrv);
     if (isPositiveNum(log.restingHr)) rhrByDate.set(log.date, log.restingHr);
+    if (isPositiveNum(log.respiratoryRate)) {
+      respRateByDate.set(log.date, log.respiratoryRate);
+    }
+  }
+
+  const intradayByDate = new Map<string, IntradayHealthCheckin[]>();
+  for (const ci of intradayHealthCheckins) {
+    if (!ci || !isValidDateKey(ci.date) || ci.date > todayKey) continue;
+    const list = intradayByDate.get(ci.date) ?? [];
+    list.push(ci);
+    intradayByDate.set(ci.date, list);
   }
 
   const strengthWorkoutsByDate = new Map<string, HevyWorkout[]>();
+  const hevyMusclesByDate = new Map<string, MuscleId[]>();
   const allStrengthSummariesSorted: WorkoutStimulusSummary[] = [];
 
   const profileWeight =
@@ -1122,11 +1568,34 @@ export function computeMuscleAndHealthReport(
       summarizeWorkoutStimulus(w, weightByDate.get(w.date) ?? profileWeight),
     );
   }
+  for (const [d, list] of strengthWorkoutsByDate.entries()) {
+    hevyMusclesByDate.set(d, mapHevyWorkoutsToMacroMuscles(list, customExerciseMappings));
+  }
+
+  const legacyTrainedDates = new Set<string>();
+  if (legacyLogs) {
+    for (const [d, entry] of Object.entries(legacyLogs)) {
+      if (!entry || !isValidDateKey(d) || d > todayKey) continue;
+      if (isPositiveNum(entry.weightKg) && !weightByDate.has(d)) {
+        weightByDate.set(d, entry.weightKg);
+      }
+      if (entry.trained || (Array.isArray(entry.muscles) && entry.muscles.length > 0)) {
+        legacyTrainedDates.add(d);
+      }
+    }
+  }
 
   const allDatesSet = new Set<string>([
     ...dailyLogMap.keys(),
     ...strengthWorkoutsByDate.keys(),
+    ...legacyTrainedDates,
+    ...intradayByDate.keys(),
   ]);
+  for (const ep of illnessEpisodes) {
+    if (ep && isValidDateKey(ep.startDate) && ep.startDate <= todayKey) {
+      allDatesSet.add(ep.startDate);
+    }
+  }
   const sortedRecordedDates = Array.from(allDatesSet).sort();
   const hasAnyHistory = sortedRecordedDates.length > 0;
 
@@ -1161,6 +1630,13 @@ export function computeMuscleAndHealthReport(
       hrvBaseline30d: null,
       restingHr: null,
       restingHrBaseline30d: null,
+      bodyTempC: null,
+      spo2Percent: null,
+      respiratoryRate: null,
+      vitalsHealthState: 'healthy',
+      vitalsMultiplier: 1,
+      trainedMusclesFromHevy: [],
+      shortReasonBg: 'Няма данни за деня',
       habitsCompletedCount: 0,
       habitsTotalCount: beneficialHabitList.length,
       habitsPct: null,
@@ -1175,6 +1651,7 @@ export function computeMuscleAndHealthReport(
       },
       dailyMuscleChangeGrams: 0,
       cumulativeMuscleChangeGrams: 0,
+      estimatedMuscleMassKg: settingsUsed.baseMuscleMassKg,
     };
 
     const meta = buildFactorsAndExplanation({
@@ -1199,6 +1676,11 @@ export function computeMuscleAndHealthReport(
       healthIndex: 0,
       ...meta,
       dataCoverageDays: 0,
+      settingsUsed,
+      baseMuscleMassKg: settingsUsed.baseMuscleMassKg,
+      estimatedCurrentMuscleMassKg: settingsUsed.baseMuscleMassKg,
+      vitalsHealthState: 'healthy',
+      bioDailyMap: {},
     };
   }
 
@@ -1210,6 +1692,7 @@ export function computeMuscleAndHealthReport(
 
   const totalSpanDays = Math.max(0, diffCalendarDays(startDate, todayKey));
   const allDailyPoints: DailyMuscleAndHealthPoint[] = [];
+  const bioDailyMap: Record<string, BioDayMuscleSummary> = {};
   let runningCumulative = 0;
   let lastKnownWeight: number | null =
     typeof profile.weightKg === 'number' &&
@@ -1220,7 +1703,11 @@ export function computeMuscleAndHealthReport(
 
   for (let i = 0; i <= totalSpanDays; i++) {
     const dateKey = shiftDateKey(startDate, i);
+    const prevDateKey = shiftDateKey(dateKey, -1);
     const log = dailyLogMap.get(dateKey);
+    const legacyEntry = legacyLogs?.[dateKey];
+    const prevLegacyEntry = legacyLogs?.[prevDateKey];
+    const intradayForDate = intradayByDate.get(dateKey) ?? [];
 
     const weightInfo = computeRollingWeightWindow({
       dateKey,
@@ -1234,14 +1721,45 @@ export function computeMuscleAndHealthReport(
       weightInfo.rawWeightKg ??
       lastKnownWeight;
 
-    const stimulus = computeMechanicalStimulus48h({
+    const hevyStimulus = computeMechanicalStimulus48h({
       dateKey,
       strengthWorkoutsByDate,
       allStrengthSummariesSorted,
       refWeightKg: refWeightKg ?? profileWeight,
     });
 
-    const sleepInfo = computeSleepHealthSubScore(log);
+    // Bridge manual workouts logged in Overview/Muscles when Hevy has no entry in 48h window
+    const legacyTrainedToday = Boolean(
+      legacyEntry && (legacyEntry.trained || (legacyEntry.muscles?.length ?? 0) > 0),
+    );
+    const legacyTrainedYesterday = Boolean(
+      prevLegacyEntry && (prevLegacyEntry.trained || (prevLegacyEntry.muscles?.length ?? 0) > 0),
+    );
+    const effectiveStimulusScore =
+      hevyStimulus.stimulusScore > 0
+        ? hevyStimulus.stimulusScore
+        : legacyTrainedToday
+          ? 64
+          : legacyTrainedYesterday
+            ? 44
+            : 0;
+
+    // Sleep: prefer dailyLogs, fallback to legacyLogs (Huawei GT 6 / sleep hours)
+    let sleepInfo = computeSleepHealthSubScore(log);
+    if (sleepInfo.sleepHours === null && legacyEntry) {
+      const legacyRec = getSleepRecoveryInfo(
+        legacyEntry.sleepHours,
+        getRecoveryOptionsFromLog(legacyEntry),
+      );
+      sleepInfo = {
+        sleepScore: legacyRec.percentage,
+        sleepHours: round1(legacyEntry.sleepHours),
+        deepSleepMins: null,
+        remSleepMins: null,
+        sleepQuality: null,
+      };
+    }
+
     const autonomicInfo = computeAutonomicSubScore({
       dateKey,
       log,
@@ -1255,6 +1773,21 @@ export function computeMuscleAndHealthReport(
       dailyStepsGoal,
     });
 
+    const vitalsGate = evaluateDayVitalsAnabolicGate({
+      dateKey,
+      log,
+      hrv: autonomicInfo.hrv,
+      hrvBaseline30d: autonomicInfo.hrvBaseline30d,
+      restingHr: autonomicInfo.restingHr,
+      restingHrBaseline30d: autonomicInfo.restingHrBaseline30d,
+      respRateByDate,
+      illnessEpisodes,
+      intradayCheckinsForDate: intradayForDate,
+      allowMildCatabolismOnIllness: settingsUsed.allowMildCatabolismOnIllness,
+      proteinPerKg: nutritionInfo.proteinPerKg,
+      energyBalanceKcal: nutritionInfo.energyBalanceKcal,
+    });
+
     const completedList = log?.completedHabits ?? [];
     const beneficialDone = completedList.filter(
       (h) => classifyHabitPolarity(h) === 'beneficial',
@@ -1264,7 +1797,11 @@ export function computeMuscleAndHealthReport(
     );
     const harmfulHabitsCount = harmfulHabitsList.length;
     const habitsTotalCount = beneficialHabitList.length;
-    const hasLog = hasUsableDayData(log);
+    const hasLog = hasUsableDayData(log) || intradayForDate.length > 0;
+    const hasAnyActiveSignal =
+      hasLog ||
+      effectiveStimulusScore > 0 ||
+      vitalsGate.state !== 'healthy';
 
     const habitsPct = hasLog
       ? Math.round(clamp((beneficialDone / Math.max(1, habitsTotalCount)) * 100, 0, 100))
@@ -1274,27 +1811,39 @@ export function computeMuscleAndHealthReport(
         ? clamp(habitsPct - harmfulHabitsCount * 18, 0, 100)
         : 50;
 
-    const healthIndex = hasLog || stimulus.workingSets48h > 0
+    const vitalsHealthPenalty =
+      vitalsGate.state === 'illness_severe'
+        ? 38
+        : vitalsGate.state === 'illness_mild'
+          ? 20
+          : vitalsGate.state === 'recovering'
+            ? 8
+            : 0;
+
+    const healthIndex = hasAnyActiveSignal
       ? Math.round(
           clamp(
             sleepInfo.sleepScore * 0.35 +
               autonomicInfo.autonomicScore * 0.25 +
               habitsScore * 0.2 +
-              nutritionInfo.nutritionScore * 0.2,
+              nutritionInfo.nutritionScore * 0.2 -
+              vitalsHealthPenalty,
             0,
             100,
           ),
         )
       : 0;
 
-    // Evaluate daily lean muscle mass change only on days with logged data or 48h strength stimulus
+    // Evaluate daily lean muscle mass change based on physiology (Vitals, Sleep, Stimulus, Nutrition & Experience Cap)
     let dailyMuscleChangeGrams = 0;
-    if (hasLog || stimulus.workingSets48h > 0) {
-      // Without recent strength stimulus (<48h), basal muscle synthesis is minimal
+    if (hasAnyActiveSignal) {
+      // Without recent 48h strength stimulus, basal synthesis is near-zero (never blind automatic accrual!)
       const rawAnabolicPotential =
-        stimulus.workingSets48h === 0
-          ? 1.5
-          : 4.0 + (stimulus.stimulusScore / 100) * 20.0;
+        effectiveStimulusScore === 0
+          ? vitalsGate.state === 'healthy'
+            ? 0.8
+            : 0
+          : dailyMaxCap * (0.2 + 0.8 * (effectiveStimulusScore / 100));
 
       const recoveryMultiplier = clamp(
         0.35 * (sleepInfo.sleepScore / 100) +
@@ -1309,9 +1858,10 @@ export function computeMuscleAndHealthReport(
         rawAnabolicPotential *
         nutritionInfo.proteinMultiplier *
         nutritionInfo.energyEfficiency *
-        recoveryMultiplier;
+        recoveryMultiplier *
+        vitalsGate.vitalsMultiplier;
 
-      let catabolicLoss = 0;
+      let catabolicLoss = vitalsGate.illnessCatabolismGrams;
       if (
         nutritionInfo.energyBalanceKcal !== null &&
         nutritionInfo.energyBalanceKcal < -350
@@ -1328,9 +1878,12 @@ export function computeMuscleAndHealthReport(
                 nutritionInfo.proteinPerKg >= 1.4
               ? 0.55
               : 1.0;
-        const stimulusProtection = stimulus.workingSets48h > 0 ? 0.45 : 1.0;
-        catabolicLoss +=
+        const stimulusProtection = effectiveStimulusScore > 0 ? 0.45 : 1.0;
+        const deficitLoss =
           deficitSeverity * 12 * proteinProtection * stimulusProtection;
+        if (settingsUsed.allowMildCatabolismOnIllness || deficitSeverity >= 0.7) {
+          catabolicLoss += deficitLoss;
+        }
       }
 
       if (sleepInfo.sleepHours !== null && sleepInfo.sleepHours < 5.5) {
@@ -1340,16 +1893,56 @@ export function computeMuscleAndHealthReport(
         catabolicLoss += harmfulHabitsCount * 1.8;
       }
 
-      dailyMuscleChangeGrams = round1(
-        clamp(
-          positiveSynthesis - catabolicLoss,
-          MIN_DAILY_MUSCLE_GRAMS,
-          MAX_DAILY_MUSCLE_GRAMS,
-        ),
-      );
+      const rawNet = positiveSynthesis - catabolicLoss;
+      const minFloor =
+        !settingsUsed.allowMildCatabolismOnIllness &&
+        vitalsGate.state !== 'healthy' &&
+        harmfulHabitsCount === 0 &&
+        (nutritionInfo.energyBalanceKcal === null || nutritionInfo.energyBalanceKcal >= -500)
+          ? 0
+          : MIN_DAILY_MUSCLE_GRAMS;
+
+      dailyMuscleChangeGrams = round1(clamp(rawNet, minFloor, dailyMaxCap));
     }
 
     runningCumulative = round1(runningCumulative + dailyMuscleChangeGrams);
+
+    const trainedMusclesFromHevy =
+      hevyMusclesByDate.get(dateKey) ??
+      (effectiveStimulusScore > 0 ? (hevyMusclesByDate.get(prevDateKey) ?? []) : []);
+
+    let shortReasonBg = 'Почивка / поддържане';
+    if (vitalsGate.state === 'illness_severe') {
+      shortReasonBg = vitalsGate.reasonBg ?? 'Боледуване — синтезът е стопиран';
+    } else if (vitalsGate.state === 'illness_mild') {
+      shortReasonBg = vitalsGate.reasonBg ?? 'Vitals предупреждение — ограничен растеж';
+    } else if (vitalsGate.state === 'recovering') {
+      shortReasonBg = 'Възстановяване след болест';
+    } else if (dailyMuscleChangeGrams < 0) {
+      shortReasonBg = 'Дефицит / недоспиване — катаболен риск';
+    } else if (effectiveStimulusScore > 0 && dailyMuscleChangeGrams >= dailyMaxCap * 0.55) {
+      shortReasonBg = 'Силен анаболен прозорец (тренировка + сън + храна)';
+    } else if (effectiveStimulusScore > 0) {
+      shortReasonBg = 'Активен 48ч стимул (умерен растеж)';
+    }
+
+    const estimatedMuscleMassKg =
+      settingsUsed.baseMuscleMassKg !== null
+        ? Math.round((settingsUsed.baseMuscleMassKg + runningCumulative / 1000) * 1000) / 1000
+        : null;
+
+    if (hasAnyActiveSignal) {
+      bioDailyMap[dateKey] = {
+        date: dateKey,
+        dailyMuscleChangeGrams,
+        vitalsHealthState: vitalsGate.state,
+        vitalsReasonBg: vitalsGate.reasonBg,
+        stimulusScore: effectiveStimulusScore,
+        healthIndex,
+        shortReasonBg,
+        trainedMusclesFromHevy,
+      };
+    }
 
     allDailyPoints.push({
       date: dateKey,
@@ -1358,11 +1951,11 @@ export function computeMuscleAndHealthReport(
       rolling7dWeightKg: weightInfo.rolling7dWeightKg,
       waterFluctuationKg: weightInfo.waterFluctuationKg,
       weightTrend7dDeltaKg: weightInfo.weightTrend7dDeltaKg,
-      recentWorkoutsCount48h: stimulus.recentWorkoutsCount48h,
-      workingSets48h: stimulus.workingSets48h,
-      tonnageKg48h: stimulus.tonnageKg48h,
-      progressionPct48h: stimulus.progressionPct48h,
-      stimulusScore: stimulus.stimulusScore,
+      recentWorkoutsCount48h: hevyStimulus.recentWorkoutsCount48h,
+      workingSets48h: hevyStimulus.workingSets48h,
+      tonnageKg48h: hevyStimulus.tonnageKg48h,
+      progressionPct48h: hevyStimulus.progressionPct48h,
+      stimulusScore: effectiveStimulusScore,
       proteinGrams: nutritionInfo.proteinGrams,
       proteinPerKg: nutritionInfo.proteinPerKg,
       caloriesIntake: nutritionInfo.caloriesIntake,
@@ -1378,6 +1971,14 @@ export function computeMuscleAndHealthReport(
       hrvBaseline30d: autonomicInfo.hrvBaseline30d,
       restingHr: autonomicInfo.restingHr,
       restingHrBaseline30d: autonomicInfo.restingHrBaseline30d,
+      bodyTempC: vitalsGate.bodyTempC,
+      spo2Percent: vitalsGate.spo2Percent,
+      respiratoryRate: vitalsGate.respiratoryRate,
+      vitalsHealthState: vitalsGate.state,
+      vitalsReasonBg: vitalsGate.reasonBg,
+      vitalsMultiplier: vitalsGate.vitalsMultiplier,
+      trainedMusclesFromHevy,
+      shortReasonBg,
       habitsCompletedCount: beneficialDone,
       habitsTotalCount,
       habitsPct,
@@ -1392,14 +1993,21 @@ export function computeMuscleAndHealthReport(
       },
       dailyMuscleChangeGrams,
       cumulativeMuscleChangeGrams: runningCumulative,
+      estimatedMuscleMassKg,
     });
   }
 
-  // Prefer todayKey if today has logged biometrics or a workout today; otherwise latest recorded day
-  const todayHasLog = hasUsableDayData(dailyLogMap.get(todayKey));
-  const todayHasWorkout = (strengthWorkoutsByDate.get(todayKey)?.length ?? 0) > 0;
+  // Prefer todayKey if today has logged biometrics, a workout, intraday checkin, or active illness; otherwise latest recorded day
+  const todayHasLog =
+    hasUsableDayData(dailyLogMap.get(todayKey)) ||
+    (intradayByDate.get(todayKey)?.length ?? 0) > 0;
+  const todayHasWorkout =
+    (strengthWorkoutsByDate.get(todayKey)?.length ?? 0) > 0 ||
+    legacyTrainedDates.has(todayKey);
+  const todayHasActiveIllness =
+    (allDailyPoints[allDailyPoints.length - 1]?.vitalsHealthState ?? 'healthy') !== 'healthy';
   const anchorDate =
-    todayHasLog || todayHasWorkout
+    todayHasLog || todayHasWorkout || todayHasActiveIllness
       ? todayKey
       : sortedRecordedDates[sortedRecordedDates.length - 1];
 
@@ -1432,7 +2040,10 @@ export function computeMuscleAndHealthReport(
       : todayPoint.healthIndex;
 
   const dataCoverageDays = allDailyPoints.filter(
-    (p) => hasUsableDayData(dailyLogMap.get(p.date)) || p.workingSets48h > 0,
+    (p) =>
+      hasUsableDayData(dailyLogMap.get(p.date)) ||
+      p.stimulusScore > 0 ||
+      p.vitalsHealthState !== 'healthy',
   ).length;
 
   const meta = buildFactorsAndExplanation({
@@ -1457,13 +2068,19 @@ export function computeMuscleAndHealthReport(
     healthIndex: todayPoint.healthIndex,
     ...meta,
     dataCoverageDays,
+    settingsUsed,
+    baseMuscleMassKg: settingsUsed.baseMuscleMassKg,
+    estimatedCurrentMuscleMassKg: todayPoint.estimatedMuscleMassKg,
+    vitalsHealthState: todayPoint.vitalsHealthState,
+    vitalsReasonBg: todayPoint.vitalsReasonBg,
+    bioDailyMap,
   };
 }
 
 /**
- * Evaluates a FitnessGoal using the dynamic Muscle & Health Engine when real
- * `dailyLogs` / `hevyWorkouts` exist in `database.json`, falling back seamlessly
- * to `evaluateGoal` when only legacy `logs` are present.
+ * Evaluates a FitnessGoal using the dynamic Muscle & Health Engine when in
+ * bio_realistic mode with real data, falling back seamlessly to `evaluateGoal`
+ * when user selects legacy_auto or only legacy logs exist.
  */
 export function evaluateGoalWithMuscleEngine(
   goal: FitnessGoal,
@@ -1471,6 +2088,10 @@ export function evaluateGoalWithMuscleEngine(
   todayKey: string,
   report: MuscleAndHealthReport,
 ): GoalEvaluation {
+  if (state.muscleGrowthSettings?.calculationMode === 'legacy_auto') {
+    return evaluateGoal(goal, state, todayKey);
+  }
+
   const hasRichBiometrics =
     (state.dailyLogs?.length ?? 0) > 0 ||
     (state.hevyWorkouts?.length ?? 0) > 0;

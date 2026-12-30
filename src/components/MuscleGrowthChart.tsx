@@ -1,11 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as d3 from 'd3';
-import type { DayLog, MuscleAllocationConfig, MuscleId } from '../types/fitness';
+import type {
+  BioDayMuscleSummary,
+  DayLog,
+  MuscleAllocationConfig,
+  MuscleId,
+} from '../types/fitness';
 import {
   MUSCLE_GROUPS,
   MUSCLE_MAP,
   computeLast30DaysTrend,
   formatGrams,
+  formatSignedGrams,
   type DailyTrendPoint,
 } from '../utils/fitnessMath';
 
@@ -15,6 +21,8 @@ interface MuscleGrowthChartProps {
   dailyBaseGainGrams?: number;
   accrueOnRestDays?: boolean;
   allocationConfig?: MuscleAllocationConfig;
+  bioDailyMap?: Record<string, BioDayMuscleSummary>;
+  baseMuscleMassKg?: number | null;
 }
 
 const CHART_HEIGHT = 270;
@@ -26,6 +34,8 @@ export function MuscleGrowthChart({
   dailyBaseGainGrams,
   accrueOnRestDays,
   allocationConfig,
+  bioDailyMap,
+  baseMuscleMassKg,
 }: MuscleGrowthChartProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const svgRef = useRef<SVGSVGElement | null>(null);
@@ -42,8 +52,9 @@ export function MuscleGrowthChart({
         dailyBaseGainGrams,
         accrueOnRestDays,
         allocationConfig,
+        bioDailyMap,
       ),
-    [logs, todayKey, dailyBaseGainGrams, accrueOnRestDays, allocationConfig],
+    [logs, todayKey, dailyBaseGainGrams, accrueOnRestDays, allocationConfig, bioDailyMap],
   );
 
   const getCumulativeValue = (pt: DailyTrendPoint) =>
@@ -253,9 +264,13 @@ export function MuscleGrowthChart({
             <div className="text-xs text-slate-400">За последните 30 дни</div>
             <div
               data-testid="chart-30d-gain"
-              className="font-mono text-lg font-bold tabular-nums text-[var(--accent-text)]"
+              className={`font-mono text-lg font-bold tabular-nums ${
+                displayedStats.windowGain < 0
+                  ? 'text-rose-400'
+                  : 'text-[var(--accent-text)]'
+              }`}
             >
-              +{formatGrams(displayedStats.windowGain)} г
+              {formatSignedGrams(displayedStats.windowGain)} г
             </div>
           </div>
           <div>
@@ -275,6 +290,13 @@ export function MuscleGrowthChart({
             >
               {formatGrams(displayedStats.endTotal)} г
             </div>
+            {selectedMuscle === 'all' &&
+              typeof baseMuscleMassKg === 'number' &&
+              Number.isFinite(baseMuscleMassKg) && (
+                <div className="font-mono text-[11px] tabular-nums text-emerald-300">
+                  {(baseMuscleMassKg + displayedStats.endTotal / 1000).toFixed(2)} кг чиста
+                </div>
+              )}
           </div>
         </div>
       </div>
@@ -328,13 +350,17 @@ export function MuscleGrowthChart({
                 className="transition-all duration-300"
               />
 
-              {/* Dots on active workout days */}
+              {/* Dots on active workout or catabolic/illness days */}
               {trend.points.map((pt, idx) => {
                 const ptDaily = getDailyValue(pt);
+                const isNegativeOrIll =
+                  ptDaily < 0 ||
+                  pt.vitalsHealthState === 'illness_severe' ||
+                  pt.vitalsHealthState === 'illness_mild';
                 const ptTrained =
                   selectedMuscle === 'all'
-                    ? pt.trainedMuscleCount > 0 || ptDaily > 0
-                    : pt.trainedMuscles.includes(selectedMuscle) || ptDaily > 0;
+                    ? pt.trainedMuscleCount > 0 || ptDaily !== 0 || isNegativeOrIll
+                    : pt.trainedMuscles.includes(selectedMuscle) || ptDaily !== 0;
                 if (!ptTrained) return null;
                 const isActive = hoveredIndex === idx;
                 return (
@@ -343,7 +369,9 @@ export function MuscleGrowthChart({
                     cx={xScale(idx)}
                     cy={yScale(getCumulativeValue(pt))}
                     r={isActive ? 5.5 : 3.5}
-                    fill={pt.isFatigued ? '#f43f5e' : 'var(--accent)'}
+                    fill={
+                      isNegativeOrIll || pt.isFatigued ? '#f43f5e' : 'var(--accent)'
+                    }
                     stroke="#0F141F"
                     strokeWidth={1.75}
                   />
@@ -366,7 +394,13 @@ export function MuscleGrowthChart({
                     cx={xScale(hoveredIndex)}
                     cy={yScale(getCumulativeValue(activePoint))}
                     r={6}
-                    fill={activePoint.isFatigued ? '#f43f5e' : 'var(--accent)'}
+                    fill={
+                      getDailyValue(activePoint) < 0 ||
+                      activePoint.vitalsHealthState === 'illness_severe' ||
+                      activePoint.isFatigued
+                        ? '#f43f5e'
+                        : 'var(--accent)'
+                    }
                     stroke="#ffffff"
                     strokeWidth={2}
                   />
@@ -419,21 +453,33 @@ export function MuscleGrowthChart({
                 </span>
               </div>
               <div className="mt-0.5 flex items-center justify-between text-xs">
-                <span className="text-slate-400">Прираст за деня:</span>
+                <span className="text-slate-400">Промяна за деня:</span>
                 <span
                   className={`font-mono font-semibold tabular-nums ${
-                    activePoint.isFatigued
+                    getDailyValue(activePoint) < 0 || activePoint.isFatigued
                       ? 'text-rose-400'
                       : getDailyValue(activePoint) > 0
                         ? 'text-[var(--accent-text)]'
-                        : 'text-slate-500'
+                        : 'text-slate-400'
                   }`}
                 >
-                  {getDailyValue(activePoint) > 0
-                    ? `+${formatGrams(getDailyValue(activePoint))} г`
-                    : 'Почивка'}
+                  {getDailyValue(activePoint) !== 0
+                    ? `${formatSignedGrams(getDailyValue(activePoint))} г`
+                    : '0 г (почивка/стоп)'}
                 </span>
               </div>
+              {activePoint.bioReasonBg && (
+                <div
+                  className={`mt-1.5 text-[11px] leading-snug ${
+                    activePoint.vitalsHealthState === 'illness_severe' ||
+                    getDailyValue(activePoint) < 0
+                      ? 'text-rose-300'
+                      : 'text-slate-300'
+                  }`}
+                >
+                  {activePoint.bioReasonBg}
+                </div>
+              )}
               {activePoint.trainedMuscleCount > 0 && (
                 <div className="mt-1 text-[11px] text-slate-400 font-mono tabular-nums">
                   {activePoint.trainedMuscleCount} мускулни групи ·{' '}
@@ -462,11 +508,15 @@ export function MuscleGrowthChart({
           <div className="flex flex-wrap items-center gap-4">
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-              <span>Тренировка (добър сън)</span>
+              <span>{bioDailyMap ? 'Анаболен ден / тренировка' : 'Тренировка (добър сън)'}</span>
             </span>
             <span className="inline-flex items-center gap-1.5">
               <span className="h-2.5 w-2.5 rounded-full bg-rose-500" aria-hidden="true" />
-              <span>Тренировка с умора (&lt; 60 т. / &lt; 6 ч)</span>
+              <span>
+                {bioDailyMap
+                  ? 'Болест / умора / катаболизъм'
+                  : 'Тренировка с умора (< 60 т. / < 6 ч)'}
+              </span>
             </span>
           </div>
           <span className="font-mono tabular-nums text-slate-400">

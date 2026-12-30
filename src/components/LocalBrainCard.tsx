@@ -13,8 +13,10 @@ import {
   Globe,
   HardDrive,
   Loader2,
+  Pause,
   Pencil,
   Pin,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -38,6 +40,7 @@ import type {
   DiaryState,
   FitnessHealthDomain,
   HevyWorkout,
+  LearningSessionProgress,
   LearningSourceId,
   LocalBrainDomain,
   LocalBrainRule,
@@ -67,6 +70,17 @@ import {
   loadCrawlCursors,
   resetCrawlCursors,
 } from '../utils/crawlCursors';
+import {
+  BATCH_TARGET_PRESETS,
+  formatDurationCompactBg,
+  formatElapsedClock,
+  formatEstimatedClockHm,
+  LearningSessionPauseController,
+  MAX_BATCH_TARGET,
+  MIN_BATCH_TARGET,
+  resolveBackgroundLearningConfig,
+  sanitizeBatchTarget,
+} from '../utils/learningSessionProgress';
 import {
   deleteWebKnowledgeItem,
   saveWebKnowledgeItems,
@@ -119,6 +133,7 @@ interface LocalBrainCardProps {
   onSaveApiQuotaState?: (next: ApiQuotaState) => Promise<void> | void;
   onRefreshWebKnowledge: () => Promise<void> | void;
   onOpenGeminiChatImport?: () => void;
+  backgroundWebLearningEnabled?: boolean;
 }
 
 const DOMAIN_META: Record<LocalBrainDomain, { label: string; badgeClass: string }> = {
@@ -217,6 +232,7 @@ export function LocalBrainCard({
   onSaveApiQuotaState,
   onRefreshWebKnowledge,
   onOpenGeminiChatImport,
+  backgroundWebLearningEnabled = true,
 }: LocalBrainCardProps) {
   const settings = useMemo<WebAutoLearnSettings>(
     () => ({
@@ -253,15 +269,33 @@ export function LocalBrainCard({
   const [editingText, setEditingText] = useState('');
   const [editingDomain, setEditingDomain] = useState<LocalBrainDomain>('sport');
 
+  const bgLearningConfig = useMemo(
+    () => resolveBackgroundLearningConfig(settings.backgroundLearningConfig),
+    [settings.backgroundLearningConfig],
+  );
+
   // Tab 2: Fitness & Health Multi-Source Library state
   const [libSearch, setLibSearch] = useState('');
   const [libSourceFilter, setLibSourceFilter] = useState<WebKnowledgeSourceName | 'all'>('all');
   const [libDomainFilter, setLibDomainFilter] = useState<FitnessHealthDomain | 'all'>('all');
   const [deepStudyDomain, setDeepStudyDomain] = useState<FitnessHealthDomain | 'all'>('all');
-  const [deepStudyCount, setDeepStudyCount] = useState<15 | 30 | 50>(15);
+  const [deepStudyCount, setDeepStudyCount] = useState<number>(bgLearningConfig.customBatchTarget);
+  const [deepStudyCountInput, setDeepStudyCountInput] = useState<string>(
+    String(bgLearningConfig.customBatchTarget),
+  );
+  const [itemsPerCycleInput, setItemsPerCycleInput] = useState<string>(
+    String(bgLearningConfig.itemsPerCycle),
+  );
+  const [dailyMaxItemsInput, setDailyMaxItemsInput] = useState<string>(
+    String(bgLearningConfig.dailyMaxItems),
+  );
   const [isStudying, setIsStudying] = useState(false);
   const [deepProgress, setDeepProgress] = useState<DeepStudyProgress | null>(null);
+  const [sessionProgress, setSessionProgress] = useState<LearningSessionProgress | null>(null);
+  const [lastProgressReceivedMs, setLastProgressReceivedMs] = useState<number>(() => Date.now());
+  const [liveClockMs, setLiveClockMs] = useState<number>(() => Date.now());
   const deepStudyAbortRef = useRef<AbortController | null>(null);
+  const pauseControllerRef = useRef<LearningSessionPauseController | null>(null);
   const [cursorSummary, setCursorSummary] = useState(() =>
     getCrawlCursorsSummary(loadCrawlCursors(webAutoLearnSettings?.crawlCursors)),
   );
@@ -271,13 +305,35 @@ export function LocalBrainCard({
   const importFileRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
+    setDeepStudyCount(bgLearningConfig.customBatchTarget);
+    setDeepStudyCountInput(String(bgLearningConfig.customBatchTarget));
+    setItemsPerCycleInput(String(bgLearningConfig.itemsPerCycle));
+    setDailyMaxItemsInput(String(bgLearningConfig.dailyMaxItems));
+  }, [
+    bgLearningConfig.customBatchTarget,
+    bgLearningConfig.itemsPerCycle,
+    bgLearningConfig.dailyMaxItems,
+  ]);
+
+  useEffect(() => {
     setCursorSummary(getCrawlCursorsSummary(loadCrawlCursors(settings.crawlCursors)));
   }, [settings.crawlCursors]);
+
+  // Smooth 1s live timer while actively running (freezes automatically when paused)
+  useEffect(() => {
+    if (!isStudying || sessionProgress?.status !== 'running') return;
+    setLiveClockMs(Date.now());
+    const id = window.setInterval(() => {
+      setLiveClockMs(Date.now());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isStudying, sessionProgress?.status]);
 
   useEffect(() => {
     return () => {
       deepStudyAbortRef.current?.abort();
       deepStudyAbortRef.current = null;
+      pauseControllerRef.current = null;
     };
   }, []);
 
@@ -466,12 +522,51 @@ export function LocalBrainCard({
     });
   }
 
+  async function handleSaveBatchTarget(nextTarget: number) {
+    const clean = sanitizeBatchTarget(nextTarget, deepStudyCount);
+    setDeepStudyCount(clean);
+    setDeepStudyCountInput(String(clean));
+    if (clean !== bgLearningConfig.customBatchTarget) {
+      await onSaveWebAutoLearnSettings({
+        ...settings,
+        backgroundLearningConfig: {
+          ...bgLearningConfig,
+          customBatchTarget: clean,
+        },
+      });
+    }
+  }
+
+  async function handleSaveQuietBgLimits(partial: {
+    itemsPerCycle?: number;
+    dailyMaxItems?: number;
+  }) {
+    const nextConfig = {
+      ...bgLearningConfig,
+      ...(partial.itemsPerCycle !== undefined
+        ? { itemsPerCycle: sanitizeBatchTarget(partial.itemsPerCycle, bgLearningConfig.itemsPerCycle) }
+        : {}),
+      ...(partial.dailyMaxItems !== undefined
+        ? { dailyMaxItems: sanitizeBatchTarget(partial.dailyMaxItems, bgLearningConfig.dailyMaxItems) }
+        : {}),
+    };
+    setItemsPerCycleInput(String(nextConfig.itemsPerCycle));
+    setDailyMaxItemsInput(String(nextConfig.dailyMaxItems));
+    await onSaveWebAutoLearnSettings({
+      ...settings,
+      backgroundLearningConfig: nextConfig,
+    });
+  }
+
   async function handleDailyAutonomousStudy() {
     if (isStudying) return;
     const controller = new AbortController();
+    const pauseCtrl = new LearningSessionPauseController();
     deepStudyAbortRef.current = controller;
+    pauseControllerRef.current = pauseCtrl;
     setIsStudying(true);
     setDeepProgress(null);
+    setSessionProgress(null);
     setStatusMessage(
       'Търсене за Фитнес & Здраве в активните източници (Научни бази, YouTube, Reddit, Stack Exchange • Безплатно (0 API))...',
     );
@@ -485,6 +580,11 @@ export function LocalBrainCard({
         limits: siteLimitsConfig,
         databaseJsonBytes: measureJsonBytes(effectiveDbForSize),
         cursors: activeCursors,
+        pauseController: pauseCtrl,
+        onSessionProgress: (prog) => {
+          setSessionProgress(prog);
+          setLastProgressReceivedMs(Date.now());
+        },
         signal: controller.signal,
       });
       await onRefreshWebKnowledge();
@@ -507,27 +607,58 @@ export function LocalBrainCard({
       );
     } finally {
       deepStudyAbortRef.current = null;
+      pauseControllerRef.current = null;
+      setSessionProgress(null);
       setIsStudying(false);
     }
   }
 
   async function handleDeepStudySession() {
     if (isStudying) return;
+    const resolvedTarget = sanitizeBatchTarget(deepStudyCountInput, deepStudyCount);
+    setDeepStudyCount(resolvedTarget);
+    setDeepStudyCountInput(String(resolvedTarget));
+
     const controller = new AbortController();
+    const pauseCtrl = new LearningSessionPauseController();
     deepStudyAbortRef.current = controller;
+    pauseControllerRef.current = pauseCtrl;
     setIsStudying(true);
     setStatusMessage(null);
+    const nowMs = Date.now();
+    setLastProgressReceivedMs(nowMs);
+    setLiveClockMs(nowMs);
+    setSessionProgress({
+      status: 'running',
+      targetCount: resolvedTarget,
+      addedCount: 0,
+      duplicateCount: 0,
+      failedCount: 0,
+      startedAtMs: nowMs,
+      activeElapsedMs: 0,
+      emaMsPerAddedItem: null,
+      etaRemainingMs: null,
+      estimatedFinishTimestampMs: null,
+      itemsPerMinute: 0,
+      currentSourceLabel: 'Подготовка на безплатните източници…',
+    });
+
     try {
       const activeCursors = loadCrawlCursors(settings.crawlCursors);
       const res = await runMultiSourceStudySession({
         domain: deepStudyDomain,
-        targetCount: deepStudyCount,
+        targetCount: resolvedTarget,
         sources: enabledSources,
         customTopics: settings.customTopics,
         limits: siteLimitsConfig,
         databaseJsonBytes: measureJsonBytes(effectiveDbForSize),
         cursors: activeCursors,
+        pauseController: pauseCtrl,
         onProgress: (prog) => setDeepProgress(prog),
+        onSessionProgress: (prog) => {
+          setSessionProgress(prog);
+          setLastProgressReceivedMs(Date.now());
+        },
         signal: controller.signal,
       });
       await onRefreshWebKnowledge();
@@ -536,12 +667,16 @@ export function LocalBrainCard({
       await onSaveWebAutoLearnSettings({
         ...settings,
         lastAutoSyncDate: new Date().toISOString().slice(0, 10),
+        backgroundLearningConfig: {
+          ...bgLearningConfig,
+          customBatchTarget: resolvedTarget,
+        },
         ...(Object.keys(updatedCursors).length > 0 ? { crawlCursors: updatedCursors } : {}),
       });
       setStatusMessage(
         formatStudySessionReport({
           ...res,
-          sessionLabel: 'Интензивната сесия',
+          sessionLabel: `Интензивната сесия (+${resolvedTarget})`,
         }),
       );
     } catch {
@@ -550,12 +685,25 @@ export function LocalBrainCard({
       );
     } finally {
       deepStudyAbortRef.current = null;
+      pauseControllerRef.current = null;
       setDeepProgress(null);
+      setSessionProgress(null);
       setIsStudying(false);
     }
   }
 
+  function handleTogglePauseDeepStudySession() {
+    const ctrl = pauseControllerRef.current;
+    if (!ctrl) return;
+    if (ctrl.isPaused()) {
+      ctrl.resume();
+    } else {
+      ctrl.pause();
+    }
+  }
+
   function handleStopDeepStudySession() {
+    pauseControllerRef.current?.resume();
     deepStudyAbortRef.current?.abort();
   }
 
@@ -1234,14 +1382,14 @@ export function LocalBrainCard({
                 <div
                   className="inline-flex items-center rounded-xl border border-white/10 bg-slate-900 p-0.5"
                   role="group"
-                  aria-label="Обем на учебната сесия"
+                  aria-label="Бърз избор на брой теми"
                 >
-                  {([15, 30, 50] as const).map((cnt) => (
+                  {BATCH_TARGET_PRESETS.map((cnt) => (
                     <button
                       key={cnt}
                       type="button"
                       disabled={isStudying}
-                      onClick={() => setDeepStudyCount(cnt)}
+                      onClick={() => void handleSaveBatchTarget(cnt)}
                       className={`rounded-lg px-2 py-1.5 text-[11px] font-semibold transition ${
                         deepStudyCount === cnt
                           ? 'bg-emerald-500/25 text-emerald-100'
@@ -1253,6 +1401,30 @@ export function LocalBrainCard({
                   ))}
                 </div>
 
+                <label className="inline-flex items-center gap-1.5 rounded-xl border border-white/15 bg-slate-900 px-2.5 py-1 text-[11px] text-slate-300">
+                  <span className="text-slate-400">Брой:</span>
+                  <input
+                    type="number"
+                    data-testid="brain-batch-target-input"
+                    min={MIN_BATCH_TARGET}
+                    max={MAX_BATCH_TARGET}
+                    step={1}
+                    disabled={isStudying}
+                    value={deepStudyCountInput}
+                    onChange={(e) => {
+                      const raw = e.target.value;
+                      setDeepStudyCountInput(raw);
+                      const parsed = Number(raw);
+                      if (Number.isFinite(parsed) && parsed >= MIN_BATCH_TARGET) {
+                        setDeepStudyCount(Math.min(MAX_BATCH_TARGET, Math.floor(parsed)));
+                      }
+                    }}
+                    onBlur={() => void handleSaveBatchTarget(Number(deepStudyCountInput))}
+                    aria-label="Ръчен брой нови записи за учебната сесия"
+                    className="w-16 bg-transparent font-mono text-xs font-semibold tabular-nums text-white outline-none disabled:opacity-50"
+                  />
+                </label>
+
                 <button
                   type="button"
                   data-testid="brain-intensive-study-btn"
@@ -1260,25 +1432,13 @@ export function LocalBrainCard({
                   onClick={() => void handleDeepStudySession()}
                   className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-400/45 bg-emerald-500/20 px-3.5 py-2 text-xs font-semibold text-emerald-100 transition hover:bg-emerald-500/30 disabled:opacity-50"
                 >
-                  {isStudying && deepProgress ? (
+                  {isStudying && (sessionProgress || deepProgress) ? (
                     <Loader2 className="h-3.5 w-3.5 animate-spin" />
                   ) : (
                     <Zap className="h-3.5 w-3.5" />
                   )}
                   <span>Интензивна учебна сесия (+{deepStudyCount})</span>
                 </button>
-
-                {isStudying && (
-                  <button
-                    type="button"
-                    data-testid="brain-stop-study-btn"
-                    onClick={handleStopDeepStudySession}
-                    className="inline-flex items-center gap-1 rounded-xl border border-rose-400/45 bg-rose-500/20 px-3 py-2 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30"
-                  >
-                    <Square className="h-3 w-3 fill-current" />
-                    <span>Спри</span>
-                  </button>
-                )}
               </div>
             </div>
 
@@ -1335,37 +1495,175 @@ export function LocalBrainCard({
             </div>
           </div>
 
-          {/* Live progress bar during Intensive Study Session */}
-          {isStudying && deepProgress && (
-            <div
-              data-testid="brain-intensive-progress"
-              className="rounded-2xl border border-emerald-400/30 bg-emerald-500/10 p-3"
-            >
-              <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-100">
-                <span className="font-semibold">
-                  Учебна сесия: стъпка {deepProgress.completedSteps}/{deepProgress.totalSteps} · +{deepProgress.addedSoFar} нови ({deepProgress.duplicatesSoFar ?? 0} вече научени • {deepProgress.failedSoFar ?? 0} таймаута)
-                </span>
-                <span className="text-[11px] text-emerald-200/85">
-                  {EXPERT_DOMAIN_META[deepProgress.currentDomain].shortLabel}
-                  {deepProgress.currentPage ? ` · стр. ${deepProgress.currentPage}` : ''}
-                </span>
-              </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-slate-900">
+          {/* Live ETA, Speed, Progress & Pause/Resume/Stop Panel during active study session */}
+          {isStudying && sessionProgress && (() => {
+            const isPaused = sessionProgress.status === 'paused';
+            const displayElapsedMs = isPaused
+              ? sessionProgress.activeElapsedMs
+              : sessionProgress.activeElapsedMs + Math.max(0, liveClockMs - lastProgressReceivedMs);
+            const pct = Math.min(
+              100,
+              Math.round((sessionProgress.addedCount / Math.max(1, sessionProgress.targetCount)) * 100),
+            );
+            const etaText = isPaused
+              ? 'На пауза'
+              : formatDurationCompactBg(sessionProgress.etaRemainingMs);
+            const finishHm = isPaused
+              ? null
+              : formatEstimatedClockHm(sessionProgress.estimatedFinishTimestampMs);
+            const speedText =
+              sessionProgress.itemsPerMinute > 0
+                ? `${sessionProgress.itemsPerMinute.toFixed(1)} нови/мин`
+                : 'Измерване…';
+
+            return (
+              <div
+                data-testid="brain-live-session-panel"
+                className={`rounded-2xl border p-3.5 space-y-3 transition-colors ${
+                  isPaused
+                    ? 'border-amber-400/40 bg-amber-500/10'
+                    : 'border-emerald-400/35 bg-emerald-500/10'
+                }`}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex flex-wrap items-center gap-2 text-xs">
+                    <span
+                      data-testid="brain-session-status-badge"
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-2 py-0.5 font-semibold ${
+                        isPaused
+                          ? 'bg-amber-500/20 text-amber-200'
+                          : 'bg-emerald-500/20 text-emerald-100'
+                      }`}
+                    >
+                      <span
+                        className={`h-2 w-2 rounded-full ${
+                          isPaused ? 'bg-amber-300' : 'animate-pulse bg-emerald-300'
+                        }`}
+                      />
+                      <span>{isPaused ? 'На пауза' : 'Активно учене'}</span>
+                    </span>
+                    <span className="font-mono font-semibold tabular-nums text-white">
+                      {sessionProgress.addedCount} / {sessionProgress.targetCount} нови ({pct}%)
+                    </span>
+                    {deepProgress?.currentDomain && (
+                      <span className="text-[11px] text-slate-300">
+                        · {EXPERT_DOMAIN_META[deepProgress.currentDomain].shortLabel}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      data-testid="brain-pause-resume-btn"
+                      onClick={handleTogglePauseDeepStudySession}
+                      className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1.5 text-xs font-semibold transition ${
+                        isPaused
+                          ? 'border-emerald-400/45 bg-emerald-500/25 text-emerald-100 hover:bg-emerald-500/35'
+                          : 'border-amber-400/45 bg-amber-500/20 text-amber-100 hover:bg-amber-500/30'
+                      }`}
+                    >
+                      {isPaused ? (
+                        <>
+                          <Play className="h-3 w-3 fill-current" />
+                          <span>Продължи</span>
+                        </>
+                      ) : (
+                        <>
+                          <Pause className="h-3 w-3" />
+                          <span>Пауза</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="brain-stop-study-btn"
+                      onClick={handleStopDeepStudySession}
+                      className="inline-flex items-center gap-1 rounded-xl border border-rose-400/45 bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-100 transition hover:bg-rose-500/30"
+                    >
+                      <Square className="h-3 w-3 fill-current" />
+                      <span>Спри веднага</span>
+                    </button>
+                  </div>
+                </div>
+
+                {/* Progress Bar */}
+                <div className="h-2.5 w-full overflow-hidden rounded-full bg-slate-950/90">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      isPaused ? 'bg-amber-400' : 'bg-emerald-400'
+                    }`}
+                    style={{ width: `${Math.max(4, pct)}%` }}
+                  />
+                </div>
+
+                {/* Live ETA & Telemetry Grid */}
+                <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  <div className="rounded-xl border border-white/10 bg-slate-950/60 px-2.5 py-2">
+                    <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                      <Clock className="h-3 w-3" />
+                      <span>Оставащо (ETA)</span>
+                    </div>
+                    <div
+                      data-testid="brain-eta-value"
+                      className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-white"
+                    >
+                      {etaText}
+                    </div>
+                    {finishHm && (
+                      <div className="font-mono text-[10px] text-emerald-200/80">
+                        Край ~{finishHm}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="rounded-xl border border-white/10 bg-slate-950/60 px-2.5 py-2">
+                    <div className="flex items-center gap-1 text-[10px] text-slate-400">
+                      <Gauge className="h-3 w-3" />
+                      <span>Скорост</span>
+                    </div>
+                    <div
+                      data-testid="brain-speed-value"
+                      className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-sky-200"
+                    >
+                      {speedText}
+                    </div>
+                    <div className="text-[10px] text-slate-400">Безплатно (0 API)</div>
+                  </div>
+
+                  <div className="rounded-xl border border-white/10 bg-slate-950/60 px-2.5 py-2">
+                    <div className="text-[10px] text-slate-400">Активно време</div>
+                    <div
+                      data-testid="brain-elapsed-value"
+                      className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-white"
+                    >
+                      {formatElapsedClock(displayElapsedMs)}
+                    </div>
+                    <div className="text-[10px] text-slate-400">
+                      {isPaused ? 'Таймерът е спрян' : 'Без време на пауза'}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-white/10 bg-slate-950/60 px-2.5 py-2">
+                    <div className="text-[10px] text-slate-400">Резултат</div>
+                    <div className="mt-0.5 font-mono text-xs font-semibold tabular-nums text-emerald-200">
+                      +{sessionProgress.addedCount} нови
+                    </div>
+                    <div className="font-mono text-[10px] tabular-nums text-slate-400">
+                      {sessionProgress.duplicateCount} дубл. · {sessionProgress.failedCount} гр.
+                    </div>
+                  </div>
+                </div>
+
                 <div
-                  className="h-full rounded-full bg-emerald-400 transition-all duration-300"
-                  style={{
-                    width: `${Math.max(
-                      8,
-                      Math.round((deepProgress.completedSteps / Math.max(1, deepProgress.totalSteps)) * 100),
-                    )}%`,
-                  }}
-                />
+                  data-testid="brain-current-source-label"
+                  className="truncate text-[11px] text-slate-200/90"
+                >
+                  Текущ източник: {sessionProgress.currentSourceLabel}
+                </div>
               </div>
-              <div className="mt-1 truncate text-[11px] text-emerald-200/80">
-                Текуща тема: {deepProgress.currentTopic}
-              </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Multi-Source Selector (Strictly Fitness & Health, 0 Ollama) */}
           <div
@@ -1495,24 +1793,74 @@ export function LocalBrainCard({
 
           {/* Automation Toggles */}
           <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-            <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-white/10 bg-slate-950/60 p-3 text-xs">
-              <input
-                type="checkbox"
-                checked={settings.enabled}
-                onChange={(e) =>
-                  void onSaveWebAutoLearnSettings({ ...settings, enabled: e.target.checked })
-                }
-                className="mt-0.5 h-4 w-4 accent-emerald-500"
-              />
-              <div>
-                <div className="font-semibold text-slate-100">
-                  Автоматично тихо учене на всеки {settings.backgroundIntervalHours ?? 2} ч.
+            <div
+              className={`rounded-2xl border border-white/10 bg-slate-950/60 p-3 text-xs space-y-2 ${
+                backgroundWebLearningEnabled ? '' : 'opacity-60'
+              }`}
+            >
+              <label
+                className={`flex items-start gap-2.5 ${
+                  backgroundWebLearningEnabled ? 'cursor-pointer' : 'cursor-not-allowed'
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={backgroundWebLearningEnabled && settings.enabled}
+                  disabled={!backgroundWebLearningEnabled}
+                  onChange={(e) =>
+                    void onSaveWebAutoLearnSettings({ ...settings, enabled: e.target.checked })
+                  }
+                  className="mt-0.5 h-4 w-4 accent-emerald-500"
+                />
+                <div>
+                  <div className="font-semibold text-slate-100">
+                    Автоматично тихо учене на всеки {settings.backgroundIntervalHours ?? 2} ч.
+                  </div>
+                  <div className="text-[11px] text-slate-400">
+                    {backgroundWebLearningEnabled
+                      ? `Сваля по ${bgLearningConfig.itemsPerCycle} записа на цикъл (макс. ${bgLearningConfig.dailyMaxItems}/ден · Безплатно 0 API).`
+                      : 'Спряно от Контролния център за модули (фоновото уеб учене е изключено).'}
+                  </div>
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  Докато табът е отворен, сваля по 2 нови научни резюмета (0 Gemini API).
-                </div>
+              </label>
+
+              <div className="flex flex-wrap items-center gap-2 pl-6">
+                <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-[11px] text-slate-300">
+                  <span className="text-slate-400">На цикъл:</span>
+                  <input
+                    type="number"
+                    data-testid="quiet-items-per-cycle-input"
+                    min={MIN_BATCH_TARGET}
+                    max={MAX_BATCH_TARGET}
+                    step={1}
+                    disabled={!backgroundWebLearningEnabled}
+                    value={itemsPerCycleInput}
+                    onChange={(e) => setItemsPerCycleInput(e.target.value)}
+                    onBlur={() =>
+                      void handleSaveQuietBgLimits({ itemsPerCycle: Number(itemsPerCycleInput) })
+                    }
+                    className="w-14 bg-transparent font-mono text-xs font-semibold tabular-nums text-white outline-none"
+                  />
+                </label>
+                <label className="inline-flex items-center gap-1 rounded-lg border border-white/10 bg-slate-900 px-2 py-1 text-[11px] text-slate-300">
+                  <span className="text-slate-400">Дневен макс:</span>
+                  <input
+                    type="number"
+                    data-testid="quiet-daily-max-input"
+                    min={MIN_BATCH_TARGET}
+                    max={MAX_BATCH_TARGET}
+                    step={1}
+                    disabled={!backgroundWebLearningEnabled}
+                    value={dailyMaxItemsInput}
+                    onChange={(e) => setDailyMaxItemsInput(e.target.value)}
+                    onBlur={() =>
+                      void handleSaveQuietBgLimits({ dailyMaxItems: Number(dailyMaxItemsInput) })
+                    }
+                    className="w-16 bg-transparent font-mono text-xs font-semibold tabular-nums text-white outline-none"
+                  />
+                </label>
               </div>
-            </label>
+            </div>
 
             <label className="flex cursor-pointer items-start gap-2.5 rounded-2xl border border-white/10 bg-slate-950/60 p-3 text-xs">
               <input

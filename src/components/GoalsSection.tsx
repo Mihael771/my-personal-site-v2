@@ -24,20 +24,28 @@ import {
 import {
   computeMuscleAndHealthReport,
   evaluateGoalWithMuscleEngine,
+  type MuscleAndHealthReport,
 } from '../utils/muscleAndHealthEngine';
 
 interface GoalsSectionProps {
   state: DiaryState;
   todayKey: string;
   onUpdateGoal: (slotIndex: 1 | 2 | 3, nextGoal: FitnessGoal) => void;
+  reportOverride?: MuscleAndHealthReport;
 }
 
-export function GoalsSection({ state, todayKey, onUpdateGoal }: GoalsSectionProps) {
+export function GoalsSection({
+  state,
+  todayKey,
+  onUpdateGoal,
+  reportOverride,
+}: GoalsSectionProps) {
   const [editingSlot, setEditingSlot] = useState<number | null>(null);
   const [draftGoal, setDraftGoal] = useState<FitnessGoal | null>(null);
 
   const muscleAndHealthReport = useMemo(
     () =>
+      reportOverride ??
       computeMuscleAndHealthReport({
         dailyLogs: state.dailyLogs ?? [],
         hevyWorkouts: state.hevyWorkouts ?? [],
@@ -47,8 +55,13 @@ export function GoalsSection({ state, todayKey, onUpdateGoal }: GoalsSectionProp
         dailyStepsGoal: state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL,
         trainingGoal: state.userSettings?.goal ?? 'hypertrophy',
         customExerciseMappings: state.customExerciseMappings,
+        illnessEpisodes: state.illnessEpisodes,
+        intradayHealthCheckins: state.intradayHealthCheckins,
+        legacyLogs: state.logs,
+        muscleGrowthSettings: state.muscleGrowthSettings,
       }),
     [
+      reportOverride,
       state.dailyLogs,
       state.hevyWorkouts,
       state.habitItems,
@@ -57,6 +70,10 @@ export function GoalsSection({ state, todayKey, onUpdateGoal }: GoalsSectionProp
       state.dailyStepsGoal,
       state.userSettings?.goal,
       state.customExerciseMappings,
+      state.illnessEpisodes,
+      state.intradayHealthCheckins,
+      state.logs,
+      state.muscleGrowthSettings,
     ],
   );
 

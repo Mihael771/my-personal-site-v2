@@ -22,6 +22,7 @@ import { SleepRecoveryAdvicePanel } from './components/SleepRecoveryAdvicePanel'
 import { WeeklyScorecardBanner } from './components/WeeklyScorecardBanner';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { FeatureLegendSidebar } from './components/FeatureLegendSidebar';
+import { ModuleControlCenterModal } from './components/ModuleControlCenterModal';
 import { OfflineStatusBanner } from './components/PWAInstallButton';
 import {
   LEGEND_MODULES,
@@ -101,6 +102,7 @@ import type {
   MaleHealthDatePrepPlan,
   MuscleAllocationConfig,
   MuscleGainMode,
+  MuscleGrowthSettings,
   MuscleId,
   NutritionGoal,
   PersonalWinEntry,
@@ -111,12 +113,22 @@ import type {
   ResourceControlSettings,
   SavedCoachProtocol,
   SiteLimitsConfig,
+  SiteUiModeConfig,
   SupplementCycleConfig,
   ThemeAccent,
   TrainingGoalPhase,
   UiAdaptationState,
   UserProfile,
+  WebKnowledgeItem,
 } from './types/fitness';
+import {
+  buildSelectiveStateCleanupPatch,
+  executeSelectiveWebKnowledgeCleanup,
+  isPageEnabled,
+  resolveFeatureToggles,
+  sanitizeSiteUiMode,
+  type SelectiveCleanupTargetId,
+} from './utils/moduleToggleManager';
 import { sanitizeAiModelSelection } from './utils/aiModelRegistry';
 import { sanitizeApiQuotaState, saveLocalApiQuotaState } from './utils/quotaTracker';
 import { sanitizeIllnessEpisodes } from './utils/vitalsTriageEngine';
@@ -169,10 +181,15 @@ import {
   roundGrams,
   sanitizeBodyMeasurements,
   sanitizeManualMuscleGramsMap,
+  sanitizeMuscleGrowthSettings,
   sanitizeMusclePercentMap,
   shiftDateKey,
   type HuaweiSleepImportEntry,
 } from './utils/fitnessMath';
+import {
+  computeMuscleAndHealthReport,
+  resolveMuscleGrowthSettings,
+} from './utils/muscleAndHealthEngine';
 
 export default function App() {
   const todayKey = useMemo(() => getLocalDateKey(), []);
@@ -201,9 +218,15 @@ export default function App() {
 
   const activePage: AppPage = activeLocation.page;
 
+  const featureToggles = useMemo(
+    () => resolveFeatureToggles(state.siteUiMode),
+    [state.siteUiMode],
+  );
+
   const [weeklyBannerDismissed, setWeeklyBannerDismissed] = useState(false);
   const showWeeklyBanner = useMemo(
     () =>
+      featureToggles.moduleWeeklyScorecard &&
       !weeklyBannerDismissed &&
       !(
         activeLocation.page === 'analysis' &&
@@ -211,7 +234,12 @@ export default function App() {
       ) &&
       activeLocation.page !== 'weekly' &&
       isWeeklyReviewBannerDay(todayKey),
-    [weeklyBannerDismissed, activeLocation, todayKey],
+    [
+      featureToggles.moduleWeeklyScorecard,
+      weeklyBannerDismissed,
+      activeLocation,
+      todayKey,
+    ],
   );
 
   const [hevyAutoSyncNotice, setHevyAutoSyncNotice] = useState<{
@@ -222,6 +250,7 @@ export default function App() {
   const [actualStartupLoadMs, setActualStartupLoadMs] = useState<number | null>(null);
 
   const [cloudSyncModalOpen, setCloudSyncModalOpen] = useState(false);
+  const [moduleControlCenterOpen, setModuleControlCenterOpen] = useState(false);
   const [cloudSyncStatus, setCloudSyncStatus] = useState<CloudSyncStatus>(() => {
     const cfg = loadGistConfig();
     if (!cfg.token || !cfg.gistId) return 'unconfigured';
@@ -864,6 +893,12 @@ export default function App() {
     mod: LegendModuleItem,
     meta?: { viaSearch: boolean },
   ) {
+    if (mod.id === 'module-control-center') {
+      setModuleControlCenterOpen(true);
+      setLegendMobileOpen(false);
+      return;
+    }
+
     trackModuleUsage(mod.id, { viaSearch: meta?.viaSearch, force: true });
 
     moduleFocusSeqRef.current += 1;
@@ -952,20 +987,87 @@ export default function App() {
     [state.muscleAllocationMode, state.muscleAllocationScope, state.muscleAllocations],
   );
 
+  const activeTrainingGoal: TrainingGoalPhase =
+    state.userSettings?.goal ?? DEFAULT_TRAINING_GOAL;
+
+  const muscleGrowthSettingsResolved = useMemo(
+    () => resolveMuscleGrowthSettings(state.muscleGrowthSettings, state.logs),
+    [state.muscleGrowthSettings, state.logs],
+  );
+
+  const muscleAndHealthReport = useMemo(
+    () =>
+      computeMuscleAndHealthReport({
+        dailyLogs: state.dailyLogs ?? [],
+        hevyWorkouts: state.hevyWorkouts ?? [],
+        habitItems: state.habitItems ?? DEFAULT_HABIT_ITEMS,
+        profile: state.profile,
+        todayKey,
+        dailyStepsGoal: state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL,
+        trainingGoal: activeTrainingGoal,
+        customExerciseMappings: state.customExerciseMappings,
+        illnessEpisodes: state.illnessEpisodes,
+        intradayHealthCheckins: state.intradayHealthCheckins,
+        legacyLogs: state.logs,
+        muscleGrowthSettings: state.muscleGrowthSettings,
+      }),
+    [
+      state.dailyLogs,
+      state.hevyWorkouts,
+      state.habitItems,
+      state.profile,
+      todayKey,
+      state.dailyStepsGoal,
+      activeTrainingGoal,
+      state.customExerciseMappings,
+      state.illnessEpisodes,
+      state.intradayHealthCheckins,
+      state.logs,
+      state.muscleGrowthSettings,
+    ],
+  );
+
+  const activeBioDailyMap = useMemo(
+    () =>
+      muscleGrowthSettingsResolved.calculationMode === 'bio_realistic'
+        ? muscleAndHealthReport.bioDailyMap
+        : undefined,
+    [muscleGrowthSettingsResolved.calculationMode, muscleAndHealthReport.bioDailyMap],
+  );
+
   const availablePastDates = useMemo(() => {
-    return Object.keys(state.logs)
-      .filter((d) => {
-        if (d >= todayKey) return false;
-        const entry = state.logs[d];
-        return (
-          entry.muscles.length > 0 ||
-          Boolean(entry.trained) ||
-          (entry.muscleGainMode === 'manual' && (entry.manualGainGrams ?? 0) > 0) ||
-          Boolean(state.accrueOnRestDays && state.dailyMuscleGainGrams)
-        );
-      })
-      .sort();
-  }, [state.logs, todayKey, state.accrueOnRestDays, state.dailyMuscleGainGrams]);
+    const dates = new Set<string>();
+    for (const d of Object.keys(state.logs)) {
+      if (d >= todayKey) continue;
+      const entry = state.logs[d];
+      if (
+        entry.muscles.length > 0 ||
+        Boolean(entry.trained) ||
+        (entry.muscleGainMode === 'manual' && (entry.manualGainGrams ?? 0) > 0) ||
+        Boolean(state.accrueOnRestDays && state.dailyMuscleGainGrams)
+      ) {
+        dates.add(d);
+      }
+    }
+    if (activeBioDailyMap) {
+      for (const [d, bio] of Object.entries(activeBioDailyMap)) {
+        if (
+          d < todayKey &&
+          (bio.dailyMuscleChangeGrams !== 0 ||
+            (bio.trainedMusclesFromHevy?.length ?? 0) > 0)
+        ) {
+          dates.add(d);
+        }
+      }
+    }
+    return Array.from(dates).sort();
+  }, [
+    state.logs,
+    todayKey,
+    state.accrueOnRestDays,
+    state.dailyMuscleGainGrams,
+    activeBioDailyMap,
+  ]);
 
   const todayStats = useMemo(
     () =>
@@ -975,6 +1077,7 @@ export default function App() {
         state.dailyMuscleGainGrams,
         state.accrueOnRestDays,
         allocationConfig,
+        activeBioDailyMap,
       ),
     [
       state.logs,
@@ -982,6 +1085,7 @@ export default function App() {
       state.dailyMuscleGainGrams,
       state.accrueOnRestDays,
       allocationConfig,
+      activeBioDailyMap,
     ],
   );
 
@@ -993,6 +1097,7 @@ export default function App() {
         state.dailyMuscleGainGrams,
         state.accrueOnRestDays,
         allocationConfig,
+        activeBioDailyMap,
       ),
     [
       state.logs,
@@ -1000,16 +1105,23 @@ export default function App() {
       state.dailyMuscleGainGrams,
       state.accrueOnRestDays,
       allocationConfig,
+      activeBioDailyMap,
     ],
   );
 
   const todayEntry = state.logs[todayKey];
-  const loggedDaysCount = useMemo(() => Object.keys(state.logs).length, [state.logs]);
+  const loggedDaysCount = useMemo(() => {
+    const keys = new Set(Object.keys(state.logs));
+    if (activeBioDailyMap) {
+      for (const d of Object.keys(activeBioDailyMap)) {
+        keys.add(d);
+      }
+    }
+    return keys.size;
+  }, [state.logs, activeBioDailyMap]);
   const todayTrained = Boolean(
     todayEntry && (todayEntry.trained || todayEntry.muscles.length > 0),
   );
-  const activeTrainingGoal: TrainingGoalPhase =
-    state.userSettings?.goal ?? DEFAULT_TRAINING_GOAL;
   const latestBodyWeightKg = useMemo(
     () => getLatestDailyWeight(state.dailyLogs ?? [], state.profile.weightKg),
     [state.dailyLogs, state.profile.weightKg],
@@ -1020,6 +1132,27 @@ export default function App() {
     stateRef.current = nextState;
     setState(nextState);
     enqueuePersist(nextState);
+  }
+
+  function handleUpdateMuscleGrowthSettings(patch: Partial<MuscleGrowthSettings>) {
+    commitState((prev) => {
+      const merged: MuscleGrowthSettings = {
+        ...(prev.muscleGrowthSettings ?? {}),
+        ...patch,
+      };
+      if ('baseMuscleMassKg' in patch && patch.baseMuscleMassKg === undefined) {
+        delete merged.baseMuscleMassKg;
+      }
+      const cleaned = sanitizeMuscleGrowthSettings(merged);
+      const nextState: DiaryState = {
+        ...prev,
+        ...(cleaned ? { muscleGrowthSettings: cleaned } : {}),
+      };
+      if (!cleaned) {
+        delete nextState.muscleGrowthSettings;
+      }
+      return nextState;
+    });
   }
 
   function handleThemeChange(accent: ThemeAccent) {
@@ -2236,6 +2369,50 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSaveSiteUiMode(nextMode: SiteUiModeConfig) {
+    const cleaned = sanitizeSiteUiMode(nextMode);
+    const prevState = stateRef.current;
+    const nextState: DiaryState = {
+      ...prevState,
+      siteUiMode: cleaned,
+    };
+    const nextResolved = resolveFeatureToggles(cleaned);
+    if (!nextResolved.aiBackgroundWebLearning) {
+      resourceGuard.stopAllBackgroundNow();
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSelectiveKnowledgeCleanup(
+    targets: SelectiveCleanupTargetId[],
+    webKnowledgeSnapshot: WebKnowledgeItem[],
+  ) {
+    const { deletedCount } = await executeSelectiveWebKnowledgeCleanup(
+      webKnowledgeSnapshot,
+      targets,
+    );
+    const {
+      nextState,
+      removedRulesCount,
+      removedProtocolsCount,
+      resetTelemetry,
+      resetCursors,
+      stateChanged,
+    } = buildSelectiveStateCleanupPatch(stateRef.current, targets);
+
+    if (stateChanged) {
+      await persistFullStateWithRollback(nextState);
+    }
+
+    return {
+      deletedWebCount: deletedCount,
+      removedRulesCount,
+      removedProtocolsCount,
+      resetTelemetry,
+      resetCursors,
+    };
+  }
+
   function handleResetAll() {
     const fresh = createInitialDiaryState();
     commitState(() => fresh);
@@ -2282,6 +2459,8 @@ export default function App() {
       ?.emergencyResetActive,
   );
 
+  const activePageEnabled = isPageEnabled(activePage, featureToggles);
+
   return (
     <div id="top" className="flex min-h-screen flex-col bg-[#080B11] text-slate-100">
       <HeaderBar
@@ -2295,6 +2474,8 @@ export default function App() {
         onOpenLegend={() => setLegendMobileOpen(true)}
         emergencyResetActive={todayEmergencyResetActive}
         onToggleEmergencyReset={() => void handleToggleTodayEmergencyReset()}
+        featureToggles={featureToggles}
+        onOpenModuleControlCenter={() => setModuleControlCenterOpen(true)}
       />
 
       <OfflineStatusBanner />
@@ -2378,23 +2559,64 @@ export default function App() {
           onSearchFilterStart={() => startNavigationStopwatch(true)}
           forcedActiveModuleId={activeLegendModuleId}
           uiAdaptation={uiAdaptation}
+          featureToggles={featureToggles}
+          onOpenModuleControlCenter={() => setModuleControlCenterOpen(true)}
         />
 
         <main
           ref={mainContentRef}
           className="min-w-0 flex-1 [&>section:first-child]:border-t-0"
         >
-          {todayEmergencyResetActive && activePage !== 'checkin' && (
-            <div className="mx-auto max-w-[1280px] px-4 pt-4 sm:px-6">
-              <AntiSpiralResetBanner
-                todayKey={todayKey}
-                active
-                onToggle={handleToggleTodayEmergencyReset}
-              />
-            </div>
+          {featureToggles.moduleAntiSpiral &&
+            todayEmergencyResetActive &&
+            activePage !== 'checkin' && (
+              <div className="mx-auto max-w-[1280px] px-4 pt-4 sm:px-6">
+                <AntiSpiralResetBanner
+                  todayKey={todayKey}
+                  active
+                  onToggle={handleToggleTodayEmergencyReset}
+                />
+              </div>
+            )}
+
+          {!activePageEnabled && (
+            <section
+              data-testid="hidden-module-placeholder"
+              className="mx-auto max-w-[780px] px-4 py-12 sm:px-6"
+            >
+              <div className="rounded-2xl border border-white/10 bg-[#0F141F] p-7 text-center">
+                <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-xl border border-sky-400/30 bg-sky-500/10 text-sky-300 text-lg">
+                  🎛️
+                </div>
+                <h2 className="mt-3 text-lg font-bold text-white">
+                  Този модул е временно скрит от Контролния център
+                </h2>
+                <p className="mt-2 text-sm text-slate-300">
+                  Всички твои фитнес, здравни и Vitals данни са 100% запазени и
+                  непокътнати в базата данни. Можеш да включиш този модул отново
+                  по всяко време.
+                </p>
+                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                  <button
+                    type="button"
+                    onClick={() => navigateToLocation({ page: 'checkin' })}
+                    className="inline-flex h-10 items-center rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90"
+                  >
+                    Върни към Дневен запис
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModuleControlCenterOpen(true)}
+                    className="inline-flex h-10 items-center rounded-lg border border-sky-400/35 bg-sky-500/15 px-4 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/25"
+                  >
+                    Отвори Контролен център за модули
+                  </button>
+                </div>
+              </div>
+            </section>
           )}
 
-          {activePage === 'overview' && (
+          {activePageEnabled && activePage === 'overview' && (
             <div data-module-id="body-overview-3d">
               <ProfileSleepToolbar
                 todayKey={todayKey}
@@ -2427,6 +2649,9 @@ export default function App() {
                 allocationConfig={allocationConfig}
                 onApplyBackfill={handleApplyBulkBackfill}
                 onJumpToAllocation={() => navigateToPage('muscles', 'muscle-allocation')}
+                muscleGrowthReport={muscleAndHealthReport}
+                muscleGrowthSettings={state.muscleGrowthSettings}
+                onUpdateMuscleGrowthSettings={handleUpdateMuscleGrowthSettings}
               />
 
               <BodyComparisonStage
@@ -2444,7 +2669,7 @@ export default function App() {
             </div>
           )}
 
-          {activePage === 'muscles' && (
+          {activePageEnabled && activePage === 'muscles' && (
             <div data-module-id="muscles-growth">
               <MuscleGroupCards
                 todayStats={todayStats}
@@ -2456,6 +2681,9 @@ export default function App() {
                 onAllocationChange={handleAllocationChange}
                 onTodayPerMuscleManualChange={handleTodayPerMuscleManualChange}
                 onClearTodayPerMuscleManual={handleClearTodayPerMuscleManual}
+                muscleGrowthReport={muscleAndHealthReport}
+                muscleGrowthSettings={state.muscleGrowthSettings}
+                onUpdateMuscleGrowthSettings={handleUpdateMuscleGrowthSettings}
               />
 
               <MuscleGrowthChart
@@ -2464,16 +2692,19 @@ export default function App() {
                 dailyBaseGainGrams={state.dailyMuscleGainGrams}
                 accrueOnRestDays={Boolean(state.accrueOnRestDays)}
                 allocationConfig={allocationConfig}
+                bioDailyMap={activeBioDailyMap}
+                baseMuscleMassKg={muscleGrowthSettingsResolved.baseMuscleMassKg}
               />
             </div>
           )}
 
-          {activePage === 'goals' && (
+          {activePageEnabled && activePage === 'goals' && (
             <div data-module-id="goals-tracker">
               <GoalsSection
                 state={state}
                 todayKey={todayKey}
                 onUpdateGoal={handleUpdateGoal}
+                reportOverride={muscleAndHealthReport}
               />
 
               <section className="mx-auto max-w-[1280px] px-4 py-4 sm:px-6">
@@ -2502,13 +2733,14 @@ export default function App() {
             </div>
           )}
 
-          {activePage === 'calendar' && (
+          {activePageEnabled && activePage === 'calendar' && (
             <PastDayCalendarPanel
               logs={state.logs}
               todayKey={todayKey}
               defaultDailyBaseGainGrams={state.dailyMuscleGainGrams}
               accrueOnRestDays={Boolean(state.accrueOnRestDays)}
               allocationConfig={allocationConfig}
+              bioDailyMap={activeBioDailyMap}
               selectedDateOverride={calendarTargetDate}
               onSelectedDateOverrideConsumed={() => setCalendarTargetDate(null)}
               onSaveDayLog={handleSaveDayLog}
@@ -2520,7 +2752,7 @@ export default function App() {
             />
           )}
 
-          {activePage === 'history' && (
+          {activePageEnabled && activePage === 'history' && (
             <>
               <div data-module-id="system-database-history">
                 <DatabaseHistoryTable
@@ -2528,6 +2760,7 @@ export default function App() {
                   dailyBaseGainGrams={state.dailyMuscleGainGrams}
                   accrueOnRestDays={Boolean(state.accrueOnRestDays)}
                   allocationConfig={allocationConfig}
+                  bioDailyMap={activeBioDailyMap}
                   onToggleTrained={handleToggleDateTrained}
                   onSelectDateForEdit={(dateKey) => {
                     setCalendarTargetDate(dateKey);
@@ -2549,7 +2782,7 @@ export default function App() {
             </>
           )}
 
-          {activePage === 'hevy' && (
+          {activePageEnabled && activePage === 'hevy' && (
             <HevyWorkoutsPage
               workouts={state.hevyWorkouts ?? []}
               bodyWeightKg={latestBodyWeightKg}
@@ -2565,7 +2798,7 @@ export default function App() {
             />
           )}
 
-          {activePage === 'checkin' && (
+          {activePageEnabled && activePage === 'checkin' && (
             <DailyCheckInPage
               dailyLogs={state.dailyLogs ?? []}
               habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
@@ -2615,10 +2848,11 @@ export default function App() {
               emergencyResetActive={todayEmergencyResetActive}
               onToggleEmergencyReset={handleToggleTodayEmergencyReset}
               uiAdaptation={uiAdaptation}
+              featureToggles={featureToggles}
             />
           )}
 
-          {activePage === 'coach' && (
+          {activePageEnabled && activePage === 'coach' && (
             <IntelligentCoachPage
               activeSubTab={activeLocation.coachSubTab ?? 'readiness'}
               onSelectSubTab={(subTab) =>
@@ -2642,7 +2876,7 @@ export default function App() {
             />
           )}
 
-          {activePage === 'analysis' && (
+          {activePageEnabled && activePage === 'analysis' && (
             <AnalysisPreparationPage
               activeSubTab={activeLocation.analysisSubTab ?? 'strength-boxing'}
               onSelectSubTab={(subTab) =>
@@ -2679,14 +2913,20 @@ export default function App() {
               onNavigateLocation={(loc) => navigateToLocation(loc)}
               onNavigate={(page) => navigateToPage(page)}
               illnessEpisodes={state.illnessEpisodes ?? []}
+              intradayHealthCheckins={state.intradayHealthCheckins ?? []}
+              legacyLogs={state.logs}
+              muscleGrowthSettings={state.muscleGrowthSettings}
+              onUpdateMuscleGrowthSettings={handleUpdateMuscleGrowthSettings}
+              muscleAndHealthReport={muscleAndHealthReport}
               onUpdateIllnessEpisodes={handleUpdateIllnessEpisodes}
               onOpenVitalsTriage={() => handleJumpToLegendModuleId('vitals-illness-triage')}
               moduleFocusRequest={moduleFocusRequest}
               uiAdaptation={uiAdaptation}
+              featureToggles={featureToggles}
             />
           )}
 
-          {activePage === 'male-health' && (
+          {activePageEnabled && activePage === 'male-health' && (
             <MaleHealthTabPage
               dailyLogs={state.dailyLogs ?? []}
               hevyWorkouts={state.hevyWorkouts ?? []}
@@ -2711,7 +2951,7 @@ export default function App() {
             />
           )}
 
-          {activePage === 'live-coach' && (
+          {activePageEnabled && activePage === 'live-coach' && (
             <LiveCoachPage
               dailyLogs={state.dailyLogs ?? []}
               hevyWorkouts={state.hevyWorkouts ?? []}
@@ -2769,6 +3009,8 @@ export default function App() {
               moduleFocusRequest={moduleFocusRequest}
               pendingPrompt={pendingCoachPrompt}
               onConsumePendingPrompt={() => setPendingCoachPrompt(null)}
+              featureToggles={featureToggles}
+              onOpenModuleControlCenter={() => setModuleControlCenterOpen(true)}
             />
           )}
         </main>
@@ -2788,6 +3030,15 @@ export default function App() {
         syncMessage={cloudSyncMessage}
         onSyncStatusChange={handleSyncStatusUpdate}
         onApplySyncedState={handleApplyCloudSyncedState}
+      />
+
+      <ModuleControlCenterModal
+        open={moduleControlCenterOpen}
+        onClose={() => setModuleControlCenterOpen(false)}
+        diaryState={state}
+        siteUiMode={state.siteUiMode}
+        onSaveSiteUiMode={handleSaveSiteUiMode}
+        onSelectiveKnowledgeCleanup={handleSelectiveKnowledgeCleanup}
       />
     </div>
   );

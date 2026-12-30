@@ -63,6 +63,8 @@ interface VitalsIllnessTriageCardProps {
   onSaveIllnessEpisode: (episode: IllnessEpisode) => Promise<void>;
   onAddIntradayCheckin?: (entry: IntradayHealthCheckin) => Promise<void>;
   onOpenVitalsMonitor?: () => void;
+  geminiApiEnabled?: boolean;
+  geminiBridgeEnabled?: boolean;
 }
 
 type TriageStep = 'input' | 'questions' | 'result';
@@ -109,7 +111,10 @@ export function VitalsIllnessTriageCard({
   onSaveIllnessEpisode,
   onAddIntradayCheckin,
   onOpenVitalsMonitor,
+  geminiApiEnabled = true,
+  geminiBridgeEnabled = true,
 }: VitalsIllnessTriageCardProps) {
+  const effectiveGeminiApiKey = geminiApiEnabled ? (geminiApiKey ?? '') : '';
   const latestSnapshot = useMemo(
     () => extractLatestVitalsSnapshot(dailyLogs, todayKey),
     [dailyLogs, todayKey],
@@ -250,7 +255,7 @@ export function VitalsIllnessTriageCard({
         selectedSymptoms,
         freeNote,
         {
-          apiKey: geminiApiKey,
+          apiKey: effectiveGeminiApiKey,
           modelSelection: aiModelSelection,
           apiQuotaState,
           intradayHealthCheckins,
@@ -283,7 +288,7 @@ export function VitalsIllnessTriageCard({
         freeNote,
         currentQaAnswers,
         {
-          apiKey: geminiApiKey,
+          apiKey: effectiveGeminiApiKey,
           modelSelection: aiModelSelection,
           apiQuotaState,
           intradayHealthCheckins,
@@ -331,7 +336,7 @@ export function VitalsIllnessTriageCard({
         chatHistory,
         textToSend,
         {
-          apiKey: geminiApiKey,
+          apiKey: effectiveGeminiApiKey,
           modelSelection: aiModelSelection,
           apiQuotaState,
           intradayHealthCheckins,
@@ -551,8 +556,8 @@ export function VitalsIllnessTriageCard({
         </div>
       </div>
 
-      {/* Избор на Gemini AI модел + оставаща квота за Vitals прегледа */}
-      {onSaveAiModelSelection && (
+      {/* Избор на Gemini AI модел + оставаща квота за Vitals прегледа (или 100% локален 0 API режим) */}
+      {geminiApiEnabled && onSaveAiModelSelection ? (
         <div className="mb-5">
           <AiModelSelectorBar
             modelSelection={aiModelSelection}
@@ -563,7 +568,14 @@ export function VitalsIllnessTriageCard({
             onSaveModelSelection={onSaveAiModelSelection}
           />
         </div>
-      )}
+      ) : !geminiApiEnabled ? (
+        <div
+          data-testid="vitals-local-zero-api-banner"
+          className="mb-5 rounded-xl border border-emerald-400/25 bg-emerald-500/10 px-3.5 py-2 text-xs text-emerald-100"
+        >
+          100% Локален режим (0 API) — Gemini API е изключен от Контролния център. Vitals триажът и уточняващите въпроси работят изцяло локално в браузъра.
+        </div>
+      ) : null}
 
       {/* SCREEN 1: Vitals + Initial Symptoms */}
       {step === 'input' && (
@@ -858,9 +870,11 @@ export function VitalsIllnessTriageCard({
           {/* Primary CTA */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <p className="text-xs text-slate-400">
-              {geminiApiKey?.trim()
-                ? 'Свързан с твоя Gemini API ключ (безплатен режим + автоматичен fallback).'
-                : 'Без API ключ: ще използва локалния резервен режим + 1-клик експорт към Gemini Pro (0 API).'}
+              {!geminiApiEnabled
+                ? '100% локален режим (0 API) — анализът и въпросите се изчисляват директно от твоята 14-дневна база без външни заявки.'
+                : effectiveGeminiApiKey.trim()
+                  ? 'Свързан с твоя Gemini API ключ (безплатен режим + автоматичен fallback).'
+                  : 'Без API ключ: ще използва локалния резервен режим.'}
             </p>
             <button
               type="button"
@@ -1372,19 +1386,21 @@ export function VitalsIllnessTriageCard({
               )}
             </div>
 
-            <a
-              href={externalGeminiTargetUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => {
-                void handleCopyExternalGeminiPacket();
-              }}
-              className="inline-flex items-center gap-2 rounded-2xl border border-indigo-400/40 bg-indigo-500/15 px-4 py-2.5 text-xs sm:text-sm font-bold text-indigo-100 hover:bg-indigo-500/25 transition-colors"
-            >
-              <Copy className="h-4 w-4" />
-              ✨ Отвори пълния преглед в Gemini Pro (0 API)
-              <ExternalLink className="h-3.5 w-3.5 opacity-80" />
-            </a>
+            {geminiBridgeEnabled && (
+              <a
+                href={externalGeminiTargetUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={() => {
+                  void handleCopyExternalGeminiPacket();
+                }}
+                className="inline-flex items-center gap-2 rounded-2xl border border-indigo-400/40 bg-indigo-500/15 px-4 py-2.5 text-xs sm:text-sm font-bold text-indigo-100 hover:bg-indigo-500/25 transition-colors"
+              >
+                <Copy className="h-4 w-4" />
+                ✨ Отвори пълния преглед в Gemini Pro (0 API)
+                <ExternalLink className="h-3.5 w-3.5 opacity-80" />
+              </a>
+            )}
           </div>
 
           {bridgeToast && (

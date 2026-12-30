@@ -25,6 +25,34 @@ export interface MuscleAllocationConfig {
   percents?: Partial<Record<MuscleId, number>>;
 }
 
+export type MuscleGrowthCalculationMode = 'bio_realistic' | 'legacy_auto';
+
+export type TrainingExperienceLevel = 'beginner' | 'intermediate' | 'advanced';
+
+export type VitalsAnabolicState =
+  | 'healthy'
+  | 'recovering'
+  | 'illness_mild'
+  | 'illness_severe';
+
+export interface MuscleGrowthSettings {
+  calculationMode?: MuscleGrowthCalculationMode; // по подразбиране 'bio_realistic' (старото автоматично остава достъпно при избор)
+  trainingExperience?: TrainingExperienceLevel; // определя реалистичния таван г/ден (25г / 15г / 8г при идеални условия)
+  baseMuscleMassKg?: number; // начална чиста мускулна маса в кг (опционално; ползва и DayLog.muscleMassKg ако липсва)
+  allowMildCatabolismOnIllness?: boolean; // по подразбиране true — при тежка болест/дълго гладуване може да отчете лек спад (-3 до -10 г/ден)
+}
+
+export interface BioDayMuscleSummary {
+  date: string;
+  dailyMuscleChangeGrams: number;
+  vitalsHealthState: VitalsAnabolicState;
+  vitalsReasonBg?: string;
+  stimulusScore: number;
+  healthIndex: number;
+  shortReasonBg: string;
+  trainedMusclesFromHevy?: MuscleId[];
+}
+
 export interface UserProfile {
   name: string;
   heightCm: number | '';
@@ -744,6 +772,39 @@ export type LearningSourceId = 'science' | 'youtube' | 'reddit' | 'stackexchange
 
 export type FitnessHealthDomain = 'sport' | 'health';
 
+export interface BackgroundLearningConfig {
+  customBatchTarget?: number; // последно въведен брой теми за ръчна сесия (1..10000, без таван от 50)
+  itemsPerCycle?: number; // свободен брой нови записи на 1 фонов цикъл (>= 1)
+  dailyMaxItems?: number; // свободен дневен лимит за тихо фоново учене (>= 1)
+}
+
+export type LearningSessionStatus =
+  | 'idle'
+  | 'running'
+  | 'paused'
+  | 'completed'
+  | 'stopped'
+  | 'error';
+
+export interface LearningSessionProgress {
+  status: LearningSessionStatus;
+  targetCount: number; // зададеният от потребителя брой (напр. 250)
+  addedCount: number; // реално научени нови до момента
+  duplicateCount: number; // пропуснати дубликати
+  failedCount: number; // таймаути / грешки
+  startedAtMs: number;
+  activeElapsedMs: number; // реално време в работа (без времето на пауза)
+  emaMsPerAddedItem: number | null; // изгладено средно време (EMA) за 1 нов запис
+  etaRemainingMs: number | null; // изчислено оставащо време в ms
+  estimatedFinishTimestampMs: number | null; // очакван час на приключване
+  itemsPerMinute: number; // текуща скорост (нови/мин)
+  currentSourceLabel: string; // напр. „OpenAlex (стр. 5) • hypertrophy volume“
+  currentTopic?: string;
+  currentDomain?: FitnessHealthDomain;
+  currentPage?: number;
+  stopReason?: string;
+}
+
 export interface WebAutoLearnSettings {
   enabled: boolean;
   backgroundIntervalHours?: number;
@@ -753,6 +814,7 @@ export interface WebAutoLearnSettings {
   customTopics?: string[];
   enabledLearningSources?: LearningSourceId[];
   crawlCursors?: Record<string, number>;
+  backgroundLearningConfig?: BackgroundLearningConfig;
 }
 
 export type WebKnowledgeSourceName =
@@ -903,6 +965,7 @@ export interface DiaryState {
   muscleAllocationMode?: MuscleAllocationMode; // 'default' (anatomical) or 'custom_percent'
   muscleAllocationScope?: MuscleAllocationScope; // 'trained_only' or 'all_groups'
   muscleAllocations?: Partial<Record<MuscleId, number>>; // custom % per muscle group (0-100)
+  muscleGrowthSettings?: MuscleGrowthSettings; // интелигентен физиологичен модел (по подразбиране bio_realistic)
   logs: Record<string, DayLog>;
   goals: FitnessGoal[];
   hevyWorkouts?: HevyWorkout[];
@@ -925,6 +988,7 @@ export interface DiaryState {
   brainTelemetry?: BrainTelemetry;
   mediaGallery?: MediaGalleryItem[];
   webAutoLearnSettings?: WebAutoLearnSettings;
+  backgroundLearningConfig?: BackgroundLearningConfig;
   brainRetentionSettings?: BrainRetentionSettings;
   uiAdaptation?: UiAdaptationState;
   aiToneMode?: AiToneMode;
@@ -935,6 +999,43 @@ export interface DiaryState {
   intradayHealthCheckins?: IntradayHealthCheckin[];
   aiModelSelection?: AiModelSelection;
   apiQuotaState?: ApiQuotaState;
+  siteUiMode?: SiteUiModeConfig;
+}
+
+export interface FeatureTogglesConfig {
+  // Индивидуални AI и умни функции (потребителят сам избира коя да остане!)
+  aiVitalsTriageAndChat?: boolean;      // 🩺 Vitals AI преглед („Болен или недоспал?“) + дневен чат за лечение
+  aiGeneralFitnessCoach?: boolean;      // 💬 Общ AI Фитнес & Здраве Коуч чат
+  aiSelfLearningBrain?: boolean;        // 🧠 Самообучаващ се мозък, лични правила & Bot IQ
+  aiBackgroundWebLearning?: boolean;    // 🌐 Фоново учене от YouTube, Reddit, StackExchange & научни бази
+  aiGeminiApiEngine?: boolean;          // ☁️ Вграден Gemini API (селектор на модели & брояч на квоти) — ако е false, останалите включени AI функции (напр. Vitals) работят 100% локално с 0 API
+  aiGeminiExportAndBridge?: boolean;    // 📤 Експорт на .md/.json файлове и бутон „Отвори в Gemini Pro (0 API)“
+  aiResourceGuardPanel?: boolean;       // 🛡️ Монитор на RAM & Лимити на файловете
+
+  // Отделни модули на сайта (всички опционални, по подразбиране true; скриването НИКОГА не трие данни)
+  moduleVitals14dMonitor?: boolean;     // 🩺 14-дневен Vitals Монитор & Епизоди на боледуване
+  moduleActivityCharts?: boolean;       // 📊 Графики на дневна активност & енергия (в таб Днес)
+  moduleWeeklyScorecard?: boolean;      // 🏆 Седмична оценка & дисциплина
+  moduleAntiSpiral?: boolean;           // 🛡️ Анти-спирала & Бърз рестарт
+  moduleVisualMediaVault?: boolean;     // 🖼️ Визуална Галерия & Снимки на прогреса
+  moduleUiAdaptation?: boolean;         // 🧭 Адаптивен интерфейс (авто-подреждане)
+  moduleHevyWorkouts?: boolean;         // 🏋️ Hevy Тренировки & Прогрес
+  moduleGoalsAndAdvice?: boolean;       // 🎯 Цели & Интелигентни препоръки
+  moduleBodyAndMuscles?: boolean;       // 🧍 3D Тяло, Сравнение & Мускулен растеж
+  moduleCalendarHistory?: boolean;      // 📅 Календар & История на записите
+}
+
+export type SiteUiModePresetId =
+  | 'full'
+  | 'vitals_local_only'
+  | 'fitness_no_ai'
+  | 'minimal_tracker'
+  | 'custom';
+
+export interface SiteUiModeConfig {
+  preset?: SiteUiModePresetId;
+  featureToggles?: FeatureTogglesConfig;
+  updatedAt?: string;
 }
 
 export interface MuscleDefinition {
@@ -992,6 +1093,9 @@ export interface DateSnapshotStats {
   totalCumulativeGrams: number;
   totalWorkouts: number;
   byMuscle: Record<MuscleId, MuscleCumulativeStats>;
+  calculationMode?: MuscleGrowthCalculationMode;
+  vitalsHealthState?: VitalsAnabolicState;
+  bioReasonBg?: string;
 }
 
 export type SleepAdvicePriority = 'critical' | 'caution' | 'positive' | 'info';

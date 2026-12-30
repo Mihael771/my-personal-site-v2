@@ -67,6 +67,7 @@ interface IntradayHealthTrackerCardProps {
   onSaveAiModelSelection?: (next: AiModelSelection) => Promise<void>;
   onSaveApiQuotaState?: (next: ApiQuotaState) => Promise<void>;
   onHandoffToLiveCoach?: (promptText: string) => void;
+  geminiApiEnabled?: boolean;
 }
 
 interface DaytimeChatMessage {
@@ -148,6 +149,7 @@ export function IntradayHealthTrackerCard({
   onSaveAiModelSelection,
   onSaveApiQuotaState,
   onHandoffToLiveCoach,
+  geminiApiEnabled = true,
 }: IntradayHealthTrackerCardProps) {
   // Quick Check-in Bar state
   const [trend, setTrend] = useState<IntradayHealthTrend>('same');
@@ -162,10 +164,13 @@ export function IntradayHealthTrackerCard({
   const [saveToast, setSaveToast] = useState<string | null>(null);
 
   // Daytime Treatment Chat state
-  const hasApiKey = geminiApiKey.trim().length > 0;
+  const hasApiKey = geminiApiEnabled && geminiApiKey.trim().length > 0;
   const [chatEngine, setChatEngine] = useState<'local' | 'gemini'>(
     hasApiKey ? 'gemini' : 'local',
   );
+  const effectiveChatEngine: 'local' | 'gemini' = geminiApiEnabled
+    ? chatEngine
+    : 'local';
   const [autoLogFromChat, setAutoLogFromChat] = useState(true);
   const [chatInput, setChatInput] = useState('');
   const [chatMessages, setChatMessages] = useState<DaytimeChatMessage[]>([]);
@@ -303,7 +308,7 @@ export function IntradayHealthTrackerCard({
     setChatLoading(true);
 
     try {
-      const useGemini = chatEngine === 'gemini' && hasApiKey;
+      const useGemini = geminiApiEnabled && effectiveChatEngine === 'gemini' && hasApiKey;
       if (!useGemini) {
         const localResult = generateLocalBrowserHealthReply({
           userMessage: text,
@@ -447,7 +452,7 @@ export function IntradayHealthTrackerCard({
               Почасов здравен чекин &amp; Чат за лечение
             </h2>
             <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
-              100% локално + Gemini API
+              {geminiApiEnabled ? '100% локално + Gemini API' : '100% локално (0 API)'}
             </span>
           </div>
           <p className="text-xs text-slate-400">
@@ -911,10 +916,10 @@ export function IntradayHealthTrackerCard({
             <div className="inline-flex rounded-lg border border-white/10 bg-[#0F141F] p-0.5">
               <button
                 type="button"
-                aria-pressed={chatEngine === 'local'}
+                aria-pressed={effectiveChatEngine === 'local'}
                 onClick={() => setChatEngine('local')}
                 className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors ${
-                  chatEngine === 'local'
+                  effectiveChatEngine === 'local'
                     ? 'bg-emerald-500/20 text-emerald-200'
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
@@ -922,30 +927,32 @@ export function IntradayHealthTrackerCard({
                 <Brain className="h-3 w-3" aria-hidden="true" />
                 <span>Локален мозък (0 API)</span>
               </button>
-              <button
-                type="button"
-                aria-pressed={chatEngine === 'gemini'}
-                disabled={!hasApiKey}
-                title={
-                  hasApiKey
-                    ? 'Използвай вградения Gemini API с избрания модел'
-                    : 'Въведи Gemini API ключ в таб „AI Коуч & Система“, за да активираш'
-                }
-                onClick={() => setChatEngine('gemini')}
-                className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
-                  chatEngine === 'gemini'
-                    ? 'bg-sky-500/20 text-sky-200'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <Sparkles className="h-3 w-3" aria-hidden="true" />
-                <span>Вграден Gemini API</span>
-              </button>
+              {geminiApiEnabled && (
+                <button
+                  type="button"
+                  aria-pressed={effectiveChatEngine === 'gemini'}
+                  disabled={!hasApiKey}
+                  title={
+                    hasApiKey
+                      ? 'Използвай вградения Gemini API с избрания модел'
+                      : 'Въведи Gemini API ключ в таб „AI Коуч & Система“, за да активираш'
+                  }
+                  onClick={() => setChatEngine('gemini')}
+                  className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+                    effectiveChatEngine === 'gemini'
+                      ? 'bg-sky-500/20 text-sky-200'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  <Sparkles className="h-3 w-3" aria-hidden="true" />
+                  <span>Вграден Gemini API</span>
+                </button>
+              )}
             </div>
           </div>
 
           {/* Model selector when Gemini API mode is active */}
-          {chatEngine === 'gemini' && hasApiKey && onSaveAiModelSelection && (
+          {geminiApiEnabled && effectiveChatEngine === 'gemini' && hasApiKey && onSaveAiModelSelection && (
             <div className="mt-2.5">
               <AiModelSelectorBar
                 geminiApiKey={geminiApiKey}

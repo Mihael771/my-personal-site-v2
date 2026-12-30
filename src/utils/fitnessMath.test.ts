@@ -800,3 +800,134 @@ test('custom per-muscle percentage allocation and exact per-muscle daily grams w
   }
 });
 
+test('muscleGrowthSettings is backward compatible, persists in database.json, and bioDailyMap drives stats/trend/history while honoring manual overrides', () => {
+  // 1. Old payload without muscleGrowthSettings loads cleanly
+  const oldJson = JSON.stringify({
+    profile: { name: 'Стар профил', heightCm: 180, weightKg: 80 },
+    themeAccent: 'blue',
+    logs: {
+      '2026-11-18': { date: '2026-11-18', sleepHours: 8, muscles: ['chest'] },
+    },
+    goals: createDefaultGoals('2026-11-18'),
+  });
+  const parsedOld = parseDiaryPayload(oldJson);
+  assert.equal(parsedOld.ok, true);
+  if (parsedOld.ok) {
+    assert.equal(parsedOld.state.muscleGrowthSettings, undefined);
+  }
+
+  // 2. Round-trip persistence with muscleGrowthSettings
+  const withSettings = exportDiaryPayload({
+    profile: { name: 'Нов профил', heightCm: 180, weightKg: 80 },
+    themeAccent: 'blue',
+    logs: {},
+    goals: createDefaultGoals('2026-11-18'),
+    muscleGrowthSettings: {
+      calculationMode: 'bio_realistic',
+      trainingExperience: 'advanced',
+      baseMuscleMassKg: 63.4,
+      allowMildCatabolismOnIllness: false,
+    },
+  });
+  const parsedNew = parseDiaryPayload(withSettings);
+  assert.equal(parsedNew.ok, true);
+  if (parsedNew.ok) {
+    assert.equal(parsedNew.state.muscleGrowthSettings?.calculationMode, 'bio_realistic');
+    assert.equal(parsedNew.state.muscleGrowthSettings?.trainingExperience, 'advanced');
+    assert.equal(parsedNew.state.muscleGrowthSettings?.baseMuscleMassKg, 63.4);
+    assert.equal(parsedNew.state.muscleGrowthSettings?.allowMildCatabolismOnIllness, false);
+  }
+
+  // 3. bioDailyMap integration: positive day, negative catabolic day, and manual override precedence
+  const bioMap = {
+    '2026-11-16': {
+      date: '2026-11-16',
+      dailyMuscleChangeGrams: 12.0,
+      trainedMusclesFromHevy: ['chest' as const, 'triceps' as const],
+      vitalsHealthState: 'healthy' as const,
+      stimulusScore: 85,
+      healthIndex: 88,
+      shortReasonBg: 'Силна тренировка + добър сън',
+    },
+    '2026-11-17': {
+      date: '2026-11-17',
+      dailyMuscleChangeGrams: -5.0,
+      trainedMusclesFromHevy: [],
+      vitalsHealthState: 'illness_severe' as const,
+      stimulusScore: 0,
+      healthIndex: 32,
+      shortReasonBg: 'Температура 38.5°C — 0% синтез',
+    },
+    '2026-11-18': {
+      date: '2026-11-18',
+      dailyMuscleChangeGrams: 0,
+      trainedMusclesFromHevy: [],
+      vitalsHealthState: 'healthy' as const,
+      stimulusScore: 0,
+      healthIndex: 80,
+      shortReasonBg: 'Почивка без стимул',
+    },
+  };
+
+  const logsWithManual = {
+    '2026-11-18': {
+      date: '2026-11-18',
+      sleepHours: 8,
+      muscleGainMode: 'manual' as const,
+      manualGainGrams: 9.0,
+      trained: true,
+      muscles: ['back' as const],
+    },
+  };
+
+  const stats17 = computeStatsUpToDate(
+    logsWithManual,
+    '2026-11-17',
+    20,
+    true,
+    undefined,
+    bioMap,
+  );
+  assert.equal(stats17.gainedOnDateTotal, -5);
+  assert.equal(stats17.vitalsHealthState, 'illness_severe');
+  assert.ok(stats17.totalCumulativeGrams >= 0 && stats17.totalCumulativeGrams < 12);
+
+  // Manual override on 2026-11-18 takes priority over bioMap's 0g
+  const stats18 = computeStatsUpToDate(
+    logsWithManual,
+    '2026-11-18',
+    20,
+    true,
+    undefined,
+    bioMap,
+  );
+  assert.equal(stats18.gainedOnDateTotal, 9);
+  assert.equal(stats18.byMuscle.back.gainedOnDate, 9);
+
+  // Chronological rows and 30d trend include dates from bioDailyMap even when absent from logs
+  const historyRows = buildChronologicalHistoryRows(
+    logsWithManual,
+    20,
+    true,
+    undefined,
+    bioMap,
+  );
+  assert.equal(historyRows.length, 3);
+  assert.equal(historyRows[1].dailyGainGrams, -5);
+  assert.equal(historyRows[1].vitalsHealthState, 'illness_severe');
+
+  const trend = computeLast30DaysTrend(
+    logsWithManual,
+    '2026-11-18',
+    5,
+    20,
+    true,
+    undefined,
+    bioMap,
+  );
+  const pt17 = trend.points.find((p) => p.dateKey === '2026-11-17');
+  assert.equal(pt17?.dailyGainGrams, -5);
+  assert.equal(pt17?.vitalsHealthState, 'illness_severe');
+});
+
+

@@ -11,6 +11,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Search,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -28,6 +29,12 @@ import {
   type LegendSortMode,
 } from '../utils/moduleSearchIndex';
 import { getLocationKey, type NavLocation } from '../utils/navigation';
+import {
+  DEFAULT_FEATURE_TOGGLES,
+  countEnabledFeatures,
+  isLegendModuleEnabled,
+  type ResolvedFeatureToggles,
+} from '../utils/moduleToggleManager';
 
 const COLLAPSED_STORAGE_KEY = 'fizioprogres_legend_collapsed_v1';
 const SORT_STORAGE_KEY = 'fizioprogres_legend_sort_v2';
@@ -41,6 +48,8 @@ interface FeatureLegendSidebarProps {
   onSearchFilterStart?: () => void;
   forcedActiveModuleId?: string | null;
   uiAdaptation: UiAdaptationState;
+  featureToggles?: ResolvedFeatureToggles;
+  onOpenModuleControlCenter?: () => void;
 }
 
 function readStoredBoolean(key: string, fallback: boolean): boolean {
@@ -73,6 +82,8 @@ export function FeatureLegendSidebar({
   onSearchFilterStart,
   forcedActiveModuleId = null,
   uiAdaptation,
+  featureToggles = DEFAULT_FEATURE_TOGGLES,
+  onOpenModuleControlCenter,
 }: FeatureLegendSidebarProps) {
   const [collapsed, setCollapsed] = useState<boolean>(() =>
     readStoredBoolean(COLLAPSED_STORAGE_KEY, false),
@@ -284,20 +295,33 @@ export function FeatureLegendSidebar({
   const effectiveSortMode: LegendSortMode =
     sortMode === 'auto' && !uiAdaptation.enabled ? 'importance' : sortMode;
 
+  const enabledLegendModules = useMemo(
+    () =>
+      LEGEND_MODULES.filter((mod) =>
+        isLegendModuleEnabled(mod.id, featureToggles),
+      ),
+    [featureToggles],
+  );
+
+  const featureCounts = useMemo(
+    () => countEnabledFeatures(featureToggles),
+    [featureToggles],
+  );
+
   const groupedModules = useMemo(
     () =>
       filterAndSortLegendModules(
-        LEGEND_MODULES,
+        enabledLegendModules,
         searchQuery,
         effectiveSortMode,
         uiAdaptation,
       ),
-    [searchQuery, effectiveSortMode, uiAdaptation],
+    [enabledLegendModules, searchQuery, effectiveSortMode, uiAdaptation],
   );
 
   const topFiveModules = useMemo(() => {
-    const moduleMap = new Map(LEGEND_MODULES.map((m) => [m.id, m]));
-    const moduleIds = new Set(LEGEND_MODULES.map((m) => m.id));
+    const moduleMap = new Map(enabledLegendModules.map((m) => [m.id, m]));
+    const moduleIds = new Set(enabledLegendModules.map((m) => m.id));
     const ranked = getTopAdaptedModules(uiAdaptation.stats, moduleIds, 5);
     return ranked
       .map((entry) => {
@@ -313,7 +337,7 @@ export function FeatureLegendSidebar({
           stat: UiAdaptationState['stats'][string];
         } => item !== null,
       );
-  }, [uiAdaptation.stats]);
+  }, [enabledLegendModules, uiAdaptation.stats]);
 
   const totalMatches = useMemo(() => {
     let count = 0;
@@ -799,11 +823,34 @@ export function FeatureLegendSidebar({
           )}
         </nav>
 
-        {/* Fixed Quick-Jump Slider Footer */}
+        {/* Fixed Quick-Jump Slider Footer + Modular Control Center link */}
         <div
           data-testid={isMobileDrawer ? 'legend-slider-bar-mobile' : 'legend-slider-bar'}
-          className="shrink-0 border-t border-white/10 bg-[#0B101A]/95 px-2.5 py-2"
+          className="shrink-0 space-y-2 border-t border-white/10 bg-[#0B101A]/95 px-2.5 py-2"
         >
+          {onOpenModuleControlCenter && (
+            <button
+              type="button"
+              data-testid={
+                isMobileDrawer
+                  ? 'legend-open-module-control-mobile'
+                  : 'legend-open-module-control'
+              }
+              onClick={() => {
+                if (isMobileDrawer) onCloseMobile();
+                onOpenModuleControlCenter();
+              }}
+              className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/12 bg-[#131924] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors hover:border-[var(--accent)] hover:text-white tabular-nums"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent-text)]" aria-hidden="true" />
+                <span>Контролен център</span>
+              </span>
+              <span className="font-mono text-[10px] text-slate-400">
+                {featureCounts.enabledTotal}/{featureCounts.total}
+              </span>
+            </button>
+          )}
           <div className="flex items-center gap-1.5">
             <button
               type="button"

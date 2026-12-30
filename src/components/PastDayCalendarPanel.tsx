@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { CalendarDays, Check, ChevronLeft, ChevronRight, Trash2 } from 'lucide-react';
 import type {
+  BioDayMuscleSummary,
   DayLog,
   MuscleAllocationConfig,
   MuscleGainMode,
@@ -18,6 +19,7 @@ import {
   formatBgDate,
   formatBgMonthYear,
   formatGrams,
+  formatSignedGrams,
   getMonthGrid,
   getRecoveryOptionsFromLog,
   getSleepRecoveryInfo,
@@ -34,6 +36,7 @@ interface PastDayCalendarPanelProps {
   defaultDailyBaseGainGrams?: number;
   accrueOnRestDays?: boolean;
   allocationConfig?: MuscleAllocationConfig;
+  bioDailyMap?: Record<string, BioDayMuscleSummary>;
   selectedDateOverride?: string | null;
   onSelectedDateOverrideConsumed?: () => void;
   onSaveDayLog: (log: DayLog, fillEmptyToToday?: boolean) => void;
@@ -49,6 +52,7 @@ export function PastDayCalendarPanel({
   defaultDailyBaseGainGrams,
   accrueOnRestDays,
   allocationConfig,
+  bioDailyMap,
   selectedDateOverride,
   onSelectedDateOverrideConsumed,
   onSaveDayLog,
@@ -287,6 +291,7 @@ export function PastDayCalendarPanel({
     defaultDailyBaseGainGrams,
     accrueOnRestDays,
     allocationConfig,
+    bioDailyMap?.[selectedDate],
   );
   const draftRecovery = draftBreakdown.recovery;
   const draftGain = draftBreakdown.totalGrams;
@@ -670,10 +675,12 @@ export function PastDayCalendarPanel({
               </span>
               <span
                 className={`font-mono tabular-nums ${
-                  draftRecovery.isFatigued ? 'text-rose-300' : 'text-slate-400'
+                  draftGain < 0 || draftRecovery.isFatigued
+                    ? 'text-rose-300'
+                    : 'text-slate-400'
                 }`}
               >
-                Възстановяване: {draftRecovery.percentage}% · +{formatGrams(draftGain)} г
+                Възстановяване: {draftRecovery.percentage}% · {formatSignedGrams(draftGain)} г
               </span>
             </div>
 
