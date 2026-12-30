@@ -8,6 +8,7 @@ import {
   Settings2,
   ShieldAlert,
   Utensils,
+  Watch,
 } from 'lucide-react';
 import type {
   MuscleGrowthCalculationMode,
@@ -93,10 +94,17 @@ export function MuscleGrowthModelBar({
       ? totalCumulativeGrams
       : report.cumulativeMuscleChangeGrams;
 
+  const hasManualBase =
+    typeof settings?.baseMuscleMassKg === 'number' &&
+    Number.isFinite(settings.baseMuscleMassKg);
+  const biaComparison = report.biaAnchorComparison ?? null;
+
   const estimatedCurrentKg =
-    resolved.baseMuscleMassKg !== null
-      ? Math.round((resolved.baseMuscleMassKg + effectiveCumulativeGrams / 1000) * 100) / 100
-      : report.estimatedCurrentMuscleMassKg;
+    !hasManualBase && biaComparison
+      ? biaComparison.bioProjectedCurrentMuscleKg
+      : resolved.baseMuscleMassKg !== null
+        ? Math.round((resolved.baseMuscleMassKg + effectiveCumulativeGrams / 1000) * 100) / 100
+        : report.estimatedCurrentMuscleMassKg;
 
   function handleModeChange(mode: MuscleGrowthCalculationMode) {
     onUpdateSettings?.({ calculationMode: mode });
@@ -310,7 +318,8 @@ export function MuscleGrowthModelBar({
               </span>
               {estimatedCurrentKg !== null && (
                 <span className="font-mono text-xs tabular-nums text-slate-300">
-                  · {estimatedCurrentKg.toFixed(2)} кг чиста маса
+                  · {estimatedCurrentKg.toFixed(2)} кг{' '}
+                  {!hasManualBase && biaComparison ? 'скелетен мускул (BIA)' : 'чиста маса'}
                 </span>
               )}
             </div>
@@ -423,6 +432,38 @@ export function MuscleGrowthModelBar({
                   ? `${formatGrams(pt.proteinGrams)} г протеин`
                   : 'Няма лог за хранене'}
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Био-модел vs. Реален BIA от часовника */}
+      {isBioMode && biaComparison && (
+        <div
+          data-testid="muscle-bar-bia-comparison"
+          className="mt-3 flex flex-col gap-1.5 rounded-xl border border-cyan-500/25 bg-[#121B29] px-3.5 py-2.5 text-xs sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2 min-w-0">
+            <Watch
+              className="mt-0.5 h-4 w-4 text-cyan-400 shrink-0"
+              aria-hidden="true"
+            />
+            <div className="min-w-0 leading-relaxed">
+              <div className="font-semibold text-white">
+                Био-модел vs. Реален BIA от часовника
+              </div>
+              <div className="text-slate-200">{biaComparison.summaryBg}</div>
+              <div className="mt-0.5 text-[11px] text-slate-400">
+                {biaComparison.validationNoteBg}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-baseline gap-2 pl-6 sm:pl-3 shrink-0">
+            <span className="font-mono text-sm font-bold tabular-nums text-cyan-300">
+              {biaComparison.bioProjectedCurrentMuscleKg.toFixed(2)} кг
+            </span>
+            <span className="text-[11px] text-slate-400">
+              (BIA {biaComparison.latestBiaMuscleKg.toFixed(1)} кг)
+            </span>
           </div>
         </div>
       )}

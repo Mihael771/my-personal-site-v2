@@ -249,7 +249,7 @@ export const TOGGLEABLE_FEATURES_CATALOG: ToggleableFeatureMeta[] = [
       'Страниците „Сравнение“ и „Мускули“ за визуализация на възстановяване и прогрес по мускулни групи.',
     impactWhenOff:
       'Скрива „Сравнение“ и „Мускули“ от менюто. Измерванията и логовете остават непокътнати.',
-    legendModuleIds: ['body-3d-compare', 'muscle-growth-lab'],
+    legendModuleIds: ['body-3d-compare', 'muscle-growth-lab', 'bia-body-composition'],
   },
   {
     key: 'moduleCalendarHistory',
@@ -564,6 +564,7 @@ const LEGEND_MODULE_TOGGLE_MAP: Record<string, FeatureToggleKey> = {
   'coach-habit-tracks': 'moduleGoalsAndAdvice',
   'body-overview-3d': 'moduleBodyAndMuscles',
   'muscles-growth': 'moduleBodyAndMuscles',
+  'bia-body-composition': 'moduleBodyAndMuscles',
   'system-database-history': 'moduleCalendarHistory',
 };
 

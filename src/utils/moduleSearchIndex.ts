@@ -438,6 +438,32 @@ export const LEGEND_MODULES: LegendModuleItem[] = [
     ],
     location: { page: 'muscles' },
   },
+  {
+    id: 'bia-body-composition',
+    title: '⌚ BIA Телесен състав (Часовник)',
+    subtitle: 'Скелетен мускул, подкожни мазнини %, телесна вода, BMR и 14д тренд',
+    groupId: 'training-body',
+    importance: 16,
+    isTopPriority: true,
+    keywords: [
+      'bia',
+      'телесен състав',
+      'скелетен мускул',
+      'мускулна маса',
+      'мазнини',
+      'подкожни мазнини',
+      'телесна вода',
+      'bmr',
+      'часовник',
+      'рекомпозиция',
+      '14-дневен тренд',
+      'воден шум',
+      'body composition',
+      'skeletal muscle',
+      'body fat',
+    ],
+    location: { page: 'muscles' },
+  },
 
   // =========================================================================
   // 3. ЛЮБОВ & СЕКСОЛОГИЯ (приоритет: Висок)

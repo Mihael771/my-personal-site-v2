@@ -59,11 +59,23 @@ export interface UserProfile {
   weightKg: number | '';
 }
 
+export type BiaMeasurementCondition =
+  | 'Сутрин на гладно'
+  | 'През деня'
+  | 'След тренировка';
+
 export interface BodyMeasurements {
   weightKg?: number;
   muscleMassKg?: number;
+  skeletalMuscleKg?: number;
+  skeletalMusclePercent?: number;
   bodyFatPercent?: number;
   bodyFatKg?: number;
+  fatMassKg?: number;
+  bodyWaterKg?: number;
+  bodyWaterPercent?: number;
+  bmrKcal?: number;
+  biaMeasuredAt?: string;
 }
 
 export interface DayLog extends BodyMeasurements {
@@ -300,6 +312,17 @@ export interface DailyBiometricLog {
   bloodPressureDia?: number; // диастолично кръвно налягане (mmHg, напр. 80)
   skinTempDeviationC?: number; // отклонение на кожна температура от часовника (°C, напр. +0.5)
   vitalFeelingNote?: string; // кратка бележка за физическото усещане/симптоми
+  // BIA телесен състав от часовник (преизползва съществуващите ключове + опционални разширения)
+  muscleMassKg?: number; // съществуващ ключ за скелетен мускул (кг)
+  skeletalMuscleKg?: number; // опционален алиас за скелетен мускул (кг)
+  skeletalMusclePercent?: number; // скелетен мускул (%)
+  bodyFatPercent?: number; // процент подкожни мазнини (%)
+  bodyFatKg?: number; // съществуващ ключ за мастна маса (кг)
+  fatMassKg?: number; // опционален алиас за мастна маса (кг)
+  bodyWaterKg?: number; // телесна вода (кг)
+  bodyWaterPercent?: number; // телесна вода (%)
+  bmrKcal?: number; // базов метаболизъм BMR от BIA сензора (kcal)
+  biaMeasuredAt?: string; // условия на измерване ('Сутрин на гладно' | 'През деня' | 'След тренировка')
   watchSyncedAt?: string; // ISO timestamp when synced from Huawei Watch / Intervals.icu
   updatedAt?: string;
 }

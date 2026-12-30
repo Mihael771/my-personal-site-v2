@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AnalysisPreparationPage } from './components/AnalysisPreparationPage';
 import { AntiSpiralResetBanner } from './components/AntiSpiralResetBanner';
+import { BiaBodyCompositionPanel } from './components/BiaBodyCompositionPanel';
 import { BodyComparisonStage } from './components/BodyComparisonStage';
 import { DailyCheckInPage } from './components/DailyCheckInPage';
 import { DatabaseHistoryTable } from './components/DatabaseHistoryTable';
@@ -63,6 +64,12 @@ import {
   sanitizeMaleHealthDatePrepPlan,
   upsertDailyBiometricLog,
 } from './utils/dailyLogs';
+import {
+  applyBiaDraftToDailyLog,
+  clearBiaFieldsFromDailyLog,
+  clearBiaFieldsFromLegacyLog,
+  type BiaMeasurementDraftInput,
+} from './utils/biaAnalytics';
 import {
   getLocationHash,
   getLocationKey,
@@ -1733,6 +1740,55 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSaveBiaMeasurement(draft: BiaMeasurementDraftInput) {
+    const prevState = stateRef.current;
+    const existingDaily = (prevState.dailyLogs ?? []).find(
+      (d) => d.date === draft.date,
+    );
+    const updatedDaily = applyBiaDraftToDailyLog(existingDaily, draft);
+    const nextDailyLogs = upsertDailyBiometricLog(
+      prevState.dailyLogs ?? [],
+      updatedDaily,
+    );
+
+    // If this date also had legacy BIA values in state.logs, clean them so dailyLogs is the single clean source of truth
+    const existingLegacy = prevState.logs[draft.date];
+    const nextLogs = existingLegacy
+      ? {
+          ...prevState.logs,
+          [draft.date]: clearBiaFieldsFromLegacyLog(existingLegacy),
+        }
+      : prevState.logs;
+
+    const nextState: DiaryState = {
+      ...prevState,
+      dailyLogs: nextDailyLogs,
+      logs: nextLogs,
+    };
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleDeleteBiaMeasurement(dateKey: string) {
+    const prevState = stateRef.current;
+    const nextDailyLogs = (prevState.dailyLogs ?? []).map((entry) =>
+      entry.date === dateKey ? clearBiaFieldsFromDailyLog(entry) : entry,
+    );
+    const existingLegacy = prevState.logs[dateKey];
+    const nextLogs = existingLegacy
+      ? {
+          ...prevState.logs,
+          [dateKey]: clearBiaFieldsFromLegacyLog(existingLegacy),
+        }
+      : prevState.logs;
+
+    const nextState: DiaryState = {
+      ...prevState,
+      dailyLogs: nextDailyLogs,
+      logs: nextLogs,
+    };
+    await persistFullStateWithRollback(nextState);
+  }
+
   async function handleSaveDatePrepPlan(plan: MaleHealthDatePrepPlan) {
     const prevState = stateRef.current;
     const cleaned = sanitizeMaleHealthDatePrepPlan(plan);
@@ -2699,6 +2755,22 @@ export default function App() {
                 onUpdateMuscleGrowthSettings={handleUpdateMuscleGrowthSettings}
               />
 
+              <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
+                <BiaBodyCompositionPanel
+                  dailyLogs={state.dailyLogs ?? []}
+                  legacyLogs={state.logs}
+                  todayKey={todayKey}
+                  profileWeightKg={
+                    typeof state.profile.weightKg === 'number'
+                      ? state.profile.weightKg
+                      : undefined
+                  }
+                  muscleReport={muscleAndHealthReport}
+                  onSaveBiaMeasurement={handleSaveBiaMeasurement}
+                  onDeleteBiaMeasurement={handleDeleteBiaMeasurement}
+                />
+              </div>
+
               <MuscleGrowthChart
                 logs={state.logs}
                 todayKey={todayKey}
@@ -2863,6 +2935,7 @@ export default function App() {
               }
               onSaveIllnessEpisode={handleSaveIllnessEpisode}
               onOpenVitalsMonitor={() => handleJumpToLegendModuleId('extended-vitals-monitor')}
+              onOpenBiaPanel={() => handleJumpToLegendModuleId('bia-body-composition')}
               emergencyResetActive={todayEmergencyResetActive}
               onToggleEmergencyReset={handleToggleTodayEmergencyReset}
               uiAdaptation={uiAdaptation}

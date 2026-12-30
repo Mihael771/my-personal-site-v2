@@ -49,6 +49,12 @@ import {
 import { classifyHabitPolarity } from './habitBodyImpact';
 import { calculateEpley1RM } from './hevyProgress';
 import { isBoxingWorkout } from './relativeStrengthAndBiorhythm';
+import {
+  computeBiaTrends,
+  extractBiaHistory,
+  type BiaHistoryRecord,
+  type BiaTrendsReport,
+} from './biaAnalytics';
 
 export const MIN_DAILY_MUSCLE_GRAMS = -15;
 export const MAX_DAILY_MUSCLE_GRAMS = 25;
@@ -76,6 +82,7 @@ export interface ResolvedMuscleGrowthSettings {
 export function resolveMuscleGrowthSettings(
   settings?: MuscleGrowthSettings,
   legacyLogs?: Record<string, DayLog>,
+  dailyLogs?: DailyBiometricLog[],
 ): ResolvedMuscleGrowthSettings {
   const calculationMode: MuscleGrowthCalculationMode =
     settings?.calculationMode === 'legacy_auto' ? 'legacy_auto' : 'bio_realistic';
@@ -96,20 +103,15 @@ export function resolveMuscleGrowthSettings(
       ? Math.round(settings.baseMuscleMassKg * 100) / 100
       : null;
 
-  if (baseMuscleMassKg === null && legacyLogs) {
-    const datedWithMass = Object.values(legacyLogs)
-      .filter(
-        (l) =>
-          l &&
-          isValidDateKey(l.date) &&
-          typeof l.muscleMassKg === 'number' &&
-          Number.isFinite(l.muscleMassKg) &&
-          l.muscleMassKg >= 5 &&
-          l.muscleMassKg <= 200,
-      )
-      .sort((a, b) => a.date.localeCompare(b.date));
-    if (datedWithMass.length > 0) {
-      baseMuscleMassKg = Math.round((datedWithMass[0].muscleMassKg as number) * 100) / 100;
+  if (baseMuscleMassKg === null) {
+    const biaWithMuscle = extractBiaHistory({
+      dailyLogs,
+      logs: legacyLogs,
+    }).filter((r) => r.skeletalMuscleKg !== undefined);
+
+    if (biaWithMuscle.length > 0) {
+      baseMuscleMassKg =
+        Math.round((biaWithMuscle[0].skeletalMuscleKg as number) * 100) / 100;
     }
   }
 
@@ -215,6 +217,31 @@ export interface DailyMuscleAndHealthPoint {
   estimatedMuscleMassKg: number | null;
 }
 
+export type BiaModelAlignmentStatus =
+  | 'single_anchor'
+  | 'confirmed'
+  | 'water_noise_high'
+  | 'water_noise_low'
+  | 'diverging';
+
+export interface BiaAnchorComparison {
+  anchorSource: 'latest_bia';
+  latestBiaDate: string;
+  latestBiaMuscleKg: number;
+  latestBiaBodyFatPct: number | null;
+  daysSinceLatestBia: number;
+  bioModelDeltaSinceLatestBiaGrams: number;
+  bioProjectedCurrentMuscleKg: number;
+  totalBiaMuscleMeasurements: number;
+  previousBiaDate: string | null;
+  previousBiaMuscleKg: number | null;
+  biaObservedDeltaGrams: number | null;
+  bioModelDeltaBetweenBiaGrams: number | null;
+  alignmentStatus: BiaModelAlignmentStatus;
+  summaryBg: string;
+  validationNoteBg: string;
+}
+
 export interface MuscleAndHealthReport {
   anchorDate: string;
   todayKey: string;
@@ -243,6 +270,8 @@ export interface MuscleAndHealthReport {
   vitalsHealthState: VitalsAnabolicState;
   vitalsReasonBg?: string;
   bioDailyMap: Record<string, BioDayMuscleSummary>;
+  biaAnchorComparison?: BiaAnchorComparison | null;
+  biaTrends?: BiaTrendsReport;
 }
 
 function clamp(value: number, min: number, max: number): number {
@@ -1484,6 +1513,115 @@ function buildFactorsAndExplanation(params: {
   };
 }
 
+function buildBiaAnchorComparison(params: {
+  biaHistory: BiaHistoryRecord[];
+  allDailyPoints: DailyMuscleAndHealthPoint[];
+  anchorDate: string;
+  todayKey: string;
+}): BiaAnchorComparison | null {
+  const { biaHistory, allDailyPoints, anchorDate, todayKey } = params;
+  const biaWithMuscle = biaHistory.filter(
+    (r) => typeof r.skeletalMuscleKg === 'number' && Number.isFinite(r.skeletalMuscleKg),
+  );
+  if (biaWithMuscle.length === 0) return null;
+
+  const latestBia = biaWithMuscle[biaWithMuscle.length - 1];
+  const latestBiaMuscleKg = round2(latestBia.skeletalMuscleKg as number);
+  const daysSinceLatestBia = Math.max(0, diffCalendarDays(latestBia.date, todayKey));
+
+  const bioModelDeltaSinceLatestBiaGrams = round1(
+    allDailyPoints
+      .filter((p) => p.date > latestBia.date && p.date <= anchorDate)
+      .reduce((sum, p) => sum + p.dailyMuscleChangeGrams, 0),
+  );
+
+  const bioProjectedCurrentMuscleKg = round2(
+    latestBiaMuscleKg + bioModelDeltaSinceLatestBiaGrams / 1000,
+  );
+
+  const deltaSign = bioModelDeltaSinceLatestBiaGrams >= 0 ? '+' : '';
+  const daysPhrase =
+    daysSinceLatestBia === 0
+      ? 'днес'
+      : daysSinceLatestBia === 1
+        ? 'преди 1 ден'
+        : `преди ${daysSinceLatestBia} дни`;
+
+  const summaryBg = `Последен BIA (${daysPhrase}): ${latestBiaMuscleKg.toFixed(1)} кг → Био-реалистичен прираст оттогава: ${deltaSign}${formatGrams(bioModelDeltaSinceLatestBiaGrams)} г (${bioProjectedCurrentMuscleKg.toFixed(2)} кг)`;
+
+  if (biaWithMuscle.length < 2) {
+    return {
+      anchorSource: 'latest_bia',
+      latestBiaDate: latestBia.date,
+      latestBiaMuscleKg,
+      latestBiaBodyFatPct: latestBia.bodyFatPercent ?? null,
+      daysSinceLatestBia,
+      bioModelDeltaSinceLatestBiaGrams,
+      bioProjectedCurrentMuscleKg,
+      totalBiaMuscleMeasurements: biaWithMuscle.length,
+      previousBiaDate: null,
+      previousBiaMuscleKg: null,
+      biaObservedDeltaGrams: null,
+      bioModelDeltaBetweenBiaGrams: null,
+      alignmentStatus: 'single_anchor',
+      summaryBg,
+      validationNoteBg:
+        'Използва се реалното BIA измерване като котва. Запиши ново BIA измерване след 7–14 дни, за да сравниш тренда на часовника с модела.',
+    };
+  }
+
+  const prevBia = biaWithMuscle[biaWithMuscle.length - 2];
+  const previousBiaMuscleKg = round2(prevBia.skeletalMuscleKg as number);
+  const biaObservedDeltaGrams = Math.round(
+    (latestBiaMuscleKg - previousBiaMuscleKg) * 1000,
+  );
+  const bioModelDeltaBetweenBiaGrams = round1(
+    allDailyPoints
+      .filter((p) => p.date > prevBia.date && p.date <= latestBia.date)
+      .reduce((sum, p) => sum + p.dailyMuscleChangeGrams, 0),
+  );
+  const spanDays = Math.max(1, diffCalendarDays(prevBia.date, latestBia.date));
+  const diffGrams = biaObservedDeltaGrams - bioModelDeltaBetweenBiaGrams;
+
+  let alignmentStatus: BiaModelAlignmentStatus = 'confirmed';
+  let validationNoteBg: string;
+
+  const obsSign = biaObservedDeltaGrams >= 0 ? '+' : '';
+  const modSign = bioModelDeltaBetweenBiaGrams >= 0 ? '+' : '';
+
+  if (Math.abs(diffGrams) <= 350) {
+    alignmentStatus = 'confirmed';
+    validationNoteBg = `Трендът на часовника потвърждава био-модела (${spanDays} дн.): BIA ${obsSign}${formatGrams(biaObservedDeltaGrams)} г vs. Био-модел ${modSign}${formatGrams(bioModelDeltaBetweenBiaGrams)} г.`;
+  } else if (diffGrams > 600 && spanDays <= 7) {
+    alignmentStatus = 'water_noise_high';
+    validationNoteBg = `BIA показва рязко по-висок скок (${obsSign}${formatGrams(biaObservedDeltaGrams)} г за ${spanDays} дн. vs. модел ${modSign}${formatGrams(bioModelDeltaBetweenBiaGrams)} г) — вероятно по-висока хидратация или гликоген.`;
+  } else if (diffGrams < -600 && spanDays <= 7) {
+    alignmentStatus = 'water_noise_low';
+    validationNoteBg = `BIA показва рязък временен спад (${obsSign}${formatGrams(biaObservedDeltaGrams)} г за ${spanDays} дн. vs. модел ${modSign}${formatGrams(bioModelDeltaBetweenBiaGrams)} г) — вероятно дехидратация или изчерпан гликоген.`;
+  } else {
+    alignmentStatus = 'diverging';
+    validationNoteBg = `Разминаване между BIA (${obsSign}${formatGrams(biaObservedDeltaGrams)} г за ${spanDays} дн.) и модела (${modSign}${formatGrams(bioModelDeltaBetweenBiaGrams)} г) — следи 14-дневния изгладен тренд при еднакви сутрешни условия.`;
+  }
+
+  return {
+    anchorSource: 'latest_bia',
+    latestBiaDate: latestBia.date,
+    latestBiaMuscleKg,
+    latestBiaBodyFatPct: latestBia.bodyFatPercent ?? null,
+    daysSinceLatestBia,
+    bioModelDeltaSinceLatestBiaGrams,
+    bioProjectedCurrentMuscleKg,
+    totalBiaMuscleMeasurements: biaWithMuscle.length,
+    previousBiaDate: prevBia.date,
+    previousBiaMuscleKg,
+    biaObservedDeltaGrams,
+    bioModelDeltaBetweenBiaGrams,
+    alignmentStatus,
+    summaryBg,
+    validationNoteBg,
+  };
+}
+
 /**
  * Computes daily & cumulative lean muscle mass change (-15 g to +25 g/day),
  * 7-day rolling weight trend (filtering water fluctuations), and a 0–100 Health
@@ -1508,8 +1646,23 @@ export function computeMuscleAndHealthReport(
     muscleGrowthSettings,
   } = input;
 
-  const settingsUsed = resolveMuscleGrowthSettings(muscleGrowthSettings, legacyLogs);
+  const settingsUsed = resolveMuscleGrowthSettings(
+    muscleGrowthSettings,
+    legacyLogs,
+    dailyLogs,
+  );
+  const hasManualBaseOverride =
+    typeof muscleGrowthSettings?.baseMuscleMassKg === 'number' &&
+    Number.isFinite(muscleGrowthSettings.baseMuscleMassKg) &&
+    muscleGrowthSettings.baseMuscleMassKg >= 5 &&
+    muscleGrowthSettings.baseMuscleMassKg <= 200;
   const dailyMaxCap = settingsUsed.maxDailyGainGrams;
+
+  const biaHistory = extractBiaHistory({
+    dailyLogs,
+    logs: legacyLogs,
+  }).filter((r) => r.date <= todayKey);
+  const biaTrends = computeBiaTrends(biaHistory);
 
   const beneficialHabitList = (() => {
     const source = habitItems.length > 0 ? habitItems : DEFAULT_HABIT_ITEMS;
@@ -1661,10 +1814,24 @@ export function computeMuscleAndHealthReport(
       hasAnyHistory: false,
     });
 
+    const emptyBiaComparison = buildBiaAnchorComparison({
+      biaHistory,
+      allDailyPoints: [],
+      anchorDate: todayKey,
+      todayKey,
+    });
+    const emptyEstimatedKg =
+      !hasManualBaseOverride && emptyBiaComparison
+        ? emptyBiaComparison.bioProjectedCurrentMuscleKg
+        : settingsUsed.baseMuscleMassKg;
+
     return {
       anchorDate: todayKey,
       todayKey,
-      todayPoint: emptyPoint,
+      todayPoint: {
+        ...emptyPoint,
+        estimatedMuscleMassKg: emptyEstimatedKg,
+      },
       series30d: [],
       allDailyPoints: [],
       dailyMuscleChangeGrams: 0,
@@ -1678,9 +1845,11 @@ export function computeMuscleAndHealthReport(
       dataCoverageDays: 0,
       settingsUsed,
       baseMuscleMassKg: settingsUsed.baseMuscleMassKg,
-      estimatedCurrentMuscleMassKg: settingsUsed.baseMuscleMassKg,
+      estimatedCurrentMuscleMassKg: emptyEstimatedKg,
       vitalsHealthState: 'healthy',
       bioDailyMap: {},
+      biaAnchorComparison: emptyBiaComparison,
+      biaTrends,
     };
   }
 
@@ -2053,6 +2222,18 @@ export function computeMuscleAndHealthReport(
     hasAnyHistory: dataCoverageDays > 0,
   });
 
+  const biaAnchorComparison = buildBiaAnchorComparison({
+    biaHistory,
+    allDailyPoints,
+    anchorDate,
+    todayKey,
+  });
+
+  const estimatedCurrentMuscleMassKg =
+    !hasManualBaseOverride && biaAnchorComparison
+      ? biaAnchorComparison.bioProjectedCurrentMuscleKg
+      : todayPoint.estimatedMuscleMassKg;
+
   return {
     anchorDate,
     todayKey,
@@ -2070,10 +2251,12 @@ export function computeMuscleAndHealthReport(
     dataCoverageDays,
     settingsUsed,
     baseMuscleMassKg: settingsUsed.baseMuscleMassKg,
-    estimatedCurrentMuscleMassKg: todayPoint.estimatedMuscleMassKg,
+    estimatedCurrentMuscleMassKg,
     vitalsHealthState: todayPoint.vitalsHealthState,
     vitalsReasonBg: todayPoint.vitalsReasonBg,
     bioDailyMap,
+    biaAnchorComparison,
+    biaTrends,
   };
 }
 

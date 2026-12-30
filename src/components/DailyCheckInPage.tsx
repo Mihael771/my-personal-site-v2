@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { HevyAutoSyncResult } from '../services/hevyAutoSync';
 import type {
+  BiaMeasurementCondition,
   DailyBiometricLog,
   EnergyRoiStatus,
   HevyWorkout,
@@ -35,6 +36,7 @@ import type {
   TrainingGoalPhase,
   UiAdaptationState,
 } from '../types/fitness';
+import { BIA_CONDITION_OPTIONS } from '../utils/biaAnalytics';
 import { sortItemsByUiAdaptation } from '../utils/adaptiveUiEngine';
 import {
   ENERGY_ROI_LIST,
@@ -120,6 +122,7 @@ interface DailyCheckInPageProps {
   onCheckHevyDownloads?: () => Promise<HevyAutoSyncResult | null>;
   onSaveIllnessEpisode?: (episode: IllnessEpisode) => Promise<void>;
   onOpenVitalsMonitor?: () => void;
+  onOpenBiaPanel?: () => void;
   emergencyResetActive?: boolean;
   onToggleEmergencyReset?: (nextActive: boolean) => Promise<void> | void;
   uiAdaptation?: UiAdaptationState;
@@ -180,6 +183,7 @@ export function DailyCheckInPage({
   onCheckHevyDownloads,
   onSaveIllnessEpisode,
   onOpenVitalsMonitor,
+  onOpenBiaPanel,
   emergencyResetActive = false,
   onToggleEmergencyReset,
   uiAdaptation,
@@ -298,6 +302,14 @@ export function DailyCheckInPage({
   const [skinTempDevStr, setSkinTempDevStr] = useState('');
   const [vitalFeelingNoteStr, setVitalFeelingNoteStr] = useState('');
   const [extendedVitalsOpen, setExtendedVitalsOpen] = useState(false);
+  const [biaSectionOpen, setBiaSectionOpen] = useState(false);
+  const [biaMuscleKgStr, setBiaMuscleKgStr] = useState('');
+  const [biaBodyFatPctStr, setBiaBodyFatPctStr] = useState('');
+  const [biaWaterStr, setBiaWaterStr] = useState('');
+  const [biaWaterUnit, setBiaWaterUnit] = useState<'kg' | 'pct'>('kg');
+  const [biaBmrStr, setBiaBmrStr] = useState('');
+  const [biaMeasuredAt, setBiaMeasuredAt] = useState<string>('');
+  const [biaQuickFeedback, setBiaQuickFeedback] = useState<string | null>(null);
   const [clearedFields, setClearedFields] = useState<Set<string>>(() => new Set());
 
   const earlyIllnessWarning = useMemo(
@@ -436,6 +448,31 @@ export function DailyCheckInPage({
       bloodPressureDia: parseNumInput(bpDiaStr),
       skinTempDeviationC: parseNumInput(skinTempDevStr),
       vitalFeelingNote: vitalFeelingNoteStr.trim() || undefined,
+      ...(() => {
+        const w = parseNumInput(weightStr);
+        const mKg = parseNumInput(biaMuscleKgStr);
+        const bfPct = parseNumInput(biaBodyFatPctStr);
+        const waterNum = parseNumInput(biaWaterStr);
+        const bmrNum = parseNumInput(biaBmrStr);
+        const mPct =
+          mKg !== undefined && w !== undefined && w > 0
+            ? Math.round((mKg / w) * 1000) / 10
+            : baseExisting?.skeletalMusclePercent;
+        const bfKg =
+          bfPct !== undefined && w !== undefined && w > 0
+            ? Math.round(((w * bfPct) / 100) * 100) / 100
+            : baseExisting?.bodyFatKg;
+        return {
+          muscleMassKg: mKg,
+          skeletalMusclePercent: mKg !== undefined ? mPct : undefined,
+          bodyFatPercent: bfPct,
+          bodyFatKg: bfPct !== undefined ? bfKg : undefined,
+          bodyWaterKg: biaWaterUnit === 'kg' ? waterNum : undefined,
+          bodyWaterPercent: biaWaterUnit === 'pct' ? waterNum : undefined,
+          bmrKcal: bmrNum !== undefined ? Math.round(bmrNum) : undefined,
+          biaMeasuredAt: biaMeasuredAt.trim() || undefined,
+        };
+      })(),
     };
     return mergeUnifiedDailyLog(baseExisting, draftEntry, cleared);
   }
@@ -465,6 +502,12 @@ export function DailyCheckInPage({
     bpDiaStr,
     skinTempDevStr,
     vitalFeelingNoteStr,
+    biaMuscleKgStr,
+    biaBodyFatPctStr,
+    biaWaterStr,
+    biaWaterUnit,
+    biaBmrStr,
+    biaMeasuredAt,
   });
   nonWatchFieldsRef.current = {
     caloriesStr,
@@ -491,6 +534,12 @@ export function DailyCheckInPage({
     bpDiaStr,
     skinTempDevStr,
     vitalFeelingNoteStr,
+    biaMuscleKgStr,
+    biaBodyFatPctStr,
+    biaWaterStr,
+    biaWaterUnit,
+    biaBmrStr,
+    biaMeasuredAt,
   };
 
   function applySyncedEntryToForm(syncedEntry: DailyBiometricLog) {
@@ -586,6 +635,18 @@ export function DailyCheckInPage({
       bloodPressureDia: parseNumInput(liveNonWatch.bpDiaStr),
       skinTempDeviationC: parseNumInput(liveNonWatch.skinTempDevStr),
       vitalFeelingNote: liveNonWatch.vitalFeelingNoteStr.trim() || undefined,
+      muscleMassKg: parseNumInput(liveNonWatch.biaMuscleKgStr),
+      bodyFatPercent: parseNumInput(liveNonWatch.biaBodyFatPctStr),
+      bodyWaterKg:
+        liveNonWatch.biaWaterUnit === 'kg'
+          ? parseNumInput(liveNonWatch.biaWaterStr)
+          : undefined,
+      bodyWaterPercent:
+        liveNonWatch.biaWaterUnit === 'pct'
+          ? parseNumInput(liveNonWatch.biaWaterStr)
+          : undefined,
+      bmrKcal: parseNumInput(liveNonWatch.biaBmrStr),
+      biaMeasuredAt: liveNonWatch.biaMeasuredAt.trim() || undefined,
     };
     const mergedSnapshot = mergeUnifiedDailyLog(
       syncedEntry,
@@ -663,6 +724,22 @@ export function DailyCheckInPage({
       setBpDiaStr(toInputStr(existingEntry.bloodPressureDia));
       setSkinTempDevStr(toInputStr(existingEntry.skinTempDeviationC));
       setVitalFeelingNoteStr(existingEntry.vitalFeelingNote ?? '');
+      const hydratedMuscle = existingEntry.muscleMassKg ?? existingEntry.skeletalMuscleKg;
+      setBiaMuscleKgStr(toInputStr(hydratedMuscle));
+      setBiaBodyFatPctStr(toInputStr(existingEntry.bodyFatPercent));
+      if (existingEntry.bodyWaterKg !== undefined) {
+        setBiaWaterUnit('kg');
+        setBiaWaterStr(toInputStr(existingEntry.bodyWaterKg));
+      } else if (existingEntry.bodyWaterPercent !== undefined) {
+        setBiaWaterUnit('pct');
+        setBiaWaterStr(toInputStr(existingEntry.bodyWaterPercent));
+      } else {
+        setBiaWaterUnit('kg');
+        setBiaWaterStr('');
+      }
+      setBiaBmrStr(toInputStr(existingEntry.bmrKcal));
+      setBiaMeasuredAt(existingEntry.biaMeasuredAt ?? '');
+      setBiaQuickFeedback(null);
     } else {
       setWeightStr('');
       setSleepHoursStr('');
@@ -699,6 +776,13 @@ export function DailyCheckInPage({
       setBpDiaStr('');
       setSkinTempDevStr('');
       setVitalFeelingNoteStr('');
+      setBiaMuscleKgStr('');
+      setBiaBodyFatPctStr('');
+      setBiaWaterStr('');
+      setBiaWaterUnit('kg');
+      setBiaBmrStr('');
+      setBiaMeasuredAt('');
+      setBiaQuickFeedback(null);
     }
     setClearedFields(new Set());
 
@@ -740,6 +824,16 @@ export function DailyCheckInPage({
           bloodPressureDia: parseNumInput(toInputStr(existingEntry.bloodPressureDia)),
           skinTempDeviationC: parseNumInput(toInputStr(existingEntry.skinTempDeviationC)),
           vitalFeelingNote: (existingEntry.vitalFeelingNote ?? '').trim() || undefined,
+          muscleMassKg: parseNumInput(
+            toInputStr(existingEntry.muscleMassKg ?? existingEntry.skeletalMuscleKg),
+          ),
+          skeletalMusclePercent: existingEntry.skeletalMusclePercent,
+          bodyFatPercent: parseNumInput(toInputStr(existingEntry.bodyFatPercent)),
+          bodyFatKg: existingEntry.bodyFatKg ?? existingEntry.fatMassKg,
+          bodyWaterKg: parseNumInput(toInputStr(existingEntry.bodyWaterKg)),
+          bodyWaterPercent: parseNumInput(toInputStr(existingEntry.bodyWaterPercent)),
+          bmrKcal: parseNumInput(toInputStr(existingEntry.bmrKcal)),
+          biaMeasuredAt: (existingEntry.biaMeasuredAt ?? '').trim() || undefined,
         }
       : {
           date: selectedDate,
@@ -863,6 +957,12 @@ export function DailyCheckInPage({
     bpDiaStr,
     skinTempDevStr,
     vitalFeelingNoteStr,
+    biaMuscleKgStr,
+    biaBodyFatPctStr,
+    biaWaterStr,
+    biaWaterUnit,
+    biaBmrStr,
+    biaMeasuredAt,
     clearedFields,
   ]);
 
@@ -1434,6 +1534,31 @@ export function DailyCheckInPage({
       bloodPressureDia: parseNumInput(bpDiaStr),
       skinTempDeviationC: parseNumInput(skinTempDevStr),
       vitalFeelingNote: vitalFeelingNoteStr.trim() || undefined,
+      ...(() => {
+        const w = parseNumInput(weightStr);
+        const mKg = parseNumInput(biaMuscleKgStr);
+        const bfPct = parseNumInput(biaBodyFatPctStr);
+        const waterNum = parseNumInput(biaWaterStr);
+        const bmrNum = parseNumInput(biaBmrStr);
+        const mPct =
+          mKg !== undefined && w !== undefined && w > 0
+            ? Math.round((mKg / w) * 1000) / 10
+            : existingEntry?.skeletalMusclePercent;
+        const bfKg =
+          bfPct !== undefined && w !== undefined && w > 0
+            ? Math.round(((w * bfPct) / 100) * 100) / 100
+            : existingEntry?.bodyFatKg;
+        return {
+          muscleMassKg: mKg,
+          skeletalMusclePercent: mKg !== undefined ? mPct : undefined,
+          bodyFatPercent: bfPct,
+          bodyFatKg: bfPct !== undefined ? bfKg : undefined,
+          bodyWaterKg: biaWaterUnit === 'kg' ? waterNum : undefined,
+          bodyWaterPercent: biaWaterUnit === 'pct' ? waterNum : undefined,
+          bmrKcal: bmrNum !== undefined ? Math.round(bmrNum) : undefined,
+          biaMeasuredAt: biaMeasuredAt.trim() || undefined,
+        };
+      })(),
     };
 
     const mergedEntry = mergeUnifiedDailyLog(
@@ -2197,6 +2322,338 @@ export function DailyCheckInPage({
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* Компактна разгъваема секция: BIA от часовника (Скелетен мускул & Мазнини %) */}
+            <div className="mt-4 border-t border-white/8 pt-3.5">
+              <button
+                type="button"
+                data-testid="toggle-bia-section-btn"
+                aria-expanded={biaSectionOpen}
+                onClick={() => setBiaSectionOpen((prev) => !prev)}
+                className="flex w-full items-center justify-between gap-2 rounded-xl border border-cyan-500/25 bg-cyan-950/20 px-3.5 py-2.5 text-left text-xs font-semibold text-cyan-200 transition-colors hover:border-cyan-400/50 hover:text-white"
+              >
+                <span className="truncate">
+                  ⌚ BIA от часовника (Скелетен мускул &amp; Мазнини %)
+                </span>
+                <span className="shrink-0 text-[11px] font-medium text-cyan-300/90">
+                  {biaSectionOpen ? 'Скрий ▲' : 'Отвори ▼'}
+                </span>
+              </button>
+
+              {(biaMuscleKgStr || biaBodyFatPctStr || onOpenBiaPanel) && (
+                <div className="mt-2 flex flex-wrap items-center justify-between gap-2 px-1 text-[11px] font-mono tabular-nums text-slate-400">
+                  <div className="flex flex-wrap items-center gap-3">
+                    {biaMuscleKgStr && (
+                      <span className="text-cyan-300">Мускул: {biaMuscleKgStr} кг</span>
+                    )}
+                    {biaBodyFatPctStr && (
+                      <span className="text-amber-300">Мазнини: {biaBodyFatPctStr}%</span>
+                    )}
+                  </div>
+                  {onOpenBiaPanel && (
+                    <button
+                      type="button"
+                      onClick={onOpenBiaPanel}
+                      className="font-sans text-[11px] font-medium text-cyan-300 hover:underline"
+                    >
+                      Пълен BIA тренд →
+                    </button>
+                  )}
+                </div>
+              )}
+
+              {biaSectionOpen && (() => {
+                const wNum = parseNumInput(weightStr);
+                const mNum = parseNumInput(biaMuscleKgStr);
+                const bfNum = parseNumInput(biaBodyFatPctStr);
+                const autoMPct =
+                  mNum !== undefined && wNum !== undefined && wNum > 0
+                    ? Math.round((mNum / wNum) * 1000) / 10
+                    : null;
+                const autoBfKg =
+                  bfNum !== undefined && wNum !== undefined && wNum > 0
+                    ? Math.round(((wNum * bfNum) / 100) * 100) / 100
+                    : null;
+
+                return (
+                  <div
+                    data-testid="bia-quick-inputs"
+                    className="mt-3 rounded-xl border border-cyan-500/20 bg-[#121926] p-3.5"
+                  >
+                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                      <div>
+                        <label
+                          htmlFor="checkin-bia-weight-input"
+                          className="mb-1 block text-xs font-medium text-slate-300"
+                        >
+                          Тегло (кг) · синхронизирано
+                        </label>
+                        <input
+                          id="checkin-bia-weight-input"
+                          data-testid="checkin-bia-weight-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          min={20}
+                          max={400}
+                          placeholder="напр. 78.4"
+                          value={weightStr}
+                          onChange={(e) => {
+                            setWeightStr(e.target.value);
+                            markFieldTouched('weightKg', e.target.value.trim() === '');
+                          }}
+                          className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="checkin-bia-muscle-input"
+                          className="mb-1 flex items-center justify-between text-xs font-medium text-slate-300"
+                        >
+                          <span>Скелетен мускул (кг)</span>
+                          {autoMPct !== null && (
+                            <span
+                              data-testid="checkin-bia-auto-muscle-pct"
+                              className="font-mono text-[11px] text-cyan-300"
+                            >
+                              ≈ {autoMPct.toFixed(1)}%
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          id="checkin-bia-muscle-input"
+                          data-testid="checkin-bia-muscle-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          min={5}
+                          max={250}
+                          placeholder="напр. 36.4"
+                          value={biaMuscleKgStr}
+                          onChange={(e) => {
+                            setBiaMuscleKgStr(e.target.value);
+                            setBiaQuickFeedback(null);
+                            const empty = e.target.value.trim() === '';
+                            markFieldTouched('muscleMassKg', empty);
+                            markFieldTouched('skeletalMusclePercent', empty);
+                          }}
+                          className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="checkin-bia-fat-input"
+                          className="mb-1 flex items-center justify-between text-xs font-medium text-slate-300"
+                        >
+                          <span>Подкожни мазнини (%)</span>
+                          {autoBfKg !== null && (
+                            <span
+                              data-testid="checkin-bia-auto-fat-kg"
+                              className="font-mono text-[11px] text-amber-300"
+                            >
+                              ≈ {autoBfKg.toFixed(1)} кг
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          id="checkin-bia-fat-input"
+                          data-testid="checkin-bia-fat-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          min={2}
+                          max={80}
+                          placeholder="напр. 15.8"
+                          value={biaBodyFatPctStr}
+                          onChange={(e) => {
+                            setBiaBodyFatPctStr(e.target.value);
+                            setBiaQuickFeedback(null);
+                            const empty = e.target.value.trim() === '';
+                            markFieldTouched('bodyFatPercent', empty);
+                            markFieldTouched('bodyFatKg', empty);
+                          }}
+                          className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="mb-1 flex items-center justify-between">
+                          <label
+                            htmlFor="checkin-bia-water-input"
+                            className="text-xs font-medium text-slate-300"
+                          >
+                            Телесна вода
+                          </label>
+                          <div className="inline-flex rounded border border-white/15 bg-[#0F141F] p-0.5 text-[10px]">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBiaWaterUnit('kg');
+                                markFieldTouched('bodyWaterPercent', true);
+                              }}
+                              className={`rounded px-1.5 py-0.5 font-semibold ${
+                                biaWaterUnit === 'kg'
+                                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                                  : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              кг
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBiaWaterUnit('pct');
+                                markFieldTouched('bodyWaterKg', true);
+                              }}
+                              className={`rounded px-1.5 py-0.5 font-semibold ${
+                                biaWaterUnit === 'pct'
+                                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)]'
+                                  : 'text-slate-400 hover:text-white'
+                              }`}
+                            >
+                              %
+                            </button>
+                          </div>
+                        </div>
+                        <input
+                          id="checkin-bia-water-input"
+                          data-testid="checkin-bia-water-input"
+                          type="number"
+                          inputMode="decimal"
+                          step="0.1"
+                          min={biaWaterUnit === 'kg' ? 5 : 20}
+                          max={biaWaterUnit === 'kg' ? 150 : 85}
+                          placeholder={biaWaterUnit === 'kg' ? 'напр. 46.2' : 'напр. 59.5'}
+                          value={biaWaterStr}
+                          onChange={(e) => {
+                            setBiaWaterStr(e.target.value);
+                            setBiaQuickFeedback(null);
+                            const empty = e.target.value.trim() === '';
+                            markFieldTouched(
+                              biaWaterUnit === 'kg' ? 'bodyWaterKg' : 'bodyWaterPercent',
+                              empty,
+                            );
+                          }}
+                          className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="checkin-bia-bmr-input"
+                          className="mb-1 block text-xs font-medium text-slate-300"
+                        >
+                          BMR (kcal)
+                        </label>
+                        <input
+                          id="checkin-bia-bmr-input"
+                          data-testid="checkin-bia-bmr-input"
+                          type="number"
+                          inputMode="numeric"
+                          step="1"
+                          min={600}
+                          max={8000}
+                          placeholder="напр. 1840"
+                          value={biaBmrStr}
+                          onChange={(e) => {
+                            setBiaBmrStr(e.target.value);
+                            setBiaQuickFeedback(null);
+                            markFieldTouched('bmrKcal', e.target.value.trim() === '');
+                          }}
+                          className="min-h-[40px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 font-mono text-sm tabular-nums text-white placeholder:text-slate-500 focus:border-cyan-400"
+                        />
+                      </div>
+
+                      <div className="flex flex-col justify-end">
+                        <span className="mb-1 block text-xs font-medium text-slate-300">
+                          Условия
+                        </span>
+                        <div className="flex flex-wrap gap-1">
+                          {BIA_CONDITION_OPTIONS.map((cond: BiaMeasurementCondition) => {
+                            const active = (biaMeasuredAt || 'Сутрин на гладно') === cond;
+                            return (
+                              <button
+                                key={cond}
+                                type="button"
+                                onClick={() => {
+                                  setBiaMeasuredAt(cond);
+                                  setBiaQuickFeedback(null);
+                                  markFieldTouched('biaMeasuredAt', false);
+                                }}
+                                className={`rounded-md border px-2 py-1 text-[11px] font-medium transition-colors ${
+                                  active
+                                    ? 'border-cyan-400 bg-cyan-500/15 text-white'
+                                    : 'border-white/10 bg-[#141B27] text-slate-400 hover:text-white'
+                                }`}
+                              >
+                                {cond === 'Сутрин на гладно'
+                                  ? 'На гладно'
+                                  : cond === 'След тренировка'
+                                    ? 'След трен.'
+                                    : cond}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-3">
+                      <span className="text-[11px] text-slate-400">
+                        Записва за {selectedDateBadge.shortContext} ({selectedDateBadge.numericDate}) директно в базата.
+                      </span>
+                      <div className="flex items-center gap-2">
+                        {biaQuickFeedback && (
+                          <span
+                            data-testid="bia-quick-saved-feedback"
+                            className="text-xs font-medium text-emerald-300"
+                          >
+                            {biaQuickFeedback}
+                          </span>
+                        )}
+                        <button
+                          type="button"
+                          data-testid="save-bia-quick-btn"
+                          disabled={saving}
+                          onClick={async () => {
+                            if (autoSaveTimerRef.current !== null) {
+                              window.clearTimeout(autoSaveTimerRef.current);
+                              autoSaveTimerRef.current = null;
+                            }
+                            pendingAutoSaveRef.current = null;
+                            const nextMeasuredAt = biaMeasuredAt.trim() || 'Сутрин на гладно';
+                            if (!biaMeasuredAt.trim()) setBiaMeasuredAt(nextMeasuredAt);
+                            const merged = buildDraftEntryForDate(
+                              selectedDate,
+                              existingEntryRef.current,
+                              clearedFields,
+                            );
+                            const withCond: DailyBiometricLog = {
+                              ...merged,
+                              biaMeasuredAt: nextMeasuredAt,
+                            };
+                            lastSavedSnapshotRef.current = JSON.stringify(withCond);
+                            setSaving(true);
+                            try {
+                              await onSaveDailyLog(withCond);
+                              setClearedFields(new Set());
+                              setBiaQuickFeedback('✅ BIA измерването е записано');
+                            } finally {
+                              setSaving(false);
+                            }
+                          }}
+                          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 disabled:opacity-50"
+                        >
+                          <span>💾 Запази BIA измерване</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
             </div>
           </div>
 

@@ -27,6 +27,7 @@ import { resolveRuleDomain } from './localBrain';
 import { computeMuscleAndHealthReport } from './muscleAndHealthEngine';
 import { evaluateTreatmentSafety, formatTimeHm } from './vitalsChatSync';
 import { computeVitalsBaselines } from './vitalsTriageEngine';
+import { computeBiaTrends, extractBiaHistory } from './biaAnalytics';
 
 export const GEMINI_EXPORT_PREFS_STORAGE_KEY = 'fizioprogres_gemini_export_prefs_v1';
 export const GEMINI_CONTEXT_WINDOW_TOKENS = 1_000_000;
@@ -108,8 +109,9 @@ export const GEMINI_SECTION_META: readonly GeminiSectionMeta[] = [
   },
   {
     key: 'bodyWeightAndSteps',
-    labelBg: 'Тегло, крачки и телесни метрики',
-    shortDescBg: 'Динамика на теглото, мускулна маса, мазнини, крачки и кардио/планина',
+    labelBg: 'Тегло, Крачки & BIA Телесен състав (Мускул / Мазнини %)',
+    shortDescBg:
+      'Динамика на теглото, BIA скелетен мускул, подкожни мазнини %, телесна вода, BMR, крачки и кардио',
     groupBg: 'Тренировки, Хранене & Тяло',
   },
   {
@@ -1007,6 +1009,9 @@ function buildExecutiveAnalyticsData(
     muscleGrowthSettings: state.muscleGrowthSettings,
   });
 
+  const biaHistoryAll = extractBiaHistory(state).filter((r) => r.date <= endDate);
+  const biaTrends = computeBiaTrends(biaHistoryAll);
+
   const topPrsAllTime = computeTopExercisePrs(state.hevyWorkouts ?? [], 8);
   const topPrsSelected = computeTopExercisePrs(filteredWorkouts, 6);
   const activeIllness = (state.illnessEpisodes ?? []).find(
@@ -1031,6 +1036,27 @@ function buildExecutiveAnalyticsData(
       spo2LatestPct: baselines.spo2Percent.latestValue,
       workoutsLast3DaysSets: baselines.workoutsLast3DaysSets,
     },
+    biaBodyComposition14d: biaTrends.latest
+      ? {
+          totalMeasurements: biaTrends.totalMeasurements,
+          latestDate: biaTrends.latest.date,
+          latestWeightKg: biaTrends.latest.weightKg ?? null,
+          latestSkeletalMuscleKg: biaTrends.latest.skeletalMuscleKg ?? null,
+          latestSkeletalMusclePercent: biaTrends.latest.skeletalMusclePercent ?? null,
+          latestBodyFatPercent: biaTrends.latest.bodyFatPercent ?? null,
+          latestFatMassKg: biaTrends.latest.fatMassKg ?? null,
+          latestBodyWaterKg: biaTrends.latest.bodyWaterKg ?? null,
+          latestBodyWaterPercent: biaTrends.latest.bodyWaterPercent ?? null,
+          latestBmrKcal: biaTrends.latest.bmrKcal ?? null,
+          smoothed14dMuscleKg: biaTrends.smoothed14d.latestMuscleKg,
+          smoothed14dFatPct: biaTrends.smoothed14d.latestFatPct,
+          changeMuscle14dKg: biaTrends.smoothed14d.changeMuscle14dKg,
+          changeFat14dPct: biaTrends.smoothed14d.changeFat14dPct,
+          recompositionHeadlineBg: biaTrends.recomposition.headlineBg,
+          waterNoiseWarningBg: biaTrends.waterNoise.messageBg,
+          bioModelComparisonBg: muscleReport.biaAnchorComparison?.summaryBg ?? null,
+        }
+      : null,
     muscleGrowthStatus: {
       mode: muscleReport.settingsUsed.calculationMode,
       dailyGrams: muscleReport.dailyMuscleChangeGrams,
@@ -1106,6 +1132,42 @@ function formatExecutiveAnalyticsMarkdown(
   lines.push(
     `- Физиологичен статус (${mg.mode}): днес ${formatSignedGramsLocal(mg.dailyGrams)}г | 7д ${formatSignedGramsLocal(mg.last7dGrams)}г | 30д ${formatSignedGramsLocal(mg.last30dGrams)}г | Vitals: ${mg.vitalsHealthState} (${mg.recompositionLabel})`,
   );
+
+  if (exec.biaBodyComposition14d) {
+    const bia = exec.biaBodyComposition14d;
+    const biaParts: string[] = [`посл. ${bia.latestDate}`];
+    if (bia.latestSkeletalMuscleKg !== null) {
+      biaParts.push(
+        `Скелетен мускул ${bia.latestSkeletalMuscleKg.toFixed(1)}кг${bia.latestSkeletalMusclePercent !== null ? ` (${bia.latestSkeletalMusclePercent.toFixed(1)}%)` : ''}`,
+      );
+    }
+    if (bia.latestBodyFatPercent !== null) {
+      biaParts.push(
+        `Мазнини ${bia.latestBodyFatPercent.toFixed(1)}%${bia.latestFatMassKg !== null ? ` (${bia.latestFatMassKg.toFixed(1)}кг)` : ''}`,
+      );
+    }
+    if (bia.changeMuscle14dKg !== null || bia.changeFat14dPct !== null) {
+      const mDelta =
+        bia.changeMuscle14dKg !== null
+          ? `${bia.changeMuscle14dKg >= 0 ? '+' : ''}${bia.changeMuscle14dKg.toFixed(2)}кг мускул`
+          : null;
+      const fDelta =
+        bia.changeFat14dPct !== null
+          ? `${bia.changeFat14dPct >= 0 ? '+' : ''}${bia.changeFat14dPct.toFixed(1)}% мазнини`
+          : null;
+      biaParts.push(`14д тренд: ${[mDelta, fDelta].filter(Boolean).join(' / ')}`);
+    }
+    if (bia.recompositionHeadlineBg) {
+      biaParts.push(bia.recompositionHeadlineBg);
+    }
+    lines.push(`- BIA Телесен състав (14д тренд): ${biaParts.join(' | ')}`);
+    if (bia.bioModelComparisonBg) {
+      lines.push(`- BIA vs. Био-модел: ${bia.bioModelComparisonBg}`);
+    }
+    if (bia.waterNoiseWarningBg) {
+      lines.push(`- BIA бележка за воден шум: ${bia.waterNoiseWarningBg}`);
+    }
+  }
 
   if (exec.activeIllnessSummary) {
     const ill = exec.activeIllnessSummary;
@@ -1686,32 +1748,68 @@ export function buildCustomGeminiExport(
     });
   }
 
-  // 8. bodyWeightAndSteps
+  // 8. bodyWeightAndSteps (including BIA Body Composition)
   {
+    const dailyByDate = new Map(filteredDailyLogs.map((d) => [d.date, d]));
     const legacyByDate = new Map(filteredLegacyLogs.map((d) => [d.date, d]));
-    const bodyRows = filteredDailyLogs
-      .map((l) => {
-        const legacy = legacyByDate.get(l.date);
-        const weightKg = l.weightKg ?? legacy?.weightKg;
+    const biaInWindow = extractBiaHistory(state).filter((r) =>
+      isDateWithinWindow(r.date, startDate, endDate),
+    );
+    const biaByDate = new Map(biaInWindow.map((r) => [r.date, r]));
+
+    const allBodyDates = Array.from(
+      new Set([
+        ...dailyByDate.keys(),
+        ...legacyByDate.keys(),
+        ...biaByDate.keys(),
+      ]),
+    ).sort((a, b) => a.localeCompare(b));
+
+    const bodyRows = allBodyDates
+      .map((date) => {
+        const l = dailyByDate.get(date);
+        const legacy = legacyByDate.get(date);
+        const bia = biaByDate.get(date);
+        const weightKg = bia?.weightKg ?? l?.weightKg ?? legacy?.weightKg;
+        const skeletalMuscleKg = bia?.skeletalMuscleKg;
+        const skeletalMusclePercent = bia?.skeletalMusclePercent;
+        const bodyFatPercent = bia?.bodyFatPercent;
+        const fatMassKg = bia?.fatMassKg;
+        const bodyWaterKg = bia?.bodyWaterKg;
+        const bodyWaterPercent = bia?.bodyWaterPercent;
+        const bmrKcal = bia?.bmrKcal;
+        const biaMeasuredAt = bia?.biaMeasuredAt;
+
         const hasAny =
           weightKg !== undefined ||
-          l.steps !== undefined ||
-          l.cardioDistanceKm !== undefined ||
-          l.cardioDurationMinutes !== undefined ||
-          legacy?.muscleMassKg !== undefined ||
-          legacy?.bodyFatPercent !== undefined ||
-          (l.watchActivities && l.watchActivities.length > 0);
+          skeletalMuscleKg !== undefined ||
+          bodyFatPercent !== undefined ||
+          bodyWaterKg !== undefined ||
+          bodyWaterPercent !== undefined ||
+          bmrKcal !== undefined ||
+          l?.steps !== undefined ||
+          l?.cardioDistanceKm !== undefined ||
+          l?.cardioDurationMinutes !== undefined ||
+          (l?.watchActivities && l.watchActivities.length > 0);
         if (!hasAny) return null;
+
         return {
-          date: l.date,
+          date,
           weightKg,
-          muscleMassKg: legacy?.muscleMassKg,
-          bodyFatPercent: legacy?.bodyFatPercent,
-          steps: l.steps,
-          cardioDistanceKm: l.cardioDistanceKm,
-          cardioDurationMinutes: l.cardioDurationMinutes,
-          cardioElevationGainM: l.cardioElevationGainM,
-          watchActivities: l.watchActivities?.map((a) => ({
+          muscleMassKg: skeletalMuscleKg,
+          skeletalMuscleKg,
+          skeletalMusclePercent,
+          bodyFatPercent,
+          fatMassKg,
+          bodyWaterKg,
+          bodyWaterPercent,
+          bmrKcal,
+          biaMeasuredAt,
+          steps: l?.steps,
+          cardioDistanceKm: l?.cardioDistanceKm,
+          cardioDurationMinutes: l?.cardioDurationMinutes,
+          cardioElevationGainM: l?.cardioElevationGainM,
+          watchActivities: l?.watchActivities?.map((a) => ({
             type: a.type,
             name: a.name,
             distanceM: a.distance,
@@ -1723,11 +1821,50 @@ export function buildCustomGeminiExport(
       })
       .filter((r): r is NonNullable<typeof r> => r !== null);
 
+    const csvHeader =
+      'date,weight_kg,skeletal_muscle_kg,skeletal_muscle_pct,body_fat_pct,fat_mass_kg,body_water_kg,body_water_pct,bmr,steps,bia_condition';
+    const csvRows = bodyRows.map((r) =>
+      [
+        r.date,
+        r.weightKg ?? '',
+        r.skeletalMuscleKg ?? '',
+        r.skeletalMusclePercent ?? '',
+        r.bodyFatPercent ?? '',
+        r.fatMassKg ?? '',
+        r.bodyWaterKg ?? '',
+        r.bodyWaterPercent ?? '',
+        r.bmrKcal ?? '',
+        r.steps ?? '',
+        r.biaMeasuredAt ? r.biaMeasuredAt.replace(/,/g, ';') : '',
+      ].join(','),
+    );
+    const csvBlock =
+      bodyRows.length > 0
+        ? `<daily_logs_and_vitals_csv>\n${csvHeader}\n${csvRows.join('\n')}\n</daily_logs_and_vitals_csv>`
+        : '';
+
     const lines = bodyRows.map((r) => {
       const p: string[] = [];
       if (r.weightKg !== undefined) p.push(`Тегло: ${r.weightKg} кг`);
-      if (r.muscleMassKg !== undefined) p.push(`Муск. маса: ${r.muscleMassKg} кг`);
-      if (r.bodyFatPercent !== undefined) p.push(`Мазнини: ${r.bodyFatPercent}%`);
+      if (r.skeletalMuscleKg !== undefined) {
+        p.push(
+          `Скелетен мускул: ${r.skeletalMuscleKg} кг${r.skeletalMusclePercent !== undefined ? ` (${r.skeletalMusclePercent}%)` : ''}`,
+        );
+      }
+      if (r.bodyFatPercent !== undefined) {
+        p.push(
+          `Мазнини: ${r.bodyFatPercent}%${r.fatMassKg !== undefined ? ` (${r.fatMassKg} кг)` : ''}`,
+        );
+      }
+      if (r.bodyWaterKg !== undefined || r.bodyWaterPercent !== undefined) {
+        const waterLabel =
+          r.bodyWaterKg !== undefined
+            ? `${r.bodyWaterKg} кг${r.bodyWaterPercent !== undefined ? ` (${r.bodyWaterPercent}%)` : ''}`
+            : `${r.bodyWaterPercent}%`;
+        p.push(`Вода: ${waterLabel}`);
+      }
+      if (r.bmrKcal !== undefined) p.push(`BMR: ${r.bmrKcal} kcal`);
+      if (r.biaMeasuredAt) p.push(`Условия BIA: ${r.biaMeasuredAt}`);
       if (r.steps !== undefined) p.push(`Крачки: ${r.steps}`);
       if (r.cardioDistanceKm !== undefined) p.push(`Кардио: ${r.cardioDistanceKm} км`);
       if (r.cardioDurationMinutes !== undefined) p.push(`${r.cardioDurationMinutes} мин`);
@@ -1738,15 +1875,18 @@ export function buildCustomGeminiExport(
       return `- ${r.date}: ${p.join(' | ')}`;
     });
 
+    const combinedBody =
+      bodyRows.length > 0 ? `${csvBlock}\n\n${lines.join('\n')}` : '';
+
     blocks.push({
       key: 'bodyWeightAndSteps',
       xmlTag: 'body_weight_and_steps',
-      titleBg: 'Тегло, крачки и телесни метрики',
+      titleBg: 'Тегло, Крачки & BIA Телесен състав (Мускул / Мазнини %)',
       itemCount: bodyRows.length,
       markdownBody:
-        lines.length > 0 ? lines.join('\n') : '_Няма записи за тегло/крачки в избрания период._',
+        combinedBody || '_Няма записи за тегло/BIA/крачки в избрания период._',
       textBody:
-        lines.length > 0 ? lines.join('\n') : 'Няма записи за тегло/крачки в избрания период.',
+        combinedBody || 'Няма записи за тегло/BIA/крачки в избрания период.',
       jsonData: {
         dailyStepsGoal: state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL,
         entries: bodyRows,

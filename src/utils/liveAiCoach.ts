@@ -52,6 +52,7 @@ import {
 } from './vitalsTriageEngine';
 import { formatSignedGrams } from './fitnessMath';
 import { computeMuscleAndHealthReport } from './muscleAndHealthEngine';
+import { computeBiaTrends, extractBiaHistory } from './biaAnalytics';
 import { resolveModelExecutionOrder } from './aiModelRegistry';
 import {
   estimateTokensFromText,
@@ -880,6 +881,45 @@ export function buildUserBiometricContext(
   }
   if (bodyParts.length > 0) {
     lines.push(`- Тяло/Хранене: ${bodyParts.join(' | ')}`);
+  }
+
+  // 3b. Smartwatch BIA Body Composition (latest + 14d smoothed trend)
+  const biaHistory = extractBiaHistory({ dailyLogs: sortedLogsAsc });
+  const biaTrends = computeBiaTrends(biaHistory);
+  if (biaTrends.latest) {
+    const b = biaTrends.latest;
+    const biaParts: string[] = [];
+    if (b.skeletalMuscleKg !== undefined) {
+      biaParts.push(
+        `мускул ${formatNumber(b.skeletalMuscleKg, 1)}кг${b.skeletalMusclePercent !== undefined ? ` (${formatNumber(b.skeletalMusclePercent, 1)}%)` : ''}`,
+      );
+    }
+    if (b.bodyFatPercent !== undefined) {
+      biaParts.push(`мазнини ${formatNumber(b.bodyFatPercent, 1)}%`);
+    }
+    if (b.bodyWaterKg !== undefined) {
+      biaParts.push(`вода ${formatNumber(b.bodyWaterKg, 1)}кг`);
+    } else if (b.bodyWaterPercent !== undefined) {
+      biaParts.push(`вода ${formatNumber(b.bodyWaterPercent, 1)}%`);
+    }
+    const delta14Parts: string[] = [];
+    if (biaTrends.smoothed14d.changeMuscle14dKg !== null) {
+      const dm = biaTrends.smoothed14d.changeMuscle14dKg;
+      delta14Parts.push(`${dm >= 0 ? '+' : ''}${formatNumber(dm, 2)}кг мускул`);
+    }
+    if (biaTrends.smoothed14d.changeFat14dPct !== null) {
+      const df = biaTrends.smoothed14d.changeFat14dPct;
+      delta14Parts.push(`${df >= 0 ? '+' : ''}${formatNumber(df, 1)}% мазн.`);
+    }
+    if (delta14Parts.length > 0) {
+      biaParts.push(`14д тренд ${delta14Parts.join('/')}`);
+    }
+    if (biaTrends.waterNoise.hasWarning) {
+      biaParts.push('воден шум!');
+    }
+    if (biaParts.length > 0) {
+      lines.push(`- BIA часовник (${b.date}): ${biaParts.join(' | ')}`);
+    }
   }
 
   if (sortedLogsAsc.length > 0 || sortedWorkoutsDesc.length > 0) {

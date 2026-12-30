@@ -345,6 +345,53 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
       ? obj.vitalFeelingNote.trim().slice(0, 300)
       : undefined;
 
+  // BIA body composition fields (backward compatible with legacy & alias keys without duplicating keys)
+  const rawRecord = obj as Record<string, unknown>;
+  const rawMuscleVal =
+    obj.muscleMassKg !== undefined
+      ? obj.muscleMassKg
+      : obj.skeletalMuscleKg !== undefined
+        ? obj.skeletalMuscleKg
+        : rawRecord.skeletalMuscle !== undefined
+          ? rawRecord.skeletalMuscle
+          : rawRecord.skeletalMuscleMass;
+  const muscleMassKg = clampOptionalNum(rawMuscleVal, 5, 250, 2);
+  const skeletalMusclePercent = clampOptionalNum(
+    obj.skeletalMusclePercent,
+    5,
+    85,
+    1,
+  );
+  const rawBodyFatPctVal =
+    obj.bodyFatPercent !== undefined
+      ? obj.bodyFatPercent
+      : rawRecord.bodyFat;
+  const bodyFatPercent = clampOptionalNum(rawBodyFatPctVal, 2, 80, 1);
+  const rawFatKgVal =
+    obj.bodyFatKg !== undefined
+      ? obj.bodyFatKg
+      : obj.fatMassKg !== undefined
+        ? obj.fatMassKg
+        : rawRecord.fatMass;
+  const bodyFatKg = clampOptionalNum(rawFatKgVal, 0.5, 250, 2);
+  const bodyWaterKg = clampOptionalNum(obj.bodyWaterKg, 5, 150, 2);
+  const rawWaterPct =
+    obj.bodyWaterPercent !== undefined
+      ? obj.bodyWaterPercent
+      : rawRecord.bodyWater;
+  const bodyWaterPercent =
+    bodyWaterKg === undefined
+      ? clampOptionalNum(rawWaterPct, 20, 85, 1)
+      : clampOptionalNum(obj.bodyWaterPercent, 20, 85, 1);
+  const rawBmrVal =
+    obj.bmrKcal !== undefined ? obj.bmrKcal : rawRecord.bmr;
+  const bmrKcalRaw = clampOptionalNum(rawBmrVal, 600, 8000, 0);
+  const bmrKcal = bmrKcalRaw !== undefined ? Math.round(bmrKcalRaw) : undefined;
+  const biaMeasuredAt =
+    typeof obj.biaMeasuredAt === 'string' && obj.biaMeasuredAt.trim()
+      ? obj.biaMeasuredAt.trim().slice(0, 60)
+      : undefined;
+
   return {
     date: obj.date,
     ...(weightKg !== undefined ? { weightKg } : {}),
@@ -394,6 +441,14 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
     ...(bloodPressureDia !== undefined ? { bloodPressureDia } : {}),
     ...(skinTempDeviationC !== undefined ? { skinTempDeviationC } : {}),
     ...(vitalFeelingNote !== undefined ? { vitalFeelingNote } : {}),
+    ...(muscleMassKg !== undefined ? { muscleMassKg } : {}),
+    ...(skeletalMusclePercent !== undefined ? { skeletalMusclePercent } : {}),
+    ...(bodyFatPercent !== undefined ? { bodyFatPercent } : {}),
+    ...(bodyFatKg !== undefined ? { bodyFatKg } : {}),
+    ...(bodyWaterKg !== undefined ? { bodyWaterKg } : {}),
+    ...(bodyWaterPercent !== undefined ? { bodyWaterPercent } : {}),
+    ...(bmrKcal !== undefined ? { bmrKcal } : {}),
+    ...(biaMeasuredAt !== undefined ? { biaMeasuredAt } : {}),
     ...(typeof obj.watchSyncedAt === 'string' && obj.watchSyncedAt.trim()
       ? { watchSyncedAt: obj.watchSyncedAt.trim() }
       : {}),
@@ -982,6 +1037,14 @@ export function mergePartialDailyLog(
       bloodPressureDia: draft.bloodPressureDia ?? existing?.bloodPressureDia,
       skinTempDeviationC: draft.skinTempDeviationC ?? existing?.skinTempDeviationC,
       vitalFeelingNote: draft.vitalFeelingNote ?? existing?.vitalFeelingNote,
+      muscleMassKg: draft.muscleMassKg ?? draft.skeletalMuscleKg ?? existing?.muscleMassKg ?? existing?.skeletalMuscleKg,
+      skeletalMusclePercent: draft.skeletalMusclePercent ?? existing?.skeletalMusclePercent,
+      bodyFatPercent: draft.bodyFatPercent ?? existing?.bodyFatPercent,
+      bodyFatKg: draft.bodyFatKg ?? draft.fatMassKg ?? existing?.bodyFatKg ?? existing?.fatMassKg,
+      bodyWaterKg: draft.bodyWaterKg ?? existing?.bodyWaterKg,
+      bodyWaterPercent: draft.bodyWaterPercent ?? existing?.bodyWaterPercent,
+      bmrKcal: draft.bmrKcal ?? existing?.bmrKcal,
+      biaMeasuredAt: draft.biaMeasuredAt ?? existing?.biaMeasuredAt,
     };
   }
 
@@ -1014,6 +1077,14 @@ export function mergePartialDailyLog(
     bloodPressureDia: draft.bloodPressureDia ?? existing?.bloodPressureDia,
     skinTempDeviationC: draft.skinTempDeviationC ?? existing?.skinTempDeviationC,
     vitalFeelingNote: draft.vitalFeelingNote ?? existing?.vitalFeelingNote,
+    muscleMassKg: draft.muscleMassKg ?? draft.skeletalMuscleKg ?? existing?.muscleMassKg ?? existing?.skeletalMuscleKg,
+    skeletalMusclePercent: draft.skeletalMusclePercent ?? existing?.skeletalMusclePercent,
+    bodyFatPercent: draft.bodyFatPercent ?? existing?.bodyFatPercent,
+    bodyFatKg: draft.bodyFatKg ?? draft.fatMassKg ?? existing?.bodyFatKg ?? existing?.fatMassKg,
+    bodyWaterKg: draft.bodyWaterKg ?? existing?.bodyWaterKg,
+    bodyWaterPercent: draft.bodyWaterPercent ?? existing?.bodyWaterPercent,
+    bmrKcal: draft.bmrKcal ?? existing?.bmrKcal,
+    biaMeasuredAt: draft.biaMeasuredAt ?? existing?.biaMeasuredAt,
     sexCount: draft.sexCount ?? existing?.sexCount,
     sexTimeHm: draft.sexTimeHm ?? existing?.sexTimeHm,
     masturbationCount: draft.masturbationCount ?? existing?.masturbationCount,
@@ -1105,6 +1176,14 @@ type OptionalDailyLogField =
   | 'bloodPressureDia'
   | 'skinTempDeviationC'
   | 'vitalFeelingNote'
+  | 'muscleMassKg'
+  | 'skeletalMusclePercent'
+  | 'bodyFatPercent'
+  | 'bodyFatKg'
+  | 'bodyWaterKg'
+  | 'bodyWaterPercent'
+  | 'bmrKcal'
+  | 'biaMeasuredAt'
   | 'watchSyncedAt';
 
 export function mergeUnifiedDailyLog(
@@ -1182,6 +1261,24 @@ export function mergeUnifiedDailyLog(
     bloodPressureDia: pick('bloodPressureDia'),
     skinTempDeviationC: pick('skinTempDeviationC'),
     vitalFeelingNote: pick('vitalFeelingNote'),
+    muscleMassKg:
+      draft.muscleMassKg ??
+      draft.skeletalMuscleKg ??
+      (clearedFields?.has('muscleMassKg') || clearedFields?.has('skeletalMuscleKg')
+        ? undefined
+        : existing?.muscleMassKg ?? existing?.skeletalMuscleKg),
+    skeletalMusclePercent: pick('skeletalMusclePercent'),
+    bodyFatPercent: pick('bodyFatPercent'),
+    bodyFatKg:
+      draft.bodyFatKg ??
+      draft.fatMassKg ??
+      (clearedFields?.has('bodyFatKg') || clearedFields?.has('fatMassKg')
+        ? undefined
+        : existing?.bodyFatKg ?? existing?.fatMassKg),
+    bodyWaterKg: pick('bodyWaterKg'),
+    bodyWaterPercent: pick('bodyWaterPercent'),
+    bmrKcal: pick('bmrKcal'),
+    biaMeasuredAt: pick('biaMeasuredAt'),
     watchSyncedAt: pick('watchSyncedAt'),
   };
 }
@@ -1287,7 +1384,15 @@ export function buildLast7CompletedDaysOverview(params: {
       log?.bodyTempC !== undefined ||
       log?.spo2Percent !== undefined ||
       log?.respiratoryRate !== undefined ||
-      log?.bloodPressureSys !== undefined;
+      log?.bloodPressureSys !== undefined ||
+      log?.muscleMassKg !== undefined ||
+      log?.skeletalMuscleKg !== undefined ||
+      log?.bodyFatPercent !== undefined ||
+      log?.bodyFatKg !== undefined ||
+      log?.fatMassKg !== undefined ||
+      log?.bodyWaterKg !== undefined ||
+      log?.bodyWaterPercent !== undefined ||
+      log?.bmrKcal !== undefined;
     const isComplete = morningFilled && (stepsFilled || caloriesFilled);
 
     const energy = log
