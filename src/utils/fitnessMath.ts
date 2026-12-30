@@ -70,6 +70,7 @@ import { sanitizeApiQuotaState } from './quotaTracker';
 import { sanitizeBrainRetentionSettings } from './storageDiagnostics';
 import { sanitizeSiteUiMode } from './moduleToggleManager';
 import { sanitizeBackgroundLearningConfig } from './learningSessionProgress';
+import { sanitizeGeminiCustomExportConfig } from './geminiFileExporter';
 
 export const MUSCLE_GROUPS: MuscleDefinition[] = [
   {
@@ -2448,6 +2449,7 @@ export function parseDiaryPayload(rawText: string): {
     const aiModelSelection = sanitizeAiModelSelection(candidate.aiModelSelection);
     const apiQuotaState = sanitizeApiQuotaState(candidate.apiQuotaState);
     const siteUiMode = sanitizeSiteUiMode(candidate.siteUiMode);
+    const geminiExportPrefs = sanitizeGeminiCustomExportConfig(candidate.geminiExportPrefs);
 
     return {
       ok: true,
@@ -2494,6 +2496,7 @@ export function parseDiaryPayload(rawText: string): {
         ...(aiModelSelection !== undefined ? { aiModelSelection } : {}),
         ...(apiQuotaState !== undefined ? { apiQuotaState } : {}),
         ...(siteUiMode !== undefined ? { siteUiMode } : {}),
+        ...(geminiExportPrefs !== undefined ? { geminiExportPrefs } : {}),
       },
     };
   } catch {

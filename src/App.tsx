@@ -96,6 +96,7 @@ import type {
   DecisionLogEntry,
   DiaryState,
   FitnessGoal,
+  GeminiCustomExportConfig,
   HevyWorkout,
   IllnessEpisode,
   IntradayHealthCheckin,
@@ -133,6 +134,7 @@ import { sanitizeAiModelSelection } from './utils/aiModelRegistry';
 import { sanitizeApiQuotaState, saveLocalApiQuotaState } from './utils/quotaTracker';
 import { sanitizeIllnessEpisodes } from './utils/vitalsTriageEngine';
 import { sanitizeIntradayHealthCheckins } from './utils/vitalsChatSync';
+import { sanitizeGeminiCustomExportConfig } from './utils/geminiFileExporter';
 import {
   resourceGuard,
   sanitizeAiToneMode,
@@ -2383,6 +2385,17 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSaveGeminiExportPrefs(nextPrefs: GeminiCustomExportConfig) {
+    const cleaned = sanitizeGeminiCustomExportConfig(nextPrefs);
+    if (!cleaned) return;
+    const prevState = stateRef.current;
+    const nextState: DiaryState = {
+      ...prevState,
+      geminiExportPrefs: cleaned,
+    };
+    await persistFullStateWithRollback(nextState);
+  }
+
   async function handleSelectiveKnowledgeCleanup(
     targets: SelectiveCleanupTargetId[],
     webKnowledgeSnapshot: WebKnowledgeItem[],
@@ -2777,6 +2790,11 @@ export default function App() {
                   onAfterRestore={handleReloadAfterRestore}
                   onLoadSampleWeek={handleLoadSampleWeek}
                   onResetAll={handleResetAll}
+                  onOpenGeminiExporter={
+                    featureToggles.aiGeminiExportAndBridge
+                      ? () => handleJumpToLegendModuleId('gemini-file-export')
+                      : undefined
+                  }
                 />
               </div>
             </>
@@ -2997,6 +3015,7 @@ export default function App() {
               onSaveAiModelSelection={handleSaveAiModelSelection}
               onSaveApiQuotaState={handleSaveApiQuotaState}
               onSaveIntradayHealthCheckins={handleSaveIntradayHealthCheckins}
+              onSaveGeminiExportPrefs={handleSaveGeminiExportPrefs}
               uiAdaptation={uiAdaptation}
               onUpdateUiAdaptation={handleUpdateUiAdaptation}
               onResetUiAdaptation={handleResetUiAdaptation}

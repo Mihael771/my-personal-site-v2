@@ -1000,6 +1000,70 @@ export interface DiaryState {
   aiModelSelection?: AiModelSelection;
   apiQuotaState?: ApiQuotaState;
   siteUiMode?: SiteUiModeConfig;
+  geminiExportPrefs?: GeminiCustomExportConfig;
+}
+
+export type GeminiExportScopeMode = 'all' | 'last_n_days' | 'custom_range';
+
+export type GeminiExportFileFormat = 'md' | 'txt' | 'json';
+
+export type GeminiExportKnowledgeDetailLevel =
+  | 'pinned_only'
+  | 'compact_index'
+  | 'full_summaries';
+
+export type GeminiExportKnowledgeSource =
+  | 'science'
+  | 'youtube'
+  | 'reddit'
+  | 'stackexchange'
+  | 'manual';
+
+export type GeminiExportChatHistoryScope = 'vitals_only' | 'all_chats';
+
+export interface GeminiCustomExportSections {
+  profileAndGoals: boolean;              // Профил, цели и активни настройки
+  sleepAndReadiness: boolean;            // Сън (общо/Deep/REM/сънен дълг), CNS Tap Test, готовност, енергия
+  extendedVitals: boolean;               // HRV, RHR, температура, SpO2, дишане, кръвно, кожна темп.
+  illnessAndIntradayCheckins: boolean;   // Епизоди на боледуване + почасови Vitals чекини + приети OTC лекарства
+  workoutsAndHevy: boolean;              // Hevy тренировки (упражнения, серии, тежести, обем, рекорди, стави/делоуд)
+  nutritionAndHydration: boolean;        // Хранене, макроси, калории, хидратация и електролити
+  stimulantsAndSaboteurs: boolean;       // Кофеин, никотин, саботьори, „Извън рутина“
+  bodyWeightAndSteps: boolean;           // Тегло, крачки и телесни метрики
+  habitsAndExperiments: boolean;         // Навици, 90-дневен Heatmap и N=1 експерименти
+  decisionsCodexAndNotes: boolean;       // Дневник на решенията, Личен Кодекс, Лични победи и дневни бележки
+  galleryMetadata: boolean;              // Метаданни на снимките от галерията (дата, таг, бележка — БЕЗ Base64)
+  personalBrainRules: boolean;           // Лични правила от localBrainRules
+  webKnowledgeLibrary: boolean;          // Научени статии / YouTube / Reddit / StackExchange от IndexedDB
+  aiChatHistory: boolean;                // История на AI чатовете
+}
+
+export interface GeminiCustomExportConfig {
+  // 1. Времеви обхват
+  scopeMode: GeminiExportScopeMode;
+  lastNDays: number;                 // 1, 2, 3, 7, 14, 30 или произволно число
+  customStartDate?: string;          // YYYY-MM-DD (при 'custom_range')
+  customEndDate?: string;            // YYYY-MM-DD (при 'custom_range')
+
+  // 2. Формат и структура
+  fileFormat: GeminiExportFileFormat; // по подразбиране 'md' (специализиран за Gemini)
+  includeGeminiInstructions: boolean; // <gemini_instructions> блок най-отгоре
+  includeExecutiveSummary: boolean;   // <executive_analytics> (предварително сметнати 14д/30д/общи средни и PRs)
+
+  // 3. Индивидуални отметки за ВСЯКА категория данни в сайта
+  sections: GeminiCustomExportSections;
+
+  // 4. Фини под-филтри за по-големите секции
+  brainRulesFilter?: {
+    domains: ('sport' | 'health')[];       // по подразбиране ['sport', 'health']
+    verifiedOnly: boolean;                 // само потвърдени правила
+  };
+  knowledgeLibraryOptions?: {
+    detailLevel: GeminiExportKnowledgeDetailLevel; // по подразбиране 'compact_index'
+    sources: GeminiExportKnowledgeSource[];        // свободен избор на източници
+    domains: ('sport' | 'health')[];
+  };
+  chatHistoryScope?: GeminiExportChatHistoryScope;
 }
 
 export interface FeatureTogglesConfig {

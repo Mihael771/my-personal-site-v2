@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { AlertTriangle, Download, RotateCcw, Sparkles, Upload } from 'lucide-react';
+import { AlertTriangle, Download, FileText, RotateCcw, Sparkles, Upload } from 'lucide-react';
 import type { DiaryState } from '../types/fitness';
 import {
   buildBackupFilename,
@@ -18,6 +18,7 @@ interface ManualBackupBarProps {
   onAfterRestore: () => Promise<void> | void;
   onLoadSampleWeek?: () => void;
   onResetAll?: () => void;
+  onOpenGeminiExporter?: () => void;
 }
 
 interface PendingRestoreState {
@@ -31,6 +32,7 @@ export function ManualBackupBar({
   onAfterRestore,
   onLoadSampleWeek,
   onResetAll,
+  onOpenGeminiExporter,
 }: ManualBackupBarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -209,6 +211,19 @@ export function ManualBackupBar({
             aria-label="Избери резервно копие (.json)"
             className="hidden"
           />
+
+          {onOpenGeminiExporter && (
+            <button
+              type="button"
+              data-testid="open-gemini-exporter-btn"
+              disabled={downloading || restoring}
+              onClick={onOpenGeminiExporter}
+              className="inline-flex min-h-[44px] items-center justify-center gap-2 rounded-lg border border-sky-400/25 bg-sky-500/10 px-3.5 text-xs font-semibold text-sky-200 transition-colors hover:border-sky-400/45 hover:bg-sky-500/15 hover:text-white disabled:opacity-50 whitespace-nowrap md:min-h-[40px] cursor-pointer"
+            >
+              <FileText className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Конструктор за Gemini (.md/.txt/.json)</span>
+            </button>
+          )}
 
           {onLoadSampleWeek && (
             <button

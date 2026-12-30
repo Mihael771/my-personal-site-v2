@@ -49,6 +49,7 @@ import type {
   DiaryState,
   ExpertDomain,
   ExpertDomainSelection,
+  GeminiCustomExportConfig,
   HevyWorkout,
   IntradayHealthCheckin,
   LiveAiCoachMode,
@@ -89,6 +90,7 @@ import { AiMessageMetaBar } from './AiMessageMetaBar';
 import { AiModelSelectorBar } from './AiModelSelectorBar';
 import { ApiQuotaTrackerPanel } from './ApiQuotaTrackerPanel';
 import { GeminiExportPanel } from './GeminiExportPanel';
+import type { ExportableChatTurn } from '../utils/geminiFileExporter';
 import { DateBlueprintPlannerCard } from './DateBlueprintPlannerCard';
 import { DatingProfilesPanel } from './DatingProfilesPanel';
 import {
@@ -208,6 +210,7 @@ interface LiveCoachPageProps {
   moduleFocusRequest?: ModuleFocusRequest | null;
   pendingPrompt?: LiveCoachPendingPrompt | null;
   onConsumePendingPrompt?: () => void;
+  onSaveGeminiExportPrefs?: (next: GeminiCustomExportConfig) => Promise<void> | void;
   featureToggles?: ResolvedFeatureToggles;
   onOpenModuleControlCenter?: () => void;
 }
@@ -497,6 +500,7 @@ export function LiveCoachPage({
   moduleFocusRequest,
   pendingPrompt,
   onConsumePendingPrompt,
+  onSaveGeminiExportPrefs,
   featureToggles = DEFAULT_FEATURE_TOGGLES,
   onOpenModuleControlCenter,
 }: LiveCoachPageProps) {
@@ -3803,7 +3807,31 @@ export function LiveCoachPage({
             ? [
                 {
                   id: 'gemini-file-export',
-                  node: <GeminiExportPanel diaryState={diaryState} />,
+                  node: (
+                    <GeminiExportPanel
+                      diaryState={diaryState}
+                      webKnowledge={webKnowledge}
+                      liveChatTurns={messages
+                        .filter(
+                          (m) =>
+                            m.mode !== 'lover' && m.detectedDomain !== 'sexology_love',
+                        )
+                        .map<ExportableChatTurn>((m) => ({
+                          id: m.id,
+                          timestampHm: m.timestampHm,
+                          role: m.role,
+                          mode: m.mode,
+                          text: m.text,
+                          isVitals:
+                            m.mode === 'recovery' ||
+                            m.detectedDomain === 'health' ||
+                            /температур|hrv|rhr|spo2|болест|настинк|вирус|симптом|лекарств|vitals/i.test(
+                              m.text,
+                            ),
+                        }))}
+                      onSaveExportPrefs={onSaveGeminiExportPrefs}
+                    />
+                  ),
                 },
               ]
             : []),
