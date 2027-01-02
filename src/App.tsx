@@ -5,6 +5,7 @@ import { BiaBodyCompositionPanel } from './components/BiaBodyCompositionPanel';
 import { BodyComparisonStage } from './components/BodyComparisonStage';
 import { DailyCheckInPage } from './components/DailyCheckInPage';
 import { DatabaseHistoryTable } from './components/DatabaseHistoryTable';
+import { DetailedGoalsInterviewPanel } from './components/DetailedGoalsInterviewPanel';
 import { GoalsSection } from './components/GoalsSection';
 import { HeaderBar } from './components/HeaderBar';
 import { HevyWorkoutsPage } from './components/HevyWorkoutsPage';
@@ -92,15 +93,23 @@ import {
   sanitizeTargetWeight,
   sanitizeTrainingGoal,
 } from './utils/hiddenProgressAndEnvironment';
+import {
+  extractRoutineBrainRules,
+  sanitizeDailyExecutionState,
+  sanitizeDetailedGoalsProfile,
+  syncLegacyFieldsFromDetailedProfile,
+} from './utils/dailyPlannerEngine';
 import type {
   BodyView,
   CoachSubPriority,
   CustomExerciseMapping,
   CustomExerciseMappings,
   DailyBiometricLog,
+  DailyExecutionState,
   DatingProfile,
   DayLog,
   DecisionLogEntry,
+  DetailedGoalsAndRoutineProfile,
   DiaryState,
   FitnessGoal,
   GeminiCustomExportConfig,
@@ -113,6 +122,7 @@ import type {
   MuscleGrowthSettings,
   MuscleId,
   NutritionGoal,
+  PainInjuryEntry,
   PersonalWinEntry,
   AiModelSelection,
   AiToneMode,
@@ -141,6 +151,7 @@ import { sanitizeAiModelSelection } from './utils/aiModelRegistry';
 import { sanitizeApiQuotaState, saveLocalApiQuotaState } from './utils/quotaTracker';
 import { sanitizeIllnessEpisodes } from './utils/vitalsTriageEngine';
 import { sanitizeIntradayHealthCheckins } from './utils/vitalsChatSync';
+import { sanitizePainInjuries } from './utils/injuryGuardEngine';
 import { sanitizeGeminiCustomExportConfig } from './utils/geminiFileExporter';
 import {
   resourceGuard,
@@ -764,8 +775,8 @@ export default function App() {
     }
 
     const mainEl = mainContentRef.current;
-    mainEl?.addEventListener('pointerdown', handleMainInteraction, { passive: true });
-    mainEl?.addEventListener('focusin', handleMainInteraction);
+    mainEl?.addEventListener('click', handleMainInteraction, { passive: true });
+    mainEl?.addEventListener('change', handleMainInteraction, { passive: true });
 
     // Active dwell heartbeat every 5s (only in memory/localStorage — zero database.json writes)
     const dwellTimerId = window.setInterval(() => {
@@ -800,8 +811,8 @@ export default function App() {
     document.addEventListener('visibilitychange', handleVisibilityFlush);
 
     return () => {
-      mainEl?.removeEventListener('pointerdown', handleMainInteraction);
-      mainEl?.removeEventListener('focusin', handleMainInteraction);
+      mainEl?.removeEventListener('click', handleMainInteraction);
+      mainEl?.removeEventListener('change', handleMainInteraction);
       window.clearInterval(dwellTimerId);
       window.clearInterval(batchFlushTimerId);
       document.removeEventListener('visibilitychange', handleVisibilityFlush);
@@ -2089,6 +2100,19 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleUpdatePainInjuries(nextEntries: PainInjuryEntry[]) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizePainInjuries(nextEntries);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { painInjuries: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.painInjuries;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
   async function handleDeleteDecisionLog(decisionId: string) {
     const prevState = stateRef.current;
     const remaining = (prevState.decisionLogs ?? []).filter(
@@ -2272,6 +2296,40 @@ export default function App() {
     };
     if (cleaned.length === 0) {
       delete nextState.intradayHealthCheckins;
+    }
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveDetailedGoalsProfile(
+    nextProfile: DetailedGoalsAndRoutineProfile,
+    options?: { syncBrainRules?: boolean },
+  ) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeDetailedGoalsProfile(nextProfile);
+    if (!cleaned) return;
+    const syncedPatch = syncLegacyFieldsFromDetailedProfile(prevState, cleaned);
+    const nextBrainRules = options?.syncBrainRules
+      ? extractRoutineBrainRules(cleaned, prevState.localBrainRules ?? [])
+      : prevState.localBrainRules;
+    const nextState: DiaryState = {
+      ...prevState,
+      ...syncedPatch,
+      ...(nextBrainRules && nextBrainRules.length > 0
+        ? { localBrainRules: nextBrainRules }
+        : {}),
+    };
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleSaveDailyExecution(nextExecution: DailyExecutionState) {
+    const prevState = stateRef.current;
+    const cleaned = sanitizeDailyExecutionState(nextExecution);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { dailyExecution: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.dailyExecution;
     }
     await persistFullStateWithRollback(nextState);
   }
@@ -2785,6 +2843,36 @@ export default function App() {
 
           {activePageEnabled && activePage === 'goals' && (
             <div data-module-id="goals-tracker">
+              <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
+                <DetailedGoalsInterviewPanel
+                  diaryState={state}
+                  dailyLogs={state.dailyLogs ?? []}
+                  hevyWorkouts={state.hevyWorkouts ?? []}
+                  painInjuries={state.painInjuries ?? []}
+                  geminiApiKey={
+                    state.userSettings?.geminiApiKey ?? state.geminiApiKey ?? ''
+                  }
+                  aiModelSelection={state.aiModelSelection}
+                  apiQuotaState={state.apiQuotaState}
+                  geminiApiEnabled={featureToggles.aiGeminiApiEngine}
+                  onSaveApiQuotaState={handleSaveApiQuotaState}
+                  onSaveProfile={handleSaveDetailedGoalsProfile}
+                  onJumpToModule={handleJumpToLegendModuleId}
+                  onHandoffToLiveCoach={
+                    featureToggles.aiGeneralFitnessCoach
+                      ? (promptText) => {
+                          setPendingCoachPrompt({
+                            mode: 'training',
+                            question: promptText,
+                            seq: Date.now(),
+                          });
+                          navigateToLocation({ page: 'live-coach' });
+                        }
+                      : undefined
+                  }
+                />
+              </div>
+
               <GoalsSection
                 state={state}
                 todayKey={todayKey}
@@ -2876,9 +2964,13 @@ export default function App() {
             <HevyWorkoutsPage
               workouts={state.hevyWorkouts ?? []}
               bodyWeightKg={latestBodyWeightKg}
+              dailyLogs={state.dailyLogs ?? []}
+              illnessEpisodes={state.illnessEpisodes ?? []}
+              painInjuries={state.painInjuries ?? []}
               customExerciseMappings={state.customExerciseMappings}
               onSaveWorkouts={handleSaveHevyWorkouts}
               onSaveCustomExerciseMapping={handleSaveCustomExerciseMapping}
+              onUpdatePainInjuries={handleUpdatePainInjuries}
               onCheckHevyDownloads={
                 isLocalServerHost()
                   ? () => triggerHevyDownloadsSync(true)
@@ -2938,6 +3030,11 @@ export default function App() {
               onOpenBiaPanel={() => handleJumpToLegendModuleId('bia-body-composition')}
               emergencyResetActive={todayEmergencyResetActive}
               onToggleEmergencyReset={handleToggleTodayEmergencyReset}
+              detailedGoalsProfile={state.detailedGoalsProfile}
+              dailyExecution={state.dailyExecution}
+              painInjuries={state.painInjuries ?? []}
+              onSaveDailyExecution={handleSaveDailyExecution}
+              onJumpToModule={handleJumpToLegendModuleId}
               uiAdaptation={uiAdaptation}
               featureToggles={featureToggles}
             />
@@ -2963,6 +3060,9 @@ export default function App() {
               onChangeSubPriorities={handleUpdateSubPriorities}
               onNavigateLocation={(loc) => navigateToLocation(loc)}
               onNavigate={(page) => navigateToPage(page)}
+              painInjuries={state.painInjuries ?? []}
+              onUpdatePainInjuries={handleUpdatePainInjuries}
+              moduleFocusRequest={moduleFocusRequest}
               uiAdaptation={uiAdaptation}
             />
           )}
@@ -3005,6 +3105,7 @@ export default function App() {
               onNavigate={(page) => navigateToPage(page)}
               illnessEpisodes={state.illnessEpisodes ?? []}
               intradayHealthCheckins={state.intradayHealthCheckins ?? []}
+              painInjuries={state.painInjuries ?? []}
               legacyLogs={state.logs}
               muscleGrowthSettings={state.muscleGrowthSettings}
               onUpdateMuscleGrowthSettings={handleUpdateMuscleGrowthSettings}

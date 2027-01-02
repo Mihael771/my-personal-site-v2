@@ -10,6 +10,7 @@ import type {
   IntradayHealthCheckin,
   MuscleGrowthSettings,
   NutritionGoal,
+  PainInjuryEntry,
   PersonalCodexRule,
   PersonalWinEntry,
   SupplementCycleConfig,
@@ -94,6 +95,7 @@ interface AnalysisPreparationPageProps {
   onNavigate?: (page: AppPage) => void;
   illnessEpisodes?: IllnessEpisode[];
   intradayHealthCheckins?: IntradayHealthCheckin[];
+  painInjuries?: PainInjuryEntry[];
   legacyLogs?: Record<string, DayLog>;
   muscleGrowthSettings?: MuscleGrowthSettings;
   onUpdateMuscleGrowthSettings?: (patch: Partial<MuscleGrowthSettings>) => void;
@@ -143,6 +145,7 @@ export function AnalysisPreparationPage({
   onNavigateLocation,
   illnessEpisodes = [],
   intradayHealthCheckins = [],
+  painInjuries = [],
   legacyLogs,
   muscleGrowthSettings,
   onUpdateMuscleGrowthSettings,
@@ -506,6 +509,8 @@ export function AnalysisPreparationPage({
           <div data-module-id="analysis-beat-log">
             <BeatTheLogTab
               hevyWorkouts={hevyWorkouts}
+              painInjuries={painInjuries}
+              customExerciseMappings={customExerciseMappings}
               onNavigateToHevy={() => onNavigateLocation({ page: 'hevy' })}
             />
           </div>

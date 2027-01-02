@@ -173,6 +173,7 @@ export function countDiaryDataItems(state: DiaryState): number {
   const personalWinsCount = state.personalWins?.length ?? 0;
   const datingProfilesCount = state.datingProfiles?.length ?? 0;
   const illnessEpisodesCount = state.illnessEpisodes?.length ?? 0;
+  const painInjuriesCount = state.painInjuries?.length ?? 0;
   return (
     dailyCount +
     hevyCount +
@@ -183,7 +184,8 @@ export function countDiaryDataItems(state: DiaryState): number {
     savedProtocolsCount +
     personalWinsCount +
     datingProfilesCount +
-    illnessEpisodesCount
+    illnessEpisodesCount +
+    painInjuriesCount
   );
 }
 

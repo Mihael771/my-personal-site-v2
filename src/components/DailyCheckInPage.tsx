@@ -91,7 +91,10 @@ import {
 } from '../utils/moduleToggleManager';
 import { VitalsIllnessTriageCard } from './VitalsIllnessTriageCard';
 import { IntradayHealthTrackerCard } from './IntradayHealthTrackerCard';
+import { DailyExecutionPlannerCard } from './DailyExecutionPlannerCard';
+import { SiteUsageGuideCard } from './SiteUsageGuideCard';
 import { detectEarlyIllnessWarning } from '../utils/vitalsTriageEngine';
+import { buildDefaultDetailedGoalsProfile } from '../utils/dailyPlannerEngine';
 
 interface DailyCheckInPageProps {
   dailyLogs: DailyBiometricLog[];
@@ -109,6 +112,11 @@ interface DailyCheckInPageProps {
   illnessEpisodes?: IllnessEpisode[];
   intradayHealthCheckins?: import('../types/fitness').IntradayHealthCheckin[];
   localBrainRules?: import('../types/fitness').LocalBrainRule[];
+  painInjuries?: import('../types/fitness').PainInjuryEntry[];
+  detailedGoalsProfile?: import('../types/fitness').DetailedGoalsAndRoutineProfile;
+  dailyExecution?: import('../types/fitness').DailyExecutionState;
+  onSaveDailyExecution?: (next: import('../types/fitness').DailyExecutionState) => Promise<void>;
+  onJumpToModule?: (moduleId: string) => void;
   onSaveAiModelSelection?: (next: import('../types/fitness').AiModelSelection) => Promise<void>;
   onSaveApiQuotaState?: (next: import('../types/fitness').ApiQuotaState) => Promise<void>;
   onSaveIntradayHealthCheckins?: (next: import('../types/fitness').IntradayHealthCheckin[]) => Promise<void>;
@@ -170,6 +178,11 @@ export function DailyCheckInPage({
   illnessEpisodes = [],
   intradayHealthCheckins = [],
   localBrainRules = [],
+  painInjuries = [],
+  detailedGoalsProfile,
+  dailyExecution,
+  onSaveDailyExecution,
+  onJumpToModule,
   onSaveAiModelSelection,
   onSaveApiQuotaState,
   onSaveIntradayHealthCheckins,
@@ -191,6 +204,16 @@ export function DailyCheckInPage({
 }: DailyCheckInPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
+
+  const effectiveDetailedProfile = useMemo(
+    () =>
+      detailedGoalsProfile ??
+      buildDefaultDetailedGoalsProfile({
+        dailyStepsGoal,
+        userSettings: { goal: trainingGoal },
+      }),
+    [detailedGoalsProfile, dailyStepsGoal, trainingGoal],
+  );
 
   const cardOrderClassMap = useMemo(() => {
     const defaultIds = [
@@ -1845,6 +1868,51 @@ export function DailyCheckInPage({
           </button>
         </div>
       </div>
+
+      {/* Бърз достъп до Плана на деня, Гида за влизане и Подробните цели */}
+      {featureToggles.moduleDailyPlannerAndGuide && (
+        <div
+          data-testid="checkin-planner-shortcuts"
+          className="mt-4 flex flex-wrap items-center gap-2"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              document
+                .querySelector('[data-module-id="daily-execution-planner"]')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/12 bg-[#141B27] px-3 text-xs font-semibold text-slate-200 transition-colors hover:border-[var(--accent)] hover:text-white"
+          >
+            <span>🗓️ План на деня</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              document
+                .querySelector('[data-module-id="site-usage-guide"]')
+                ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+            }}
+            className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/12 bg-[#141B27] px-3 text-xs font-semibold text-slate-200 transition-colors hover:border-[var(--accent)] hover:text-white"
+          >
+            <span>⏱️ Кога да влизам в сайта</span>
+          </button>
+          {onJumpToModule && featureToggles.moduleGoalsAndAdvice && (
+            <button
+              type="button"
+              onClick={() => onJumpToModule('detailed-goals-interview')}
+              className="inline-flex min-h-[34px] items-center gap-1.5 rounded-lg border border-white/12 bg-[#141B27] px-3 text-xs font-semibold text-slate-200 transition-colors hover:border-[var(--accent)] hover:text-white"
+            >
+              <span>
+                🎯{' '}
+                {detailedGoalsProfile?.interviewCompletedAt
+                  ? 'Подробни цели & График'
+                  : 'Дълбоко AI интервю (24 въпроса)'}
+              </span>
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Настройка на безплатния Intervals.icu API Key (еднократно) */}
       {showWatchSettings && (
@@ -4018,6 +4086,40 @@ export function DailyCheckInPage({
           )}
         </div>
       </form>
+
+      {/* Интерактивен модул: 🗓️ План на деня + ⏱️ Кога да влизам в сайта */}
+      {featureToggles.moduleDailyPlannerAndGuide && (
+        <div className="mt-6 space-y-6">
+          <DailyExecutionPlannerCard
+            todayKey={todayKey}
+            profile={effectiveDetailedProfile}
+            execution={dailyExecution}
+            dailyLogs={dailyLogs}
+            hevyWorkouts={hevyWorkouts}
+            illnessEpisodes={illnessEpisodes}
+            painInjuries={painInjuries}
+            geminiApiKey={geminiApiKey}
+            aiModelSelection={aiModelSelection}
+            apiQuotaState={apiQuotaState}
+            geminiApiEnabled={featureToggles.aiGeminiApiEngine}
+            hasCompletedInterview={Boolean(detailedGoalsProfile?.interviewCompletedAt)}
+            onSaveApiQuotaState={onSaveApiQuotaState}
+            onSaveExecution={onSaveDailyExecution ?? (async () => undefined)}
+            onJumpToModule={onJumpToModule}
+          />
+
+          <SiteUsageGuideCard
+            todayKey={todayKey}
+            profile={effectiveDetailedProfile}
+            execution={dailyExecution}
+            dailyLogs={dailyLogs}
+            hevyWorkouts={hevyWorkouts}
+            intradayHealthCheckins={intradayHealthCheckins}
+            illnessEpisodes={illnessEpisodes}
+            onJumpToModule={onJumpToModule}
+          />
+        </div>
+      )}
 
       {/* Интерактивен API асистент: 🩺 Болен ли съм или недоспал? */}
       {featureToggles.aiVitalsTriageAndChat && (

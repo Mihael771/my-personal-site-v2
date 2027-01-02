@@ -21,6 +21,7 @@ import {
   LiveAiCoachSource,
   LocalBrainRule,
   MuscleGrowthSettings,
+  PainInjuryEntry,
   SavedCoachProtocol,
   WebKnowledgeItem,
 } from '../types/fitness';
@@ -53,6 +54,7 @@ import {
 import { formatSignedGrams } from './fitnessMath';
 import { computeMuscleAndHealthReport } from './muscleAndHealthEngine';
 import { computeBiaTrends, extractBiaHistory } from './biaAnalytics';
+import { formatActiveInjuriesContext } from './injuryGuardEngine';
 import { resolveModelExecutionOrder } from './aiModelRegistry';
 import {
   estimateTokensFromText,
@@ -93,6 +95,7 @@ export interface AskLiveAiCoachParams {
   hevyWorkouts?: HevyWorkout[];
   illnessEpisodes?: IllnessEpisode[];
   intradayHealthCheckins?: IntradayHealthCheckin[];
+  painInjuries?: PainInjuryEntry[];
   localBrainRules?: LocalBrainRule[];
   webKnowledge?: WebKnowledgeItem[];
   expertDomain?: ExpertDomainSelection;
@@ -709,7 +712,8 @@ export function buildUserBiometricContext(
   hevyWorkouts: HevyWorkout[] = [],
   illnessEpisodes: IllnessEpisode[] = [],
   intradayHealthCheckins: IntradayHealthCheckin[] = [],
-  muscleGrowthSettings?: MuscleGrowthSettings
+  muscleGrowthSettings?: MuscleGrowthSettings,
+  painInjuries: PainInjuryEntry[] = []
 ): string {
   const sortedLogsAsc = [...dailyLogs]
     .filter((log) => Boolean(log?.date))
@@ -845,6 +849,11 @@ export function buildUserBiometricContext(
   );
   if (intradayBlock) {
     lines.push(...intradayBlock.split('\n'));
+  }
+
+  const injuriesCtx = formatActiveInjuriesContext(painInjuries);
+  if (injuriesCtx) {
+    lines.push(`- ${injuriesCtx}`);
   }
 
   // 3. Steps, Weight, Calories & Protein (merged compact line)
@@ -1674,6 +1683,7 @@ export async function askLiveAiCoach({
   hevyWorkouts = [],
   illnessEpisodes = [],
   intradayHealthCheckins = [],
+  painInjuries = [],
   localBrainRules = [],
   webKnowledge = [],
   expertDomain = 'auto',
@@ -1713,7 +1723,9 @@ export async function askLiveAiCoach({
         dailyLogs,
         hevyWorkouts,
         illnessEpisodes,
-        intradayHealthCheckins
+        intradayHealthCheckins,
+        undefined,
+        painInjuries
       )
     : '';
 
@@ -2697,6 +2709,8 @@ export function buildLocalDatabaseCoachAnswer(params: {
   webKnowledge?: WebKnowledgeItem[];
   expertDomain?: ExpertDomainSelection;
   todayKey?: string;
+  detailedGoalsProfile?: import('../types/fitness').DetailedGoalsAndRoutineProfile;
+  dailyExecution?: import('../types/fitness').DailyExecutionState;
 }): LocalDatabaseCoachAnswerResult {
   const cleanQuestion = params.question.trim();
   const dailyLogs = params.dailyLogs ?? [];
@@ -2806,6 +2820,23 @@ export function buildLocalDatabaseCoachAnswer(params: {
         '**Твоите актуални данни от базата:** Все още няма достатъчно записани биометрични дни или тренировки — попълни Дневния чекин за още по-точни локални препоръки.',
       );
     }
+  }
+
+  // 2b. Detailed Goals & Real Daily Routine context (when configured)
+  if (params.detailedGoalsProfile) {
+    const dp = params.detailedGoalsProfile;
+    const goalBits = [
+      `Фокус: ${dp.goals.primaryFocus}`,
+      `Крачки: ${dp.goals.dailyStepsTarget} (мин. ${dp.goals.minStepsFloor})`,
+      `Зала: ${dp.goals.workoutsPerWeekTarget}x/седм (${dp.goals.preferredWorkoutDays.join(', ') || 'гъвкаво'})`,
+      `Сън: ${dp.goals.targetSleepHours}ч (${dp.routine.weekdayWakeTime}–${dp.routine.weekdayBedTime})`,
+    ];
+    const execBit =
+      params.dailyExecution && params.dailyExecution.date === todayKey
+        ? ` | Днес: режим ${params.dailyExecution.dayType}, отметнати ${params.dailyExecution.completedBlockIds.length} блока${params.dailyExecution.customAdjustmentsNote ? ` („${params.dailyExecution.customAdjustmentsNote}“)` : ''}`
+        : '';
+    sections.push(`**Подробни цели и реален график:**\n• ${goalBits.join(' · ')}${execBit}`);
+    detailParts.push('Цели & График');
   }
 
   // 3. Matched Personal Rules from Local Brain

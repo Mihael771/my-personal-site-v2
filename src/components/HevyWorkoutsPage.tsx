@@ -9,6 +9,7 @@ import {
   Pencil,
   RefreshCw,
   Search,
+  Target,
   Trash2,
   Upload,
   X,
@@ -17,7 +18,10 @@ import type { HevyAutoSyncResult } from '../services/hevyAutoSync';
 import type {
   CustomExerciseMapping,
   CustomExerciseMappings,
+  DailyBiometricLog,
   HevyWorkout,
+  IllnessEpisode,
+  PainInjuryEntry,
   WorkoutEnvironment,
 } from '../types/fitness';
 import { findUnrecognizedExercises } from '../utils/exerciseMuscleEngine';
@@ -42,18 +46,23 @@ import { ExerciseMuscleEditorModal } from './ExerciseMuscleEditorModal';
 import { ExerciseMuscleTags } from './ExerciseMuscleTags';
 import { ExerciseTechniqueModal } from './ExerciseTechniqueModal';
 import { HevyExerciseProgressModule } from './HevyExerciseProgressModule';
+import { TodayLiftPlannerTab } from './hevy/TodayLiftPlannerTab';
 
 import type { ModuleFocusRequest } from '../utils/moduleSearchIndex';
 
 interface HevyWorkoutsPageProps {
   workouts: HevyWorkout[];
   bodyWeightKg?: number | null;
+  dailyLogs?: DailyBiometricLog[];
+  illnessEpisodes?: IllnessEpisode[];
+  painInjuries?: PainInjuryEntry[];
   customExerciseMappings?: CustomExerciseMappings;
   onSaveWorkouts: (nextWorkouts: HevyWorkout[]) => Promise<void>;
   onSaveCustomExerciseMapping: (
     exerciseTitle: string,
     mapping: CustomExerciseMapping | null,
   ) => Promise<void>;
+  onUpdatePainInjuries?: (next: PainInjuryEntry[]) => Promise<void>;
   onCheckHevyDownloads?: () => Promise<HevyAutoSyncResult | null>;
   moduleFocusRequest?: ModuleFocusRequest | null;
 }
@@ -87,9 +96,13 @@ function formatDuration(seconds: number | undefined): string {
 export function HevyWorkoutsPage({
   workouts,
   bodyWeightKg = null,
+  dailyLogs = [],
+  illnessEpisodes = [],
+  painInjuries = [],
   customExerciseMappings,
   onSaveWorkouts,
   onSaveCustomExerciseMapping,
+  onUpdatePainInjuries,
   onCheckHevyDownloads,
   moduleFocusRequest,
 }: HevyWorkoutsPageProps) {
@@ -106,7 +119,7 @@ export function HevyWorkoutsPage({
   const [editingExerciseTitle, setEditingExerciseTitle] = useState<string | null>(
     null,
   );
-  const [activeTab, setActiveTab] = useState<'history' | 'library'>(
+  const [activeTab, setActiveTab] = useState<'history' | 'today-lift' | 'library'>(
     moduleFocusRequest?.subAction?.hevyTab ?? 'history',
   );
   const [techniqueQuery, setTechniqueQuery] = useState<string | null>(null);
@@ -286,7 +299,13 @@ export function HevyWorkoutsPage({
     <section
       id="hevy"
       data-testid="hevy-workouts-page"
-      data-module-id={activeTab === 'library' ? 'hevy-library' : 'hevy-workouts'}
+      data-module-id={
+        activeTab === 'library'
+          ? 'hevy-library'
+          : activeTab === 'today-lift'
+            ? 'hevy-today-lift'
+            : 'hevy-workouts'
+      }
       aria-label="Тренировки (Hevy)"
       className="mx-auto max-w-[1280px] px-4 py-8 sm:px-6"
     >
@@ -310,11 +329,11 @@ export function HevyWorkoutsPage({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
           <div
             role="tablist"
             aria-label="Изглед на раздела Тренировки"
-            className="inline-flex items-center gap-1 rounded-lg border border-white/12 bg-[#141B27] p-1"
+            className="flex flex-wrap items-center gap-1 rounded-lg border border-white/12 bg-[#141B27] p-1 max-w-full"
           >
             <button
               type="button"
@@ -334,6 +353,21 @@ export function HevyWorkoutsPage({
             <button
               type="button"
               role="tab"
+              aria-selected={activeTab === 'today-lift'}
+              data-testid="hevy-tab-today-lift"
+              onClick={() => setActiveTab('today-lift')}
+              className={`inline-flex h-8 items-center gap-1.5 rounded-md px-3 text-xs font-medium transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                activeTab === 'today-lift'
+                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
+                  : 'text-slate-300 hover:text-white'
+              }`}
+            >
+              <Target className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Какво да вдигам днес?</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
               aria-selected={activeTab === 'library'}
               data-testid="hevy-tab-library"
               onClick={() => setActiveTab('library')}
@@ -344,7 +378,7 @@ export function HevyWorkoutsPage({
               }`}
             >
               <BookOpen className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>Библиотека с упражнения</span>
+              <span>Библиотека</span>
             </button>
           </div>
 
@@ -387,6 +421,19 @@ export function HevyWorkoutsPage({
           onSelectExercise={(item) => {
             setTechniqueQuery(null);
             setDirectTechniqueItem(item);
+          }}
+        />
+      ) : activeTab === 'today-lift' ? (
+        <TodayLiftPlannerTab
+          workouts={workouts}
+          dailyLogs={dailyLogs}
+          illnessEpisodes={illnessEpisodes}
+          painInjuries={painInjuries}
+          customExerciseMappings={customExerciseMappings}
+          onUpdatePainInjuries={onUpdatePainInjuries}
+          onOpenTechnique={(exerciseName) => {
+            setDirectTechniqueItem(null);
+            setTechniqueQuery(exerciseName);
           }}
         />
       ) : (

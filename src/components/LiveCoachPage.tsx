@@ -37,6 +37,7 @@ import {
   DEFAULT_FEATURE_TOGGLES,
   type ResolvedFeatureToggles,
 } from '../utils/moduleToggleManager';
+import { formatDetailedGoalsAndRoutineContextBlock } from '../utils/dailyPlannerEngine';
 import type {
   AiMessageMeta,
   AiModelSelection,
@@ -856,8 +857,23 @@ export function LiveCoachPage({
   );
 
   const biometricContextPreview = useMemo(
-    () => buildUserBiometricContext(dailyLogs, hevyWorkouts),
-    [dailyLogs, hevyWorkouts],
+    () =>
+      buildUserBiometricContext(
+        dailyLogs,
+        hevyWorkouts,
+        diaryState?.illnessEpisodes ?? [],
+        intradayHealthCheckins ?? [],
+        diaryState?.muscleGrowthSettings,
+        diaryState?.painInjuries ?? [],
+      ),
+    [
+      dailyLogs,
+      hevyWorkouts,
+      diaryState?.illnessEpisodes,
+      intradayHealthCheckins,
+      diaryState?.muscleGrowthSettings,
+      diaryState?.painInjuries,
+    ],
   );
 
   const hasApiKey = geminiApiKey.trim().length > 0;
@@ -1329,6 +1345,8 @@ export function LiveCoachPage({
         localBrainRules: effectiveBrainRules,
         webKnowledge: matchedWebStudies,
         expertDomain: activeDomainForQuery,
+        detailedGoalsProfile: diaryState?.detailedGoalsProfile,
+        dailyExecution: diaryState?.dailyExecution,
       });
 
       const usageNowIso = new Date().toISOString();
@@ -1526,6 +1544,11 @@ export function LiveCoachPage({
         }
       }
 
+      const detailedGoalsContextBlock = formatDetailedGoalsAndRoutineContextBlock(
+        diaryState?.detailedGoalsProfile,
+        diaryState?.dailyExecution,
+      );
+
       const apiParams = {
         apiKey: geminiApiKey.trim(),
         mode: targetMode,
@@ -1535,6 +1558,7 @@ export function LiveCoachPage({
         hevyWorkouts: includeBiometrics ? hevyWorkouts : [],
         illnessEpisodes: includeBiometrics ? (diaryState?.illnessEpisodes ?? []) : [],
         intradayHealthCheckins: includeBiometrics ? effectiveIntradayCheckins : [],
+        painInjuries: includeBiometrics ? (diaryState?.painInjuries ?? []) : [],
         localBrainRules: effectiveBrainRules,
         webKnowledge: matchedWebStudies,
         expertDomain,
@@ -1552,6 +1576,9 @@ export function LiveCoachPage({
         onQuotaStateChange: (nextQuota: ApiQuotaState) => {
           void onSaveApiQuotaState?.(nextQuota);
         },
+        ...(detailedGoalsContextBlock
+          ? { extraContextBlock: detailedGoalsContextBlock }
+          : {}),
         signal: controller.signal,
       };
 

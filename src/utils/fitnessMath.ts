@@ -43,6 +43,7 @@ import { sanitizeDecisionLogs } from './decisionJournal';
 import { sanitizeCustomExerciseMappings } from './exerciseMuscleEngine';
 import { sanitizeUserSettings } from './hiddenProgressAndEnvironment';
 import { sanitizeHevyWorkoutsArray } from './hevyParser';
+import { sanitizePainInjuries } from './injuryGuardEngine';
 import {
   sanitizeDatingProfiles,
   sanitizeExternalGeminiUrl,
@@ -57,6 +58,10 @@ import {
 } from './localBrain';
 import { sanitizeMediaGallery } from './imageVault';
 import { sanitizePersonalWins } from './personalMomentumEngine';
+import {
+  sanitizeDailyExecutionState,
+  sanitizeDetailedGoalsProfile,
+} from './dailyPlannerEngine';
 import { sanitizeUiAdaptation } from './adaptiveUiEngine';
 import { sanitizeIllnessEpisodes } from './vitalsTriageEngine';
 import { sanitizeIntradayHealthCheckins } from './vitalsChatSync';
@@ -2446,10 +2451,13 @@ export function parseDiaryPayload(rawText: string): {
     const intradayHealthCheckins = sanitizeIntradayHealthCheckins(
       candidate.intradayHealthCheckins,
     );
+    const painInjuries = sanitizePainInjuries(candidate.painInjuries);
     const aiModelSelection = sanitizeAiModelSelection(candidate.aiModelSelection);
     const apiQuotaState = sanitizeApiQuotaState(candidate.apiQuotaState);
     const siteUiMode = sanitizeSiteUiMode(candidate.siteUiMode);
     const geminiExportPrefs = sanitizeGeminiCustomExportConfig(candidate.geminiExportPrefs);
+    const detailedGoalsProfile = sanitizeDetailedGoalsProfile(candidate.detailedGoalsProfile);
+    const dailyExecution = sanitizeDailyExecutionState(candidate.dailyExecution);
 
     return {
       ok: true,
@@ -2493,10 +2501,13 @@ export function parseDiaryPayload(rawText: string): {
         ...(siteLimitsConfig !== undefined ? { siteLimitsConfig } : {}),
         ...(illnessEpisodes !== undefined ? { illnessEpisodes } : {}),
         ...(intradayHealthCheckins !== undefined ? { intradayHealthCheckins } : {}),
+        ...(painInjuries !== undefined ? { painInjuries } : {}),
         ...(aiModelSelection !== undefined ? { aiModelSelection } : {}),
         ...(apiQuotaState !== undefined ? { apiQuotaState } : {}),
         ...(siteUiMode !== undefined ? { siteUiMode } : {}),
         ...(geminiExportPrefs !== undefined ? { geminiExportPrefs } : {}),
+        ...(detailedGoalsProfile !== undefined ? { detailedGoalsProfile } : {}),
+        ...(dailyExecution !== undefined ? { dailyExecution } : {}),
       },
     };
   } catch {

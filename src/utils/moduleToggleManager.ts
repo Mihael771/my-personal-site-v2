@@ -31,6 +31,7 @@ export const ALL_FEATURE_TOGGLE_KEYS: FeatureToggleKey[] = [
   'moduleGoalsAndAdvice',
   'moduleBodyAndMuscles',
   'moduleCalendarHistory',
+  'moduleDailyPlannerAndGuide',
 ];
 
 export const AI_FEATURE_TOGGLE_KEYS: FeatureToggleKey[] = [
@@ -54,6 +55,7 @@ export const SITE_MODULE_TOGGLE_KEYS: FeatureToggleKey[] = [
   'moduleGoalsAndAdvice',
   'moduleBodyAndMuscles',
   'moduleCalendarHistory',
+  'moduleDailyPlannerAndGuide',
 ];
 
 export const DEFAULT_FEATURE_TOGGLES: ResolvedFeatureToggles = {
@@ -74,6 +76,7 @@ export const DEFAULT_FEATURE_TOGGLES: ResolvedFeatureToggles = {
   moduleGoalsAndAdvice: true,
   moduleBodyAndMuscles: true,
   moduleCalendarHistory: true,
+  moduleDailyPlannerAndGuide: true,
 };
 
 export interface ToggleableFeatureMeta {
@@ -261,6 +264,16 @@ export const TOGGLEABLE_FEATURES_CATALOG: ToggleableFeatureMeta[] = [
       'Скрива „Календар“ и „История“ от менюто „Още“. Никакви исторически записи не се трият.',
     legendModuleIds: ['calendar-overview', 'history-log-table'],
   },
+  {
+    key: 'moduleDailyPlannerAndGuide',
+    group: 'site',
+    label: 'План на деня & Кога да влизам в сайта',
+    shortDescription:
+      'Почасов план за крачки/тренировка/сън според Vitals и жив гид „Кога да влизам в сайта“ с авто-отмятане.',
+    impactWhenOff:
+      'Скрива картите за дневен план и гида за влизане в таб „Днес“. Подробните ти цели и график остават запазени.',
+    legendModuleIds: ['daily-execution-planner', 'site-usage-guide'],
+  },
 ];
 
 export interface ModulePresetDefinition {
@@ -333,6 +346,7 @@ export const MODULE_PRESETS: ModulePresetDefinition[] = [
       moduleGoalsAndAdvice: false,
       moduleBodyAndMuscles: false,
       moduleCalendarHistory: true,
+      moduleDailyPlannerAndGuide: false,
     },
   },
 ];
@@ -409,6 +423,7 @@ export function resolveFeatureToggles(
     moduleGoalsAndAdvice: src.moduleGoalsAndAdvice ?? true,
     moduleBodyAndMuscles: src.moduleBodyAndMuscles ?? true,
     moduleCalendarHistory: src.moduleCalendarHistory ?? true,
+    moduleDailyPlannerAndGuide: src.moduleDailyPlannerAndGuide ?? true,
   };
 }
 
@@ -549,8 +564,12 @@ const LEGEND_MODULE_TOGGLE_MAP: Record<string, FeatureToggleKey> = {
   'visual-media-vault': 'moduleVisualMediaVault',
   'ui-adaptation-panel': 'moduleUiAdaptation',
   'hevy-workouts': 'moduleHevyWorkouts',
+  'hevy-today-lift': 'moduleHevyWorkouts',
   'hevy-library': 'moduleHevyWorkouts',
   'goals-tracker': 'moduleGoalsAndAdvice',
+  'detailed-goals-interview': 'moduleGoalsAndAdvice',
+  'daily-execution-planner': 'moduleDailyPlannerAndGuide',
+  'site-usage-guide': 'moduleDailyPlannerAndGuide',
   'coach-offline-chat': 'moduleGoalsAndAdvice',
   'coach-body-battery': 'moduleGoalsAndAdvice',
   'coach-readiness-hub': 'moduleGoalsAndAdvice',
@@ -558,6 +577,7 @@ const LEGEND_MODULE_TOGGLE_MAP: Record<string, FeatureToggleKey> = {
   'coach-workout-generator': 'moduleGoalsAndAdvice',
   'coach-muscle-recovery': 'moduleGoalsAndAdvice',
   'coach-deload-planner': 'moduleGoalsAndAdvice',
+  'pain-injury-diary': 'moduleGoalsAndAdvice',
   'coach-weekly-plan': 'moduleGoalsAndAdvice',
   'coach-exercise-recommender': 'moduleGoalsAndAdvice',
   'coach-habit-detective': 'moduleGoalsAndAdvice',

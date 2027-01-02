@@ -1,6 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Search } from 'lucide-react';
-import type { HevyWorkout } from '../../types/fitness';
+import { AlertTriangle, Check, Copy, Search } from 'lucide-react';
+import type {
+  CustomExerciseMappings,
+  HevyWorkout,
+  PainInjuryEntry,
+} from '../../types/fitness';
 import {
   buildBeatTheLogTargets,
   formatTargetsForClipboard,
@@ -8,9 +12,12 @@ import {
 } from '../../utils/analysisPrep';
 import { formatBgDate, formatNumberBg } from '../../utils/fitnessMath';
 import { getExercisesSortedByFrequency } from '../../utils/hevyProgress';
+import { evaluateExerciseAgainstInjuries } from '../../utils/injuryGuardEngine';
 
 interface BeatTheLogTabProps {
   hevyWorkouts: HevyWorkout[];
+  painInjuries?: PainInjuryEntry[];
+  customExerciseMappings?: CustomExerciseMappings;
   onNavigateToHevy: () => void;
 }
 
@@ -42,6 +49,8 @@ async function copyTextSafe(text: string): Promise<boolean> {
 
 export function BeatTheLogTab({
   hevyWorkouts,
+  painInjuries = [],
+  customExerciseMappings,
   onNavigateToHevy,
 }: BeatTheLogTabProps) {
   const routines = useMemo(
@@ -259,11 +268,22 @@ export function BeatTheLogTab({
         >
           {targets.map((target) => {
             const isWeightUp = target.strategy === 'increase_weight';
+            const injuryEval = evaluateExerciseAgainstInjuries(
+              target.exerciseTitle,
+              painInjuries,
+              customExerciseMappings,
+            );
             return (
               <article
                 key={target.exerciseTitle}
                 data-testid={`beat-target-${target.exerciseTitle}`}
-                className="flex flex-col justify-between rounded-2xl border border-white/10 bg-[#0F141F] p-5"
+                className={`flex flex-col justify-between rounded-2xl border p-5 ${
+                  injuryEval.risk === 'blocked'
+                    ? 'border-rose-500/45 bg-rose-950/15'
+                    : injuryEval.risk === 'caution'
+                      ? 'border-amber-500/35 bg-[#0F141F]'
+                      : 'border-white/10 bg-[#0F141F]'
+                }`}
               >
                 <div>
                   <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -272,10 +292,22 @@ export function BeatTheLogTab({
                     </h3>
                     <span
                       className={`text-xs font-semibold ${
-                        isWeightUp ? 'text-emerald-400' : 'text-sky-300'
+                        injuryEval.risk === 'blocked'
+                          ? 'text-rose-400'
+                          : injuryEval.risk === 'caution'
+                            ? 'text-amber-300'
+                            : isWeightUp
+                              ? 'text-emerald-400'
+                              : 'text-sky-300'
                       }`}
                     >
-                      {isWeightUp ? '+2.5 kg прогресия' : '+1 повторение'}
+                      {injuryEval.risk === 'blocked'
+                        ? 'Анти-травма: Замени'
+                        : injuryEval.risk === 'caution'
+                          ? 'Внимание (болка)'
+                          : isWeightUp
+                            ? '+2.5 kg прогресия'
+                            : '+1 повторение'}
                     </span>
                   </div>
 
@@ -291,6 +323,23 @@ export function BeatTheLogTab({
                       → {target.targetLine}
                     </div>
                   </div>
+
+                  {injuryEval.risk !== 'safe' && (
+                    <div className="mt-3 rounded-lg border border-amber-500/30 bg-amber-950/20 px-3 py-2 text-xs text-amber-100 flex items-start gap-2">
+                      <AlertTriangle
+                        className={`h-3.5 w-3.5 mt-0.5 shrink-0 ${
+                          injuryEval.risk === 'blocked' ? 'text-rose-400' : 'text-amber-300'
+                        }`}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        {injuryEval.reasonsBg[0]}
+                        {injuryEval.safeAlternatives[0]
+                          ? ` Алтернатива: ${injuryEval.safeAlternatives[0]}.`
+                          : ''}
+                      </span>
+                    </div>
+                  )}
                 </div>
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-white/8 pt-3 text-xs">

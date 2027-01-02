@@ -28,6 +28,15 @@ import { computeMuscleAndHealthReport } from './muscleAndHealthEngine';
 import { evaluateTreatmentSafety, formatTimeHm } from './vitalsChatSync';
 import { computeVitalsBaselines } from './vitalsTriageEngine';
 import { computeBiaTrends, extractBiaHistory } from './biaAnalytics';
+import {
+  PAIN_SIDE_LABELS,
+  PAIN_STATUS_LABELS,
+  PAIN_TYPE_LABELS,
+  PAIN_ZONE_META,
+  formatActiveInjuriesContext,
+  getEffectivePainSeverity,
+} from './injuryGuardEngine';
+import { formatDetailedGoalsAndRoutineContextBlock } from './dailyPlannerEngine';
 
 export const GEMINI_EXPORT_PREFS_STORAGE_KEY = 'fizioprogres_gemini_export_prefs_v1';
 export const GEMINI_CONTEXT_WINDOW_TOKENS = 1_000_000;
@@ -1075,6 +1084,7 @@ function buildExecutiveAnalyticsData(
           symptoms: activeIllness.symptoms,
         }
       : null,
+    activePainInjuriesSummary: formatActiveInjuriesContext(state.painInjuries ?? []) || null,
     topExercisePrsAllTime: topPrsAllTime,
     topExercisePrsInWindow: topPrsSelected,
   };
@@ -1174,6 +1184,10 @@ function formatExecutiveAnalyticsMarkdown(
     lines.push(
       `- Активно боледуване от ${ill.startDate} [${ill.status}/${ill.classification}]: симптоми ${ill.symptoms.join(', ') || '—'}${ill.peakTempC ? `, пик ${ill.peakTempC}°C` : ''}`,
     );
+  }
+
+  if (exec.activePainInjuriesSummary) {
+    lines.push(`- ${exec.activePainInjuriesSummary}`);
   }
 
   if (exec.topExercisePrsAllTime.length > 0) {
@@ -1357,12 +1371,24 @@ export function buildCustomGeminiExport(
         `- Цел #${g.slotIndex}: ${g.title} — цел ${g.targetValue} ${unitText} (старт ${g.startDate}, срок ${g.targetDate})`,
       );
     }
+    if (state.detailedGoalsProfile) {
+      mdLines.push(
+        '',
+        formatDetailedGoalsAndRoutineContextBlock(
+          state.detailedGoalsProfile,
+          state.dailyExecution,
+        ),
+      );
+    }
     const textBody = mdLines.join('\n');
     blocks.push({
       key: 'profileAndGoals',
       xmlTag: 'profile_and_goals',
       titleBg: 'Профил, цели и активни настройки',
-      itemCount: 1 + activeGoals.length,
+      itemCount:
+        1 +
+        activeGoals.length +
+        (state.detailedGoalsProfile ? 1 : 0),
       markdownBody: textBody,
       textBody,
       jsonData: {
@@ -1371,6 +1397,10 @@ export function buildCustomGeminiExport(
         userSettings: safeUserSettings,
         muscleGrowthSettings: state.muscleGrowthSettings,
         activeGoals,
+        ...(state.detailedGoalsProfile
+          ? { detailedGoalsProfile: state.detailedGoalsProfile }
+          : {}),
+        ...(state.dailyExecution ? { dailyExecution: state.dailyExecution } : {}),
       },
     });
   }
@@ -1620,11 +1650,25 @@ export function buildCustomGeminiExport(
         txtLines.push(line);
       }
     }
+    const painEntries = state.painInjuries ?? [];
+    if (painEntries.length > 0) {
+      mdLines.push('#### Дневник на болки и ставни сигнали (Анти-травма)');
+      txtLines.push('Дневник на болки и ставни сигнали (Анти-травма):');
+      for (const p of painEntries) {
+        const sev = getEffectivePainSeverity(p);
+        const z = PAIN_ZONE_META[p.zone]?.labelBg ?? p.zone;
+        const triggers = p.triggerExercises.length > 0 ? ` | тригери: ${p.triggerExercises.join(', ')}` : '';
+        const rehab = p.rehabOrWarmupNote ? ` | рехаб: ${sanitizeInlineText(p.rehabOrWarmupNote)}` : '';
+        const line = `- [${PAIN_STATUS_LABELS[p.status]}] ${z} (${PAIN_SIDE_LABELS[p.side]}, ${sev}/10, ${PAIN_TYPE_LABELS[p.painType]}, от ${p.dateStarted}${p.dateResolved ? ` до ${p.dateResolved}` : ''})${triggers}${rehab}`;
+        mdLines.push(line);
+        txtLines.push(line);
+      }
+    }
     blocks.push({
       key: 'workoutsAndHevy',
       xmlTag: 'workouts_and_hevy',
-      titleBg: 'Hevy тренировки, упражнения, обеми и PR',
-      itemCount: filteredWorkouts.length,
+      titleBg: 'Hevy тренировки, упражнения, обеми, PR и ставни болки',
+      itemCount: filteredWorkouts.length + painEntries.length,
       markdownBody:
         mdLines.length > 0 ? mdLines.join('\n') : '_Няма записани Hevy тренировки в избрания период._',
       textBody:
@@ -1633,6 +1677,7 @@ export function buildCustomGeminiExport(
         workoutsCount: filteredWorkouts.length,
         topPrsInWindow: prs,
         hevyWorkouts: filteredWorkouts,
+        painInjuries: painEntries,
         trainedMusclesByDate: trainedLegacy.map((d) => ({
           date: d.date,
           muscles: d.muscles,

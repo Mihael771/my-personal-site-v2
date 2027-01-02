@@ -13,10 +13,12 @@ import type {
   DailyBiometricLog,
   DayLog,
   HevyWorkout,
+  PainInjuryEntry,
   TrainingGoalPhase,
   UiAdaptationState,
   UserProfile,
 } from '../types/fitness';
+import type { ModuleFocusRequest } from '../utils/moduleSearchIndex';
 import { computeAcwrReport } from '../utils/analysisPrep';
 import {
   computeAiReadinessScore,
@@ -77,6 +79,9 @@ interface IntelligentCoachPageProps {
   onChangeSubPriorities: (nextSubPriorities: CoachSubPriority[]) => Promise<void>;
   onNavigateLocation: (location: NavLocation) => void;
   onNavigate?: (page: AppPage) => void;
+  painInjuries?: PainInjuryEntry[];
+  onUpdatePainInjuries?: (next: PainInjuryEntry[]) => Promise<void>;
+  moduleFocusRequest?: ModuleFocusRequest | null;
   uiAdaptation?: UiAdaptationState;
 }
 
@@ -127,6 +132,9 @@ export function IntelligentCoachPage({
   onChangeTrainingGoal,
   onChangeSubPriorities,
   onNavigateLocation,
+  painInjuries = [],
+  onUpdatePainInjuries,
+  moduleFocusRequest,
   uiAdaptation,
 }: IntelligentCoachPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
@@ -890,6 +898,11 @@ export function IntelligentCoachPage({
                       hevyWorkouts={hevyWorkouts}
                       dailyLogs={dailyLogs}
                       todayKey={todayKey}
+                      painInjuries={painInjuries}
+                      customExerciseMappings={customExerciseMappings}
+                      onUpdatePainInjuries={onUpdatePainInjuries}
+                      requestedSubTab={moduleFocusRequest?.subAction?.deloadSubTab}
+                      requestSeq={moduleFocusRequest?.seq}
                       onOpenTechnique={setTechniqueQuery}
                     />
                   </div>

@@ -4,8 +4,10 @@ import type {
   IllnessDailyCheckin,
   IllnessEpisode,
   IllnessEpisodeStatus,
+  PainInjuryEntry,
   VitalsClassification,
 } from '../types/fitness';
+import { formatActiveInjuriesContext } from './injuryGuardEngine';
 
 export interface VitalsSnapshot {
   date: string;
@@ -1213,8 +1215,9 @@ export function buildVitalsExternalGeminiPacket(params: {
   freeNote: string;
   qaAnswers: VitalsQaAnswer[];
   assessment?: FinalVitalsAssessment | null;
+  painInjuries?: PainInjuryEntry[];
 }): string {
-  const { vitals, baselines, symptoms, freeNote, qaAnswers, assessment } = params;
+  const { vitals, baselines, symptoms, freeNote, qaAnswers, assessment, painInjuries } = params;
   const lines: string[] = [
     '🩺 ПЪЛЕН VITALS ПРЕГЛЕД — „Болен ли съм или недоспал?“',
     `Дата: ${vitals.date}`,
@@ -1229,6 +1232,11 @@ export function buildVitalsExternalGeminiPacket(params: {
     `- Кръвно: ${vitals.bloodPressureSys && vitals.bloodPressureDia ? `${vitals.bloodPressureSys}/${vitals.bloodPressureDia} mmHg` : 'няма'}`,
     `- Тренировки последни 3 дни: ${baselines.workoutsLast3DaysCount} (${baselines.workoutsLast3DaysSets} серии)`,
   ];
+
+  const injuryCtx = formatActiveInjuriesContext(painInjuries ?? []);
+  if (injuryCtx) {
+    lines.push(`- ${injuryCtx}`);
+  }
 
   if (symptoms.length > 0) {
     lines.push('', `2) СИМПТОМИ: ${symptoms.join(', ')}`);

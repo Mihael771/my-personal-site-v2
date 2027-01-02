@@ -979,6 +979,44 @@ export interface IntradayHealthCheckin {
   source: IntradayHealthSource;
 }
 
+export type PainInjuryStatus = 'active' | 'improving' | 'resolved';
+
+export type PainInjuryZone =
+  | 'shoulder'
+  | 'elbow'
+  | 'wrist'
+  | 'lower_back'
+  | 'upper_back_neck'
+  | 'knee'
+  | 'hip'
+  | 'ankle'
+  | 'chest_pec'
+  | 'other';
+
+export type PainInjurySide = 'left' | 'right' | 'both' | 'center';
+
+export type PainInjuryType = 'sharp' | 'dull_ache' | 'stiffness' | 'tendon_pull';
+
+export interface PainInjuryCheckin {
+  date: string; // YYYY-MM-DD
+  severity1to10: number;
+  note?: string;
+}
+
+export interface PainInjuryEntry {
+  id: string;
+  dateStarted: string; // YYYY-MM-DD
+  dateResolved?: string; // YYYY-MM-DD
+  status: PainInjuryStatus;
+  zone: PainInjuryZone;
+  side: PainInjurySide;
+  severity1to10: number; // 1–10
+  painType: PainInjuryType;
+  triggerExercises: string[]; // напр. ['Incline Bench Press', 'Dips']
+  rehabOrWarmupNote?: string; // напр. „Band pull-aparts + външна ротация, без долна позиция под 90°“
+  checkins?: PainInjuryCheckin[];
+}
+
 export interface DiaryState {
   profile: UserProfile;
   themeAccent: ThemeAccent;
@@ -1020,10 +1058,13 @@ export interface DiaryState {
   siteLimitsConfig?: SiteLimitsConfig;
   illnessEpisodes?: IllnessEpisode[];
   intradayHealthCheckins?: IntradayHealthCheckin[];
+  painInjuries?: PainInjuryEntry[];
   aiModelSelection?: AiModelSelection;
   apiQuotaState?: ApiQuotaState;
   siteUiMode?: SiteUiModeConfig;
   geminiExportPrefs?: GeminiCustomExportConfig;
+  detailedGoalsProfile?: DetailedGoalsAndRoutineProfile;
+  dailyExecution?: DailyExecutionState;
 }
 
 export type GeminiExportScopeMode = 'all' | 'last_n_days' | 'custom_range';
@@ -1110,6 +1151,7 @@ export interface FeatureTogglesConfig {
   moduleGoalsAndAdvice?: boolean;       // 🎯 Цели & Интелигентни препоръки
   moduleBodyAndMuscles?: boolean;       // 🧍 3D Тяло, Сравнение & Мускулен растеж
   moduleCalendarHistory?: boolean;      // 📅 Календар & История на записите
+  moduleDailyPlannerAndGuide?: boolean; // 🗓️ План на деня & Кога да влизам в сайта
 }
 
 export type SiteUiModePresetId =
@@ -1339,3 +1381,124 @@ export interface CoachChatResponse {
   metrics: string[];
   actionSteps: string[];
 }
+
+export type DetailedPrimaryFocus =
+  | 'hypertrophy'
+  | 'recomp'
+  | 'fat_loss'
+  | 'strength'
+  | 'health_longevity';
+
+export type RoutineActivityLevel = 'sitting' | 'mixed' | 'standing_walking';
+
+export type PreferredGymWindow =
+  | 'morning'
+  | 'midday'
+  | 'afternoon'
+  | 'evening'
+  | 'flexible';
+
+export type EnergyPeakWindow = 'morning' | 'afternoon' | 'evening';
+
+export type TrainsFastedOrFed = 'fasted' | 'light_snack' | 'full_meal';
+
+export type WeekendStyle =
+  | 'same_as_weekday'
+  | 'more_flexible_gym'
+  | 'active_walks_rest';
+
+export interface RoutineWorkOrStudyBlock {
+  label: string;
+  start: string;
+  end: string;
+  activityLevel: RoutineActivityLevel;
+}
+
+export interface DeepInterviewAnswer {
+  stage: string;
+  questionId: string;
+  question: string;
+  answer: string;
+}
+
+export interface DetailedGoalsAndRoutineProfile {
+  // 1. Конкретни, измерими цели
+  goals: {
+    primaryFocus: DetailedPrimaryFocus;
+    dailyStepsTarget: number;
+    minStepsFloor: number;
+    workoutsPerWeekTarget: number;
+    preferredWorkoutDays: string[];
+    workoutDurationMinutes: number;
+    gymCommuteOneWayMinutes: number;
+    targetSleepHours: number;
+    targetWeightKg?: number;
+    targetBodyFatPercent?: number;
+    targetSkeletalMuscleKg?: number;
+    targetDeadlineDate?: string;
+    customGoalStatements: string[];
+  };
+
+  // 2. Реален делничен и уикенд график
+  routine: {
+    weekdayWakeTime: string;
+    weekdayBedTime: string;
+    weekendWakeTime: string;
+    weekendBedTime: string;
+    workOrStudyBlocks: RoutineWorkOrStudyBlock[];
+    fixedObligationsNote?: string;
+    preferredGymWindow: PreferredGymWindow;
+    gymAvoidCrowdHours?: string;
+    energyPeakWindow: EnergyPeakWindow;
+    energyCrashTime?: string;
+    mealsPerDay: number;
+    firstMealTime: string;
+    lastMealTime: string;
+    trainsFastedOrFed: TrainsFastedOrFed;
+    caffeineHabitNote?: string;
+    walkingOpportunities: string[];
+    biggestObstacles: string[];
+    weekendStyle: WeekendStyle;
+  };
+
+  // 3. История и резюме от дълбокото AI интервю
+  interviewCompletedAt?: string;
+  interviewAnswers: DeepInterviewAnswer[];
+  aiMasterBlueprintSummaryBg?: string;
+}
+
+export type DailyExecutionDayType =
+  | 'auto'
+  | 'weekday'
+  | 'weekend'
+  | 'busy_day'
+  | 'recovery_day';
+
+export type DailyScheduleBlockCategory =
+  | 'morning'
+  | 'work_focus'
+  | 'walk_steps'
+  | 'workout'
+  | 'nutrition'
+  | 'recovery_sleep'
+  | 'site_checkin';
+
+export interface DailyScheduleBlock {
+  id: string;
+  startTime: string;
+  endTime: string;
+  title: string;
+  category: DailyScheduleBlockCategory;
+  details: string;
+  stepsEst?: number;
+  targetModuleId?: string;
+}
+
+export interface DailyExecutionState {
+  date: string;
+  dayType: DailyExecutionDayType;
+  completedBlockIds: string[];
+  customAdjustmentsNote?: string;
+  aiAdjustedScheduleBlocks?: DailyScheduleBlock[];
+}
+
