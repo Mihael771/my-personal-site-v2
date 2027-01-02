@@ -91,6 +91,11 @@ interface AnalysisPreparationPageProps {
     nutritionGoal?: NutritionGoal;
     targetProteinPerKg?: number;
   }) => Promise<void>;
+  autoProteinConfig?: DiaryState['autoProteinConfig'];
+  onSaveAutoProteinConfig?: (
+    next: NonNullable<DiaryState['autoProteinConfig']>,
+    options?: { fromDateOverride?: string },
+  ) => Promise<{ filledCount: number; updatedCount: number }>;
   onNavigateLocation: (location: NavLocation) => void;
   onNavigate?: (page: AppPage) => void;
   illnessEpisodes?: IllnessEpisode[];
@@ -105,6 +110,8 @@ interface AnalysisPreparationPageProps {
   moduleFocusRequest?: ModuleFocusRequest | null;
   uiAdaptation?: UiAdaptationState;
   featureToggles?: ResolvedFeatureToggles;
+  workspaceLockedSubTab?: boolean;
+  hideExtendedVitalsCard?: boolean;
 }
 
 const AUXILIARY_TAB_LABELS: Partial<Record<AnalysisHubSubTab, string>> = {
@@ -142,6 +149,8 @@ export function AnalysisPreparationPage({
   onSaveManualWeight,
   onSaveTargetWeight,
   onSaveNutritionSettings,
+  autoProteinConfig,
+  onSaveAutoProteinConfig,
   onNavigateLocation,
   illnessEpisodes = [],
   intradayHealthCheckins = [],
@@ -155,6 +164,8 @@ export function AnalysisPreparationPage({
   moduleFocusRequest,
   uiAdaptation,
   featureToggles = DEFAULT_FEATURE_TOGGLES,
+  workspaceLockedSubTab = false,
+  hideExtendedVitalsCard = false,
 }: AnalysisPreparationPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -171,87 +182,91 @@ export function AnalysisPreparationPage({
       id="analysis"
       data-testid="analysis-preparation-page"
       aria-label="Анализи и графики"
-      className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8"
+      className={workspaceLockedSubTab ? 'w-full' : 'mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8'}
     >
-      {/* Заглавие на раздела */}
-      <div className="flex flex-col gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl text-balance">
-            📊 Анализи и графики
-          </h1>
-          <p className="mt-1 max-w-2xl text-xs sm:text-sm text-slate-400">
-            Относителна сила и боксова категория, биоритъм, сън, планинско кардио и пълен неделен обзор със серии и рекорди.
-          </p>
-          <p
-            data-testid="analysis-date-boundary-note"
-            className="mt-1.5 font-mono text-[11px] tabular-nums text-sky-300/90"
-          >
-            📊 Отчет по завършените записи до ВЧЕРА ({formatBgNumericDate(yesterdayKey)}) · Непопълнените данни за ДНЕС ({formatBgNumericDate(todayKey)}) не изкривяват тенденциите.
-          </p>
-        </div>
+      {!workspaceLockedSubTab && (
+        <>
+          {/* Заглавие на раздела */}
+          <div className="flex flex-col gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl text-balance">
+                📊 Анализи и графики
+              </h1>
+              <p className="mt-1 max-w-2xl text-xs sm:text-sm text-slate-400">
+                Относителна сила и боксова категория, биоритъм, сън, планинско кардио и пълен неделен обзор със серии и рекорди.
+              </p>
+              <p
+                data-testid="analysis-date-boundary-note"
+                className="mt-1.5 font-mono text-[11px] tabular-nums text-sky-300/90"
+              >
+                📊 Отчет по завършените записи до ВЧЕРА ({formatBgNumericDate(yesterdayKey)}) · Непопълнените данни за ДНЕС ({formatBgNumericDate(todayKey)}) не изкривяват тенденциите.
+              </p>
+            </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              onNavigateLocation({ page: 'coach', coachSubTab: 'readiness' })
-            }
-            className="inline-flex h-9 items-center rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 whitespace-nowrap"
-          >
-            🧠 Интелигентен треньор
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigateLocation({ page: 'hevy' })}
-            className="inline-flex h-9 items-center rounded-lg border border-white/15 bg-[#141B27] px-3.5 text-xs font-medium text-slate-200 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap"
-          >
-            Тренировки (Hevy)
-          </button>
-        </div>
-      </div>
-
-      {/* 3 основни подменюта (рендира се САМО активният под-таб) */}
-      <div
-        role="tablist"
-        aria-label="Основни подраздели на Анализи и графики"
-        data-testid="analysis-subtabs-bar"
-        className="mt-5 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-[#0F141F] p-1.5"
-      >
-        {ANALYSIS_PRIMARY_SUB_TABS.map((tab) => {
-          const isActive = activeSubTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              data-testid={`analysis-subtab-${tab.id}`}
-              onClick={() => onSelectSubTab(tab.id)}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                isActive
-                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
-                  : 'text-slate-300 hover:bg-white/[0.04] hover:text-white'
-              }`}
-            >
-              <span aria-hidden="true">{tab.emoji}</span>
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-
-        {activeAuxiliaryLabel && (
-          <div
-            data-testid={`analysis-subtab-aux-${activeSubTab}`}
-            className="ml-auto inline-flex h-9 items-center gap-2 rounded-lg border border-white/15 bg-[#141B27] px-3 text-xs font-semibold text-white whitespace-nowrap"
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
-            <span>{activeAuxiliaryLabel}</span>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateLocation({ page: 'coach', coachSubTab: 'readiness' })
+                }
+                className="inline-flex h-9 items-center rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 whitespace-nowrap"
+              >
+                🧠 Интелигентен треньор
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateLocation({ page: 'hevy' })}
+                className="inline-flex h-9 items-center rounded-lg border border-white/15 bg-[#141B27] px-3.5 text-xs font-medium text-slate-200 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap"
+              >
+                Тренировки (Hevy)
+              </button>
+            </div>
           </div>
-        )}
-      </div>
+
+          {/* 3 основни подменюта (рендира се САМО активният под-таб) */}
+          <div
+            role="tablist"
+            aria-label="Основни подраздели на Анализи и графики"
+            data-testid="analysis-subtabs-bar"
+            className="mt-5 flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-[#0F141F] p-1.5"
+          >
+            {ANALYSIS_PRIMARY_SUB_TABS.map((tab) => {
+              const isActive = activeSubTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  data-testid={`analysis-subtab-${tab.id}`}
+                  onClick={() => onSelectSubTab(tab.id)}
+                  className={`inline-flex h-9 items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    isActive
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
+                      : 'text-slate-300 hover:bg-white/[0.04] hover:text-white'
+                  }`}
+                >
+                  <span aria-hidden="true">{tab.emoji}</span>
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+
+            {activeAuxiliaryLabel && (
+              <div
+                data-testid={`analysis-subtab-aux-${activeSubTab}`}
+                className="ml-auto inline-flex h-9 items-center gap-2 rounded-lg border border-white/15 bg-[#141B27] px-3 text-xs font-semibold text-white whitespace-nowrap"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[var(--accent)]" aria-hidden="true" />
+                <span>{activeAuxiliaryLabel}</span>
+              </div>
+            )}
+          </div>
+        </>
+      )}
 
       {/* Активно съдържание — рендира се САМО избраният под-таб */}
-      <div className="mt-6">
+      <div className={workspaceLockedSubTab ? '' : 'mt-6'}>
         {/* 3.1 ⚖️ Сила, Бокс и Категория */}
         {activeSubTab === 'strength-boxing' && (
           <div
@@ -284,7 +299,7 @@ export function AnalysisPreparationPage({
               adaptation={uiAdaptation}
               className="space-y-6"
               items={[
-                ...(featureToggles.moduleVitals14dMonitor
+                ...(!hideExtendedVitalsCard && featureToggles.moduleVitals14dMonitor
                   ? [
                       {
                         id: 'extended-vitals-monitor',
@@ -353,6 +368,8 @@ export function AnalysisPreparationPage({
                           onSaveNutritionSettings={
                             onSaveNutritionSettings ?? (async () => undefined)
                           }
+                          autoProteinConfig={autoProteinConfig}
+                          onSaveAutoProteinConfig={onSaveAutoProteinConfig}
                         />
                       </div>
 

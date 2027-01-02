@@ -7,15 +7,18 @@ import {
   ChevronDown,
   ChevronRight,
   Compass,
+  Eye,
+  EyeOff,
   Lock,
   PanelLeftClose,
   PanelLeftOpen,
   Search,
   SlidersHorizontal,
   Sparkles,
+  Trash2,
   X,
 } from 'lucide-react';
-import type { UiAdaptationState } from '../types/fitness';
+import type { UiAdaptationState, WorkspaceLayoutConfig } from '../types/fitness';
 import {
   computePersonalScore,
   getTopAdaptedModules,
@@ -35,6 +38,15 @@ import {
   isLegendModuleEnabled,
   type ResolvedFeatureToggles,
 } from '../utils/moduleToggleManager';
+import {
+  WORKSPACE_MODULE_MAP,
+  getEffectiveModuleTitle,
+  getVisibleWorkspaceTabs,
+  getWorkspaceStats,
+  resolveWorkspaceModuleId,
+  searchWorkspaceModules,
+} from '../utils/workspaceLayoutEngine';
+import { WorkspaceIcon } from './WorkspaceIcon';
 
 const COLLAPSED_STORAGE_KEY = 'fizioprogres_legend_collapsed_v1';
 const SORT_STORAGE_KEY = 'fizioprogres_legend_sort_v2';
@@ -45,22 +57,17 @@ interface FeatureLegendSidebarProps {
   onCloseMobile: () => void;
   onOpenMobile?: () => void;
   onSelectModule: (mod: LegendModuleItem, meta?: { viaSearch: boolean }) => void;
+  onSelectWorkspaceModule?: (moduleId: string, meta?: { viaSearch: boolean }) => void;
+  onRestoreAndOpenHiddenModule?: (moduleId: string) => void;
   onSearchFilterStart?: () => void;
   forcedActiveModuleId?: string | null;
   uiAdaptation: UiAdaptationState;
   featureToggles?: ResolvedFeatureToggles;
   onOpenModuleControlCenter?: () => void;
-}
-
-function readStoredBoolean(key: string, fallback: boolean): boolean {
-  try {
-    const raw = window.localStorage.getItem(key);
-    if (raw === '1' || raw === 'true') return true;
-    if (raw === '0' || raw === 'false') return false;
-  } catch {
-    // Ignore storage errors
-  }
-  return fallback;
+  onOpenRecycleBin?: () => void;
+  recycleBinCount?: number;
+  workspaceLayout?: WorkspaceLayoutConfig;
+  activeWorkspaceTabId?: string | null;
 }
 
 function readStoredSortMode(defaultAuto: boolean): LegendSortMode {
@@ -79,15 +86,37 @@ export function FeatureLegendSidebar({
   onCloseMobile,
   onOpenMobile,
   onSelectModule,
+  onSelectWorkspaceModule,
+  onRestoreAndOpenHiddenModule,
   onSearchFilterStart,
   forcedActiveModuleId = null,
   uiAdaptation,
   featureToggles = DEFAULT_FEATURE_TOGGLES,
   onOpenModuleControlCenter,
+  onOpenRecycleBin,
+  recycleBinCount = 0,
+  workspaceLayout,
+  activeWorkspaceTabId = null,
 }: FeatureLegendSidebarProps) {
-  const [collapsed, setCollapsed] = useState<boolean>(() =>
-    readStoredBoolean(COLLAPSED_STORAGE_KEY, false),
-  );
+  const sidebarDefaultVisible = workspaceLayout?.sidebarVisibleByDefault !== false;
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      const stored = window.localStorage.getItem(COLLAPSED_STORAGE_KEY);
+      if (stored === '1' || stored === 'true') return true;
+      if (stored === '0' || stored === 'false') return false;
+    } catch {
+      // Ignore storage errors
+    }
+    return !sidebarDefaultVisible;
+  });
+  const prevDefaultVisibleRef = useRef<boolean>(sidebarDefaultVisible);
+  useEffect(() => {
+    if (prevDefaultVisibleRef.current !== sidebarDefaultVisible) {
+      prevDefaultVisibleRef.current = sidebarDefaultVisible;
+      setCollapsed(!sidebarDefaultVisible);
+    }
+  }, [sidebarDefaultVisible]);
+
   const [sortMode, setSortMode] = useState<LegendSortMode>(() =>
     readStoredSortMode(uiAdaptation.enabled),
   );
@@ -95,10 +124,13 @@ export function FeatureLegendSidebar({
   const [openGroups, setOpenGroups] = useState<Record<LegendGroupId, boolean>>({
     'daily-start': true,
     'training-body': true,
-    'love-sexology': true,
+    'love-sexology': false,
     'analytics-discipline': true,
     'ai-system': true,
   });
+  const [closedWorkspaceTabIds, setClosedWorkspaceTabIds] = useState<
+    Record<string, boolean>
+  >({});
   const [spyActiveId, setSpyActiveId] = useState<string | null>(null);
   const [desktopScroll, setDesktopScroll] = useState<{ pct: number; canScroll: boolean }>({
     pct: 0,
@@ -117,6 +149,8 @@ export function FeatureLegendSidebar({
   const isDraggingSliderRef = useRef<boolean>(false);
   const searchActiveStopwatchRef = useRef<boolean>(false);
   const activeLocationKey = getLocationKey(activeLocation);
+
+  const useWorkspaceMode = Boolean(workspaceLayout && onSelectWorkspaceModule);
 
   // Sync collapsed state to localStorage
   useEffect(() => {
@@ -216,7 +250,8 @@ export function FeatureLegendSidebar({
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          const id = (entry.target as HTMLElement).dataset.moduleId;
+          const target = entry.target as HTMLElement;
+          const id = target.dataset.workspaceModuleId || target.dataset.moduleId;
           if (!id) continue;
           if (entry.isIntersecting && entry.intersectionRatio > 0) {
             visibleRatios.set(id, {
@@ -238,14 +273,18 @@ export function FeatureLegendSidebar({
     const observedElements = new Set<Element>();
 
     const scanAndObserve = () => {
-      const nodes = document.querySelectorAll('[data-module-id]');
+      const selector = useWorkspaceMode
+        ? '[data-workspace-module-id]'
+        : '[data-module-id]';
+      const nodes = document.querySelectorAll(selector);
       const currentSet = new Set<Element>(nodes);
 
       for (const el of observedElements) {
         if (!currentSet.has(el)) {
           observer.unobserve(el);
           observedElements.delete(el);
-          const id = (el as HTMLElement).dataset.moduleId;
+          const htmlEl = el as HTMLElement;
+          const id = htmlEl.dataset.workspaceModuleId || htmlEl.dataset.moduleId;
           if (id) visibleRatios.delete(id);
         }
       }
@@ -262,7 +301,9 @@ export function FeatureLegendSidebar({
         visibleRatios.size === 0 &&
         Date.now() >= clickLockUntilRef.current
       ) {
-        const firstId = (nodes[0] as HTMLElement).dataset.moduleId ?? null;
+        const firstEl = nodes[0] as HTMLElement;
+        const firstId =
+          firstEl.dataset.workspaceModuleId ?? firstEl.dataset.moduleId ?? null;
         if (firstId) setSpyActiveId(firstId);
       }
     };
@@ -282,7 +323,7 @@ export function FeatureLegendSidebar({
         childList: true,
         subtree: true,
         attributes: true,
-        attributeFilter: ['data-module-id'],
+        attributeFilter: ['data-module-id', 'data-workspace-module-id'],
       });
     }
 
@@ -290,16 +331,87 @@ export function FeatureLegendSidebar({
       mutationObserver?.disconnect();
       observer.disconnect();
     };
-  }, [activeLocationKey]);
+  }, [activeLocationKey, activeWorkspaceTabId, useWorkspaceMode]);
+
+  // Extra rich keywords map pulled from LEGEND_MODULES for instant Ctrl+K discovery
+  const extraKeywordsByModuleId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    for (const mod of LEGEND_MODULES) {
+      if (mod.groupId === 'love-sexology') continue;
+      const resolved = resolveWorkspaceModuleId(mod.id);
+      if (!resolved) continue;
+      const existing = map.get(resolved) ?? [];
+      existing.push(mod.title, mod.subtitle, ...mod.keywords);
+      map.set(resolved, existing);
+    }
+    return map;
+  }, []);
 
   const effectiveSortMode: LegendSortMode =
     sortMode === 'auto' && !uiAdaptation.enabled ? 'importance' : sortMode;
 
+  const isSearching = searchQuery.trim().length > 0;
+
+  // Workspace-native derived views
+  const visibleWorkspaceTabs = useMemo(
+    () => (workspaceLayout ? getVisibleWorkspaceTabs(workspaceLayout) : []),
+    [workspaceLayout],
+  );
+
+  const workspaceStats = useMemo(
+    () => (workspaceLayout ? getWorkspaceStats(workspaceLayout) : null),
+    [workspaceLayout],
+  );
+
+  const workspaceSearchResults = useMemo(() => {
+    if (!workspaceLayout) return { active: [], hidden: [] };
+    return searchWorkspaceModules(
+      workspaceLayout,
+      searchQuery,
+      extraKeywordsByModuleId,
+    );
+  }, [workspaceLayout, searchQuery, extraKeywordsByModuleId]);
+
+  const activeWorkspaceModuleIds = useMemo(() => {
+    const ids = new Set<string>();
+    if (!workspaceLayout) return ids;
+    for (const tab of visibleWorkspaceTabs) {
+      for (const folder of tab.folders) {
+        for (const modId of folder.moduleIds) {
+          if (
+            WORKSPACE_MODULE_MAP[modId] &&
+            !workspaceLayout.hiddenModuleIds.includes(modId)
+          ) {
+            ids.add(modId);
+          }
+        }
+      }
+    }
+    return ids;
+  }, [workspaceLayout, visibleWorkspaceTabs]);
+
+  const topFiveWorkspaceModules = useMemo(() => {
+    if (!workspaceLayout) return [];
+    const ranked = getTopAdaptedModules(
+      uiAdaptation.stats,
+      activeWorkspaceModuleIds,
+      5,
+    );
+    return ranked.map((entry) => ({
+      moduleId: entry.moduleId,
+      title: getEffectiveModuleTitle(workspaceLayout, entry.moduleId),
+      score: entry.score,
+    }));
+  }, [workspaceLayout, uiAdaptation.stats, activeWorkspaceModuleIds]);
+
+  // Legacy fallback (only used if workspaceLayout is not passed)
   const enabledLegendModules = useMemo(
     () =>
-      LEGEND_MODULES.filter((mod) =>
-        isLegendModuleEnabled(mod.id, featureToggles),
-      ),
+      LEGEND_MODULES.filter((mod) => {
+        if (mod.groupId === 'love-sexology') return false;
+        if (mod.id === 'module-control-center') return true;
+        return isLegendModuleEnabled(mod.id, featureToggles);
+      }),
     [featureToggles],
   );
 
@@ -308,7 +420,7 @@ export function FeatureLegendSidebar({
     [featureToggles],
   );
 
-  const groupedModules = useMemo(
+  const groupedLegacyModules = useMemo(
     () =>
       filterAndSortLegendModules(
         enabledLegendModules,
@@ -319,40 +431,30 @@ export function FeatureLegendSidebar({
     [enabledLegendModules, searchQuery, effectiveSortMode, uiAdaptation],
   );
 
-  const topFiveModules = useMemo(() => {
-    const moduleMap = new Map(enabledLegendModules.map((m) => [m.id, m]));
-    const moduleIds = new Set(enabledLegendModules.map((m) => m.id));
-    const ranked = getTopAdaptedModules(uiAdaptation.stats, moduleIds, 5);
-    return ranked
-      .map((entry) => {
-        const mod = moduleMap.get(entry.moduleId);
-        return mod ? { mod, score: entry.score, stat: entry.stat } : null;
-      })
-      .filter(
-        (
-          item,
-        ): item is {
-          mod: LegendModuleItem;
-          score: number;
-          stat: UiAdaptationState['stats'][string];
-        } => item !== null,
-      );
-  }, [enabledLegendModules, uiAdaptation.stats]);
-
   const totalMatches = useMemo(() => {
+    if (useWorkspaceMode) {
+      return (
+        workspaceSearchResults.active.length + workspaceSearchResults.hidden.length
+      );
+    }
     let count = 0;
-    for (const list of groupedModules.values()) {
+    for (const list of groupedLegacyModules.values()) {
       count += list.length;
     }
     return count;
-  }, [groupedModules]);
-
-  const isSearching = searchQuery.trim().length > 0;
+  }, [useWorkspaceMode, workspaceSearchResults, groupedLegacyModules]);
 
   function toggleGroup(groupId: LegendGroupId) {
     setOpenGroups((prev) => ({
       ...prev,
       [groupId]: !prev[groupId],
+    }));
+  }
+
+  function toggleWorkspaceTabGroup(tabId: string) {
+    setClosedWorkspaceTabIds((prev) => ({
+      ...prev,
+      [tabId]: !prev[tabId],
     }));
   }
 
@@ -420,11 +522,13 @@ export function FeatureLegendSidebar({
   }, [
     syncScrollMetrics,
     openGroups,
+    closedWorkspaceTabIds,
+    workspaceLayout,
     searchQuery,
     effectiveSortMode,
     collapsed,
     mobileOpen,
-    topFiveModules.length,
+    topFiveWorkspaceModules.length,
   ]);
 
   // Keep the active module link visible inside the legend scroll container
@@ -472,16 +576,36 @@ export function FeatureLegendSidebar({
     navEl.scrollTo({ top: targetTop, behavior: 'smooth' });
   }
 
-  function handleItemClick(
+  function handleWorkspaceModuleClick(
+    e: React.MouseEvent<HTMLAnchorElement> | null,
+    moduleId: string,
+    viaSearchOverride?: boolean,
+  ) {
+    e?.preventDefault();
+    const viaSearch =
+      viaSearchOverride ?? (isSearching || searchActiveStopwatchRef.current);
+    searchActiveStopwatchRef.current = false;
+    clickLockUntilRef.current = Date.now() + 900;
+    setSpyActiveId(moduleId);
+    onSelectWorkspaceModule?.(moduleId, { viaSearch });
+    if (mobileOpen) {
+      onCloseMobile();
+    }
+  }
+
+  function handleLegacyItemClick(
     e: React.MouseEvent<HTMLAnchorElement>,
     mod: LegendModuleItem,
     viaSearchOverride?: boolean,
   ) {
     e.preventDefault();
-    const viaSearch = viaSearchOverride ?? (isSearching || searchActiveStopwatchRef.current);
+    const viaSearch =
+      viaSearchOverride ?? (isSearching || searchActiveStopwatchRef.current);
     searchActiveStopwatchRef.current = false;
     clickLockUntilRef.current = Date.now() + 900;
-    setOpenGroups((prev) => (prev[mod.groupId] ? prev : { ...prev, [mod.groupId]: true }));
+    setOpenGroups((prev) =>
+      prev[mod.groupId] ? prev : { ...prev, [mod.groupId]: true },
+    );
     setSpyActiveId(mod.id);
     onSelectModule(mod, { viaSearch });
     if (mobileOpen) {
@@ -489,8 +613,43 @@ export function FeatureLegendSidebar({
     }
   }
 
+  function handleSearchKeyDown(e: React.KeyboardEvent<HTMLInputElement>) {
+    if (e.key === 'Escape') {
+      if (searchQuery) {
+        handleSearchChange('');
+      }
+      return;
+    }
+    if (e.key === 'Enter' && useWorkspaceMode && isSearching) {
+      e.preventDefault();
+      if (workspaceSearchResults.active.length > 0) {
+        handleWorkspaceModuleClick(
+          null,
+          workspaceSearchResults.active[0].moduleId,
+          true,
+        );
+      } else if (
+        workspaceSearchResults.hidden.length > 0 &&
+        onRestoreAndOpenHiddenModule
+      ) {
+        const firstHidden = workspaceSearchResults.hidden[0];
+        onRestoreAndOpenHiddenModule(firstHidden.moduleId);
+        handleSearchChange('');
+        if (mobileOpen) onCloseMobile();
+      }
+    }
+  }
+
   function renderLegendBody(isMobileDrawer: boolean) {
     const scrollMetrics = isMobileDrawer ? mobileScroll : desktopScroll;
+    const activeCountLabel = useWorkspaceMode
+      ? isSearching
+        ? `${workspaceSearchResults.active.length} активни · ${workspaceSearchResults.hidden.length} скрити`
+        : `${workspaceStats?.activePlacedModules ?? 0} активни модула`
+      : isSearching
+        ? `${totalMatches} от ${enabledLegendModules.length} модула`
+        : `${enabledLegendModules.length} активни модула`;
+
     return (
       <div className="flex flex-1 min-h-0 flex-col">
         {/* Fixed Header */}
@@ -505,9 +664,7 @@ export function FeatureLegendSidebar({
                 Легенда на функциите
               </h2>
               <p className="font-mono text-[10px] tabular-nums text-slate-400">
-                {isSearching
-                  ? `${totalMatches} от ${LEGEND_MODULES.length} модула`
-                  : `${LEGEND_MODULES.length} активни модула`}
+                {activeCountLabel}
               </p>
             </div>
           </div>
@@ -545,14 +702,16 @@ export function FeatureLegendSidebar({
             />
             <input
               ref={isMobileDrawer ? mobileSearchInputRef : desktopSearchInputRef}
-              type="search"
+              type="text"
+              role="searchbox"
               data-testid={
                 isMobileDrawer ? 'legend-search-input-mobile' : 'legend-search-input'
               }
               value={searchQuery}
               onChange={(e) => handleSearchChange(e.target.value)}
+              onKeyDown={handleSearchKeyDown}
               placeholder="Филтрирай… (Ctrl+K)"
-              aria-label="Филтрирай функция по име или ключова дума"
+              aria-label="Филтрирай функция по име, персонално име или описание"
               className="h-8 w-full rounded-lg border border-white/12 bg-[#131924] pl-8 pr-7 text-xs text-white placeholder:text-slate-500 focus:border-[var(--accent)] focus:outline-none"
             />
             {searchQuery && (
@@ -592,10 +751,16 @@ export function FeatureLegendSidebar({
             <button
               type="button"
               data-testid={
-                isMobileDrawer ? 'legend-sort-importance-mobile' : 'legend-sort-importance'
+                isMobileDrawer
+                  ? 'legend-sort-importance-mobile'
+                  : 'legend-sort-importance'
               }
               aria-pressed={sortMode === 'importance'}
-              title="Подредба по базова важност"
+              title={
+                useWorkspaceMode
+                  ? 'Точен ред от твоя Workspace'
+                  : 'Подредба по базова важност'
+              }
               onClick={() => setSortMode('importance')}
               className={`inline-flex h-7 items-center justify-center gap-1 rounded-md px-1.5 text-[10.5px] font-semibold transition-colors whitespace-nowrap ${
                 sortMode === 'importance'
@@ -604,7 +769,7 @@ export function FeatureLegendSidebar({
               }`}
             >
               <ArrowUpDown className="h-3 w-3 shrink-0" aria-hidden="true" />
-              <span>Важност</span>
+              <span>{useWorkspaceMode ? 'Моят ред' : 'Важност'}</span>
             </button>
             <button
               type="button"
@@ -626,7 +791,7 @@ export function FeatureLegendSidebar({
           </div>
         </div>
 
-        {/* Scrollable Top 5 + 5 Groups List */}
+        {/* Scrollable Workspace-Synced Legend List (PRESERVES .legend-scrollbar) */}
         <nav
           ref={isMobileDrawer ? mobileNavRef : desktopNavRef}
           onScroll={() => syncScrollMetrics(isMobileDrawer)}
@@ -634,82 +799,350 @@ export function FeatureLegendSidebar({
           aria-label="Навигационна легенда по модули"
           className="legend-scrollbar flex-1 min-h-0 overflow-y-auto overscroll-contain px-2 py-2.5 space-y-2"
         >
-          {/* Compact Top 5 (Auto) Section */}
-          {!isSearching && (
-            <div
-              data-testid="legend-top5-section"
-              className="rounded-xl border border-[var(--accent)]/25 bg-[#121A2B]/90 px-2 py-2"
-            >
-              <div className="flex items-center justify-between gap-1.5 px-1 pb-1.5">
-                <div className="flex items-center gap-1.5 min-w-0">
-                  <Sparkles
-                    className="h-3.5 w-3.5 text-[var(--accent-text)] shrink-0"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate text-[11px] font-bold tracking-tight text-white">
-                    Твоите Топ 5 (Авто)
-                  </span>
+          {useWorkspaceMode && workspaceLayout ? (
+            <>
+              {/* Compact Top 5 (Auto) Section (when not searching) */}
+              {!isSearching && (
+                <div
+                  data-testid="legend-top5-section"
+                  className="rounded-xl border border-[var(--accent)]/25 bg-[#121A2B]/90 px-2 py-2"
+                >
+                  <div className="flex items-center justify-between gap-1.5 px-1 pb-1.5">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <Sparkles
+                        className="h-3.5 w-3.5 text-[var(--accent-text)] shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span className="truncate text-[11px] font-bold tracking-tight text-white">
+                        Твоите Топ 5 (Авто)
+                      </span>
+                    </div>
+                    {uiAdaptation.lockedLayout && (
+                      <span
+                        title="Подредбата е заключена"
+                        className="inline-flex items-center gap-0.5 text-[9.5px] font-semibold text-amber-300 shrink-0"
+                      >
+                        <Lock className="h-2.5 w-2.5" aria-hidden="true" />
+                        Закл.
+                      </span>
+                    )}
+                  </div>
+
+                  {topFiveWorkspaceModules.length === 0 ? (
+                    <p className="px-1 text-[10.5px] leading-snug text-slate-400">
+                      Отваряй или търси функции — най-нужните ти 5 ще излизат автоматично
+                      тук.
+                    </p>
+                  ) : (
+                    <ul className="space-y-0.5">
+                      {topFiveWorkspaceModules.map(({ moduleId, title, score }, idx) => {
+                        const isActive = spyActiveId === moduleId;
+                        return (
+                          <li key={`top5-${moduleId}`}>
+                            <a
+                              href={`#module-${moduleId}`}
+                              data-testid={`legend-top5-link-${moduleId}`}
+                              aria-current={isActive ? 'location' : undefined}
+                              title={`${title} — личен индекс ${score}`}
+                              onClick={(e) =>
+                                handleWorkspaceModuleClick(e, moduleId, false)
+                              }
+                              className={`group flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[11.5px] transition-colors ${
+                                isActive
+                                  ? 'bg-[var(--accent-soft)] text-white font-semibold'
+                                  : 'text-slate-200 hover:bg-white/[0.06] hover:text-white'
+                              }`}
+                            >
+                              <span className="w-3.5 shrink-0 text-right font-mono text-[10px] font-bold tabular-nums text-[var(--accent-text)]">
+                                {idx + 1}.
+                              </span>
+                              <span className="min-w-0 flex-1 truncate">{title}</span>
+                              <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-slate-400">
+                                {Math.round(score)}
+                              </span>
+                            </a>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
                 </div>
-                {uiAdaptation.lockedLayout && (
-                  <span
-                    title="Подредбата е заключена"
-                    className="inline-flex items-center gap-0.5 text-[9.5px] font-semibold text-amber-300 shrink-0"
-                  >
-                    <Lock className="h-2.5 w-2.5" aria-hidden="true" />
-                    Закл.
-                  </span>
-                )}
-              </div>
-
-              {topFiveModules.length === 0 ? (
-                <p className="px-1 text-[10.5px] leading-snug text-slate-400">
-                  Отваряй или търси функции — най-нужните ти 5 ще излизат автоматично тук.
-                </p>
-              ) : (
-                <ul className="space-y-0.5">
-                  {topFiveModules.map(({ mod, score }, idx) => {
-                    const isActive = spyActiveId === mod.id;
-                    return (
-                      <li key={`top5-${mod.id}`}>
-                        <a
-                          href={`#module-${mod.id}`}
-                          data-testid={`legend-top5-link-${mod.id}`}
-                          aria-current={isActive ? 'location' : undefined}
-                          title={`${mod.title} — личен индекс ${score}`}
-                          onClick={(e) => handleItemClick(e, mod, false)}
-                          className={`group flex items-center gap-1.5 rounded-lg px-1.5 py-1 text-[11.5px] transition-colors ${
-                            isActive
-                              ? 'bg-[var(--accent-soft)] text-white font-semibold'
-                              : 'text-slate-200 hover:bg-white/[0.06] hover:text-white'
-                          }`}
-                        >
-                          <span className="w-3.5 shrink-0 text-right font-mono text-[10px] font-bold tabular-nums text-[var(--accent-text)]">
-                            {idx + 1}.
-                          </span>
-                          <span className="min-w-0 flex-1 truncate">{mod.title}</span>
-                          <span className="shrink-0 font-mono text-[9.5px] tabular-nums text-slate-400">
-                            {Math.round(score)}
-                          </span>
-                        </a>
-                      </li>
-                    );
-                  })}
-                </ul>
               )}
-            </div>
-          )}
 
-          {totalMatches === 0 ? (
-            <div className="px-2.5 py-6 text-center text-xs text-slate-400">
-              Няма намерена функция за „{searchQuery}“.
-            </div>
+              {/* SEARCH MODE: Shows live path (Tab → Folder) + Hidden section with 1-click Restore & Open */}
+              {isSearching ? (
+                totalMatches === 0 ? (
+                  <div className="px-2.5 py-6 text-center text-xs text-slate-400">
+                    Няма намерена функция за „{searchQuery}“.
+                  </div>
+                ) : (
+                  <div className="space-y-3" data-testid="legend-search-results">
+                    {workspaceSearchResults.active.length > 0 && (
+                      <div className="space-y-1">
+                        <div className="px-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                          Активни модули ({workspaceSearchResults.active.length})
+                        </div>
+                        <ul className="space-y-1">
+                          {workspaceSearchResults.active.map((item) => {
+                            const isActive = spyActiveId === item.moduleId;
+                            return (
+                              <li key={`search-active-${item.moduleId}`}>
+                                <a
+                                  href={`#module-${item.moduleId}`}
+                                  data-testid={`legend-search-item-${item.moduleId}`}
+                                  onClick={(e) =>
+                                    handleWorkspaceModuleClick(e, item.moduleId, true)
+                                  }
+                                  className={`block rounded-xl border px-2.5 py-2 transition-colors ${
+                                    isActive
+                                      ? 'border-[var(--accent)]/60 bg-[var(--accent-soft)] text-white'
+                                      : 'border-white/[0.07] bg-[#111723]/85 text-slate-200 hover:border-white/20 hover:bg-white/[0.05] hover:text-white'
+                                  }`}
+                                >
+                                  <div className="truncate text-xs font-semibold">
+                                    {item.effectiveTitle}
+                                  </div>
+                                  {item.effectiveTitle !== item.defaultTitle && (
+                                    <div className="truncate text-[10px] text-slate-400">
+                                      Оригинално: {item.defaultTitle}
+                                    </div>
+                                  )}
+                                  <div
+                                    data-testid={`legend-search-path-${item.moduleId}`}
+                                    className="mt-0.5 truncate text-[10px] font-medium text-[var(--accent-text)]"
+                                  >
+                                    {item.pathLabel}
+                                  </div>
+                                </a>
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+
+                    {workspaceSearchResults.hidden.length > 0 && (
+                      <div
+                        data-testid="legend-hidden-search-section"
+                        className="rounded-xl border border-amber-500/25 bg-amber-950/15 p-2 space-y-1.5"
+                      >
+                        <div className="flex items-center gap-1.5 px-1 text-[10px] font-bold uppercase tracking-wider text-amber-300">
+                          <EyeOff className="h-3 w-3 shrink-0" aria-hidden="true" />
+                          <span>
+                            Скрити (не се зареждат) · {workspaceSearchResults.hidden.length}
+                          </span>
+                        </div>
+                        <ul className="space-y-1.5">
+                          {workspaceSearchResults.hidden.map((item) => (
+                            <li
+                              key={`search-hidden-${item.moduleId}`}
+                              data-testid={`legend-hidden-item-${item.moduleId}`}
+                              className="rounded-lg border border-white/10 bg-[#101622] p-2"
+                            >
+                              <div className="truncate text-xs font-semibold text-slate-200">
+                                {item.effectiveTitle}
+                              </div>
+                              <div className="mt-0.5 truncate text-[10px] text-slate-400">
+                                {item.description}
+                              </div>
+                              {onRestoreAndOpenHiddenModule && (
+                                <button
+                                  type="button"
+                                  data-testid={`legend-restore-open-${item.moduleId}`}
+                                  onClick={() => {
+                                    onRestoreAndOpenHiddenModule(item.moduleId);
+                                    handleSearchChange('');
+                                    if (mobileOpen) onCloseMobile();
+                                  }}
+                                  className="mt-2 inline-flex h-7 w-full items-center justify-center gap-1.5 rounded-md bg-[var(--accent)] px-2 text-[11px] font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90"
+                                >
+                                  <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />
+                                  <span>Покажи и отвори</span>
+                                </button>
+                              )}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+                )
+              ) : (
+                /* BROWSE MODE: Exact Workspace Tabs -> Folders -> Active Modules */
+                visibleWorkspaceTabs.map((tab) => {
+                  const isTabExpanded = !closedWorkspaceTabIds[tab.id];
+                  const isCurrentTab = activeWorkspaceTabId === tab.id;
+                  const tabActiveCount = tab.folders.reduce(
+                    (sum, f) =>
+                      sum +
+                      f.moduleIds.filter(
+                        (id) =>
+                          WORKSPACE_MODULE_MAP[id] &&
+                          !workspaceLayout.hiddenModuleIds.includes(id),
+                      ).length,
+                    0,
+                  );
+
+                  return (
+                    <div
+                      key={tab.id}
+                      data-testid={`legend-workspace-tab-${tab.id}`}
+                      className={`rounded-xl border transition-colors ${
+                        isCurrentTab
+                          ? 'border-[var(--accent)]/35 bg-[#121928]'
+                          : 'border-white/[0.06] bg-[#111723]/75'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        aria-expanded={isTabExpanded}
+                        onClick={() => toggleWorkspaceTabGroup(tab.id)}
+                        className="flex w-full items-center justify-between gap-2 px-2.5 py-2 text-left transition-colors hover:bg-white/[0.03] rounded-xl"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <WorkspaceIcon
+                            name={tab.icon}
+                            className={`h-3.5 w-3.5 shrink-0 ${
+                              isCurrentTab
+                                ? 'text-[var(--accent-text)]'
+                                : 'text-slate-400'
+                            }`}
+                          />
+                          <div className="min-w-0">
+                            <div className="truncate text-[11.5px] font-bold text-slate-100">
+                              {tab.title}
+                            </div>
+                            <div className="flex items-center gap-1.5 text-[10px] text-slate-500 font-mono tabular-nums">
+                              <span>{tab.folders.length} папки</span>
+                              <span aria-hidden="true">·</span>
+                              <span>{tabActiveCount}</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {isTabExpanded ? (
+                          <ChevronDown
+                            className="h-3.5 w-3.5 text-slate-500 shrink-0"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <ChevronRight
+                            className="h-3.5 w-3.5 text-slate-500 shrink-0"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </button>
+
+                      {isTabExpanded && (
+                        <div className="space-y-2 px-1.5 pb-2 pt-0.5">
+                          {tab.folders.map((folder) => {
+                            let visibleIds = folder.moduleIds.filter(
+                              (id) =>
+                                WORKSPACE_MODULE_MAP[id] &&
+                                !workspaceLayout.hiddenModuleIds.includes(id),
+                            );
+                            if (visibleIds.length === 0) return null;
+
+                            if (effectiveSortMode === 'alpha') {
+                              visibleIds = [...visibleIds].sort((a, b) =>
+                                getEffectiveModuleTitle(workspaceLayout, a).localeCompare(
+                                  getEffectiveModuleTitle(workspaceLayout, b),
+                                  'bg',
+                                  { sensitivity: 'base' },
+                                ),
+                              );
+                            } else if (effectiveSortMode === 'auto') {
+                              visibleIds = [...visibleIds].sort((a, b) => {
+                                const scoreDiff =
+                                  computePersonalScore(uiAdaptation.stats[b]) -
+                                  computePersonalScore(uiAdaptation.stats[a]);
+                                return scoreDiff;
+                              });
+                            }
+
+                            return (
+                              <div
+                                key={folder.id}
+                                data-testid={`legend-workspace-folder-${folder.id}`}
+                                className="space-y-0.5"
+                              >
+                                <div className="flex items-center justify-between gap-1 px-2 pt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-500">
+                                  <span className="truncate">{folder.title}</span>
+                                  {folder.collapsedByDefault && (
+                                    <span
+                                      title="Сгъната по подразбиране — ще се отвори автоматично при клик"
+                                      className="shrink-0 text-[9px] text-emerald-400/80"
+                                    >
+                                      сгъната
+                                    </span>
+                                  )}
+                                </div>
+                                <ul className="space-y-0.5">
+                                  {visibleIds.map((modId, idx) => {
+                                    const title = getEffectiveModuleTitle(
+                                      workspaceLayout,
+                                      modId,
+                                    );
+                                    const meta = WORKSPACE_MODULE_MAP[modId];
+                                    const isActive = spyActiveId === modId;
+                                    const personalScore =
+                                      effectiveSortMode === 'auto'
+                                        ? computePersonalScore(uiAdaptation.stats[modId])
+                                        : 0;
+                                    return (
+                                      <li key={modId}>
+                                        <a
+                                          href={`#module-${modId}`}
+                                          data-testid={`legend-link-${modId}`}
+                                          data-legend-item-id={modId}
+                                          aria-current={isActive ? 'location' : undefined}
+                                          title={
+                                            personalScore > 0
+                                              ? `${meta?.description ?? title} (Личен индекс: ${personalScore})`
+                                              : meta?.description ?? title
+                                          }
+                                          onClick={(e) =>
+                                            handleWorkspaceModuleClick(e, modId, false)
+                                          }
+                                          className={`group flex items-start gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors ${
+                                            isActive
+                                              ? 'bg-[var(--accent-soft)] text-white font-semibold'
+                                              : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
+                                          }`}
+                                        >
+                                          <span
+                                            className={`mt-0.5 w-3.5 shrink-0 text-right font-mono text-[10px] tabular-nums ${
+                                              isActive
+                                                ? 'text-[var(--accent-text)] font-bold'
+                                                : 'text-slate-500'
+                                            }`}
+                                          >
+                                            {idx + 1}
+                                          </span>
+                                          <span className="min-w-0 flex-1 truncate leading-snug">
+                                            {title}
+                                          </span>
+                                        </a>
+                                      </li>
+                                    );
+                                  })}
+                                </ul>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })
+              )}
+            </>
           ) : (
-            LEGEND_GROUPS.map((group) => {
-              const items = groupedModules.get(group.id) ?? [];
+            /* Legacy fallback if workspaceLayout is absent */
+            LEGEND_GROUPS.filter((g) => g.id !== 'love-sexology').map((group) => {
+              const items = groupedLegacyModules.get(group.id) ?? [];
               if (isSearching && items.length === 0) return null;
-
               const isExpanded = isSearching ? true : openGroups[group.id];
-
               return (
                 <div
                   key={group.id}
@@ -727,24 +1160,10 @@ export function FeatureLegendSidebar({
                         className={`h-2 w-2 rounded-full shrink-0 ${group.accentDotClass}`}
                         aria-hidden="true"
                       />
-                      <div className="min-w-0">
-                        <div className="truncate text-[11px] font-bold text-slate-100">
-                          {group.title}
-                        </div>
-                        <div className="flex items-center gap-1.5 text-[10px]">
-                          <span className={`font-medium ${group.accentTextClass}`}>
-                            {group.priorityLabel}
-                          </span>
-                          <span className="text-slate-600" aria-hidden="true">
-                            ·
-                          </span>
-                          <span className="font-mono tabular-nums text-slate-500">
-                            {items.length}
-                          </span>
-                        </div>
-                      </div>
+                      <span className="truncate text-[11px] font-bold text-slate-100">
+                        {group.title}
+                      </span>
                     </div>
-
                     {isExpanded ? (
                       <ChevronDown
                         className="h-3.5 w-3.5 text-slate-500 shrink-0"
@@ -757,64 +1176,21 @@ export function FeatureLegendSidebar({
                       />
                     )}
                   </button>
-
                   {isExpanded && (
                     <ul className="space-y-0.5 px-1.5 pb-2 pt-0.5">
-                      {items.map((mod, idx) => {
-                        const isActive = spyActiveId === mod.id;
-                        const personalScore =
-                          effectiveSortMode === 'auto'
-                            ? computePersonalScore(uiAdaptation.stats[mod.id])
-                            : 0;
-                        return (
-                          <li key={mod.id}>
-                            <a
-                              href={`#module-${mod.id}`}
-                              data-testid={`legend-link-${mod.id}`}
-                              data-legend-item-id={mod.id}
-                              aria-current={isActive ? 'location' : undefined}
-                              title={
-                                personalScore > 0
-                                  ? `${mod.subtitle} (Личен индекс: ${personalScore})`
-                                  : mod.subtitle
-                              }
-                              onClick={(e) => handleItemClick(e, mod)}
-                              className={`group flex items-start gap-2 rounded-lg px-2 py-1.5 text-xs transition-colors ${
-                                isActive
-                                  ? 'bg-[var(--accent-soft)] text-white font-semibold'
-                                  : 'text-slate-300 hover:bg-white/[0.05] hover:text-white'
-                              }`}
-                            >
-                              <span
-                                className={`mt-0.5 w-4 shrink-0 text-right font-mono text-[10px] tabular-nums ${
-                                  isActive
-                                    ? 'text-[var(--accent-text)] font-bold'
-                                    : personalScore > 0
-                                      ? 'text-[var(--accent-text)] font-semibold'
-                                      : mod.isTopPriority
-                                        ? 'text-slate-300 font-semibold'
-                                        : 'text-slate-500'
-                                }`}
-                              >
-                                {effectiveSortMode === 'auto' ? idx + 1 : mod.importance}
-                              </span>
-
-                              <span className="min-w-0 flex-1 leading-snug">
-                                <span className="flex items-center gap-1.5">
-                                  <span className="truncate">{mod.title}</span>
-                                  {mod.isTopPriority && (
-                                    <span
-                                      className={`h-1.5 w-1.5 rounded-full shrink-0 ${group.accentDotClass}`}
-                                      title="Топ приоритет"
-                                      aria-label="Топ приоритет"
-                                    />
-                                  )}
-                                </span>
-                              </span>
-                            </a>
-                          </li>
-                        );
-                      })}
+                      {items.map((mod) => (
+                        <li key={mod.id}>
+                          <a
+                            href={`#module-${mod.id}`}
+                            data-testid={`legend-link-${mod.id}`}
+                            data-legend-item-id={mod.id}
+                            onClick={(e) => handleLegacyItemClick(e, mod)}
+                            className="block truncate rounded-lg px-2 py-1.5 text-xs text-slate-300 hover:bg-white/[0.05] hover:text-white"
+                          >
+                            {mod.title}
+                          </a>
+                        </li>
+                      ))}
                     </ul>
                   )}
                 </div>
@@ -823,7 +1199,7 @@ export function FeatureLegendSidebar({
           )}
         </nav>
 
-        {/* Fixed Quick-Jump Slider Footer + Modular Control Center link */}
+        {/* Fixed Quick-Jump Slider Footer + Modular Control Center link (STRICTLY PRESERVED) */}
         <div
           data-testid={isMobileDrawer ? 'legend-slider-bar-mobile' : 'legend-slider-bar'}
           className="shrink-0 space-y-2 border-t border-white/10 bg-[#0B101A]/95 px-2.5 py-2"
@@ -843,11 +1219,46 @@ export function FeatureLegendSidebar({
               className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/12 bg-[#131924] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors hover:border-[var(--accent)] hover:text-white tabular-nums"
             >
               <span className="inline-flex items-center gap-1.5">
-                <SlidersHorizontal className="h-3.5 w-3.5 text-[var(--accent-text)]" aria-hidden="true" />
+                <SlidersHorizontal
+                  className="h-3.5 w-3.5 text-[var(--accent-text)]"
+                  aria-hidden="true"
+                />
                 <span>Контролен център</span>
               </span>
               <span className="font-mono text-[10px] text-slate-400">
                 {featureCounts.enabledTotal}/{featureCounts.total}
+              </span>
+            </button>
+          )}
+          {onOpenRecycleBin && (
+            <button
+              type="button"
+              data-testid={
+                isMobileDrawer
+                  ? 'legend-open-recycle-bin-mobile'
+                  : 'legend-open-recycle-bin'
+              }
+              onClick={() => {
+                if (isMobileDrawer) onCloseMobile();
+                onOpenRecycleBin();
+              }}
+              className="flex w-full items-center justify-between gap-2 rounded-lg border border-white/12 bg-[#131924] px-2.5 py-1.5 text-[11px] font-semibold text-slate-200 transition-colors hover:border-rose-400/60 hover:text-white tabular-nums"
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Trash2
+                  className="h-3.5 w-3.5 text-rose-300"
+                  aria-hidden="true"
+                />
+                <span>Кошче</span>
+              </span>
+              <span
+                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
+                  recycleBinCount > 0
+                    ? 'bg-rose-500/20 text-rose-200'
+                    : 'text-slate-400'
+                }`}
+              >
+                {recycleBinCount}
               </span>
             </button>
           )}
@@ -932,12 +1343,12 @@ export function FeatureLegendSidebar({
       <aside
         aria-label="Лява легенда с функциите"
         data-testid="feature-legend-sidebar"
-        className={`hidden lg:block shrink-0 sticky top-[152px] self-start transition-[width] duration-200 ${
+        className={`hidden lg:block shrink-0 sticky top-[116px] self-start transition-[width] duration-200 ${
           collapsed ? 'w-[52px]' : 'w-[264px]'
         }`}
       >
         {collapsed ? (
-          <div className="flex flex-col items-center gap-2.5 rounded-2xl border border-white/10 bg-[#0F141F] py-3 px-1.5 max-h-[calc(100vh-12.5rem)] overflow-y-auto overscroll-contain legend-scrollbar">
+          <div className="flex flex-col items-center gap-2.5 rounded-2xl border border-white/10 bg-[#0F141F] py-3 px-1.5 max-h-[calc(100vh-9rem)] overflow-y-auto overscroll-contain legend-scrollbar">
             <button
               type="button"
               data-testid="legend-expand-btn"
@@ -951,46 +1362,46 @@ export function FeatureLegendSidebar({
 
             <div className="h-px w-6 bg-white/10" aria-hidden="true" />
 
-            {LEGEND_GROUPS.map((group) => {
-              const groupItems = groupedModules.get(group.id) ?? [];
-              const firstModule =
-                groupItems[0] ??
-                LEGEND_MODULES.find((m) => m.groupId === group.id && m.importance === 1);
-              const groupHasActive = LEGEND_MODULES.some(
-                (m) => m.groupId === group.id && m.id === spyActiveId,
-              );
-              return (
-                <button
-                  key={group.id}
-                  type="button"
-                  title={`${group.title} (${group.priorityLabel}) — кликни за разгъване`}
-                  aria-label={group.title}
-                  onClick={() => {
-                    setCollapsed(false);
-                    setOpenGroups((prev) => ({ ...prev, [group.id]: true }));
-                    if (firstModule) {
-                      clickLockUntilRef.current = Date.now() + 900;
-                      setSpyActiveId(firstModule.id);
-                      onSelectModule(firstModule, { viaSearch: false });
-                    }
-                  }}
-                  className={`flex h-9 w-9 flex-col items-center justify-center rounded-xl border text-[10px] font-mono font-bold tabular-nums transition-colors ${
-                    groupHasActive
-                      ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-white'
-                      : 'border-white/10 bg-[#131924] text-slate-300 hover:border-white/25 hover:text-white'
-                  }`}
-                >
-                  <span
-                    className={`mb-0.5 h-1.5 w-1.5 rounded-full ${group.accentDotClass}`}
-                    aria-hidden="true"
-                  />
-                  <span>{group.order}</span>
-                </button>
-              );
-            })}
+            {useWorkspaceMode && workspaceLayout
+              ? visibleWorkspaceTabs.map((tab) => {
+                  const firstModId = tab.folders
+                    .flatMap((f) => f.moduleIds)
+                    .find(
+                      (id) =>
+                        WORKSPACE_MODULE_MAP[id] &&
+                        !workspaceLayout.hiddenModuleIds.includes(id),
+                    );
+                  const isCurrent = activeWorkspaceTabId === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      title={`${tab.title} — кликни за разгъване`}
+                      aria-label={tab.title}
+                      onClick={() => {
+                        setCollapsed(false);
+                        setClosedWorkspaceTabIds((prev) => ({
+                          ...prev,
+                          [tab.id]: false,
+                        }));
+                        if (firstModId) {
+                          handleWorkspaceModuleClick(null, firstModId, false);
+                        }
+                      }}
+                      className={`flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
+                        isCurrent
+                          ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-white'
+                          : 'border-white/10 bg-[#131924] text-slate-300 hover:border-white/25 hover:text-white'
+                      }`}
+                    >
+                      <WorkspaceIcon name={tab.icon} className="h-4 w-4" />
+                    </button>
+                  );
+                })
+              : null}
           </div>
         ) : (
-          <div className="flex h-[calc(100vh-12.5rem)] max-h-[calc(100vh-12.5rem)] min-h-[320px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0F141F]">
+          <div className="flex h-[calc(100vh-9rem)] max-h-[calc(100vh-9rem)] min-h-[320px] flex-col overflow-hidden rounded-2xl border border-white/10 bg-[#0F141F]">
             {renderLegendBody(false)}
           </div>
         )}

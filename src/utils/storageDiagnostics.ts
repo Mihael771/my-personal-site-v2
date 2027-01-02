@@ -9,6 +9,7 @@ import {
   deleteWebKnowledgeItemsBulk,
   getAllWebKnowledge,
   getVaultStorageRawMetrics,
+  moveWebKnowledgeToTrashVault,
   type VaultStorageRawMetrics,
 } from './imageVault';
 import { formatMemoryMb, resolveSiteLimitsConfig } from './resourceGuard';
@@ -595,8 +596,9 @@ export async function executeBrainPrune(
     };
   }
 
-  const removedIds = evaluation.candidates.map((c) => c.item.id);
-  await deleteWebKnowledgeItemsBulk(removedIds);
+  const removedItems = evaluation.candidates.map((c) => c.item);
+  const removedIds = removedItems.map((item) => item.id);
+  await moveWebKnowledgeToTrashVault(removedItems, 'auto_prune');
 
   const entry: BrainPruneHistoryEntry = {
     date: todayIso,

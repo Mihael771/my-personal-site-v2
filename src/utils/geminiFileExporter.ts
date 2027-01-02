@@ -37,6 +37,7 @@ import {
   getEffectivePainSeverity,
 } from './injuryGuardEngine';
 import { formatDetailedGoalsAndRoutineContextBlock } from './dailyPlannerEngine';
+import { formatAutoProteinSummaryBg } from './autoProteinEngine';
 
 export const GEMINI_EXPORT_PREFS_STORAGE_KEY = 'fizioprogres_gemini_export_prefs_v1';
 export const GEMINI_CONTEXT_WINDOW_TOKENS = 1_000_000;
@@ -1702,6 +1703,7 @@ export function buildCustomGeminiExport(
           date: l.date,
           caloriesKcal: l.caloriesKcal,
           proteinGrams: l.proteinGrams,
+          ...(l.proteinAutoFilled ? { proteinAutoFilled: true as const } : {}),
           activeCalories: l.activeCalories,
           restingCalories: l.restingCalories,
           hydrationAndElectrolyteHabits: hydrationHabits,
@@ -1710,10 +1712,15 @@ export function buildCustomGeminiExport(
       .filter((r): r is NonNullable<typeof r> => r !== null);
 
     const lines: string[] = [];
+    if (state.autoProteinConfig?.enabled) {
+      lines.push(`Авто-протеин при пропуск: ${formatAutoProteinSummaryBg(state.autoProteinConfig)}`);
+    }
     for (const r of nutritionRows) {
       const p: string[] = [];
       if (r.caloriesKcal !== undefined) p.push(`Калории: ${r.caloriesKcal} kcal`);
-      if (r.proteinGrams !== undefined) p.push(`Протеин: ${r.proteinGrams} г`);
+      if (r.proteinGrams !== undefined) {
+        p.push(`Протеин: ${r.proteinGrams} г${r.proteinAutoFilled ? ' (авто)' : ''}`);
+      }
       if (r.activeCalories !== undefined) p.push(`Активни изгорени: ${r.activeCalories} kcal`);
       if (r.restingCalories !== undefined) p.push(`BMR/покой: ${r.restingCalories} kcal`);
       if (r.hydrationAndElectrolyteHabits.length > 0) {
@@ -1741,6 +1748,7 @@ export function buildCustomGeminiExport(
       textBody:
         lines.length > 0 ? lines.join('\n') : 'Няма записи за хранене/хидратация в избрания период.',
       jsonData: {
+        ...(state.autoProteinConfig?.enabled ? { autoProteinConfig: state.autoProteinConfig } : {}),
         entries: nutritionRows,
         supplementCycles: supplementCyclesList,
       },

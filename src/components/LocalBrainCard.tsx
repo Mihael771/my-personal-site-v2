@@ -83,6 +83,7 @@ import {
 } from '../utils/learningSessionProgress';
 import {
   deleteWebKnowledgeItem,
+  moveWebKnowledgeToTrashVault,
   saveWebKnowledgeItems,
   togglePinWebKnowledgeItem,
   type WebKnowledgeStats,
@@ -838,7 +839,15 @@ export function LocalBrainCard({
   }
 
   async function handleDeleteStudy(id: string) {
-    await deleteWebKnowledgeItem(id);
+    const target = webKnowledge.find((item) => item.id === id);
+    if (target) {
+      await moveWebKnowledgeToTrashVault([target], 'manual');
+      setStatusMessage(
+        `Преместено в Кошчето: „${target.title.slice(0, 60)}“ (IndexedDB). Можеш да го възстановиш.`,
+      );
+    } else {
+      await deleteWebKnowledgeItem(id);
+    }
     await onRefreshWebKnowledge();
   }
 

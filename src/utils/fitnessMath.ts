@@ -76,6 +76,9 @@ import { sanitizeBrainRetentionSettings } from './storageDiagnostics';
 import { sanitizeSiteUiMode } from './moduleToggleManager';
 import { sanitizeBackgroundLearningConfig } from './learningSessionProgress';
 import { sanitizeGeminiCustomExportConfig } from './geminiFileExporter';
+import { sanitizeWorkspaceLayout } from './workspaceLayoutEngine';
+import { sanitizeAutoProteinConfig } from './autoProteinEngine';
+import { sanitizeRecycleBinConfig } from './recycleBinEngine';
 
 export const MUSCLE_GROUPS: MuscleDefinition[] = [
   {
@@ -2458,6 +2461,9 @@ export function parseDiaryPayload(rawText: string): {
     const geminiExportPrefs = sanitizeGeminiCustomExportConfig(candidate.geminiExportPrefs);
     const detailedGoalsProfile = sanitizeDetailedGoalsProfile(candidate.detailedGoalsProfile);
     const dailyExecution = sanitizeDailyExecutionState(candidate.dailyExecution);
+    const workspaceLayout = sanitizeWorkspaceLayout(candidate.workspaceLayout);
+    const autoProteinConfig = sanitizeAutoProteinConfig(candidate.autoProteinConfig);
+    const recycleBin = sanitizeRecycleBinConfig(candidate.recycleBin);
 
     return {
       ok: true,
@@ -2508,6 +2514,9 @@ export function parseDiaryPayload(rawText: string): {
         ...(geminiExportPrefs !== undefined ? { geminiExportPrefs } : {}),
         ...(detailedGoalsProfile !== undefined ? { detailedGoalsProfile } : {}),
         ...(dailyExecution !== undefined ? { dailyExecution } : {}),
+        ...(workspaceLayout !== undefined ? { workspaceLayout } : {}),
+        ...(autoProteinConfig !== undefined ? { autoProteinConfig } : {}),
+        ...(recycleBin !== undefined ? { recycleBin } : {}),
       },
     };
   } catch {

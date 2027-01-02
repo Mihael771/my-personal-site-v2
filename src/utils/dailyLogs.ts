@@ -186,6 +186,14 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
   const caloriesKcal =
     caloriesKcalRaw !== undefined ? Math.round(caloriesKcalRaw) : undefined;
   const proteinGrams = clampOptionalNum(obj.proteinGrams, 0, 1000, 1);
+  const proteinAutoFilled =
+    proteinGrams !== undefined && obj.proteinAutoFilled === true
+      ? true
+      : undefined;
+  const proteinAutoSkipped =
+    proteinGrams === undefined && obj.proteinAutoSkipped === true
+      ? true
+      : undefined;
   const cardioDistanceKm = clampOptionalNum(obj.cardioDistanceKm, 0, 500, 2);
   const cardioDurationMinutesRaw = clampOptionalNum(
     obj.cardioDurationMinutes,
@@ -405,6 +413,8 @@ export function sanitizeDailyLogEntry(raw: unknown): DailyBiometricLog | null {
     ...(hrv !== undefined ? { hrv } : {}),
     ...(caloriesKcal !== undefined ? { caloriesKcal } : {}),
     ...(proteinGrams !== undefined ? { proteinGrams } : {}),
+    ...(proteinAutoFilled ? { proteinAutoFilled: true } : {}),
+    ...(proteinAutoSkipped ? { proteinAutoSkipped: true } : {}),
     ...(cardioDistanceKm !== undefined ? { cardioDistanceKm } : {}),
     ...(cardioDurationMinutes !== undefined ? { cardioDurationMinutes } : {}),
     ...(cardioElevationGainM !== undefined ? { cardioElevationGainM } : {}),
@@ -1009,6 +1019,8 @@ export function mergePartialDailyLog(
       hrv: draft.hrv,
       caloriesKcal: existing?.caloriesKcal,
       proteinGrams: existing?.proteinGrams,
+      proteinAutoFilled: existing?.proteinAutoFilled,
+      proteinAutoSkipped: existing?.proteinAutoSkipped,
       cardioDistanceKm: existing?.cardioDistanceKm,
       cardioDurationMinutes: existing?.cardioDurationMinutes,
       cardioElevationGainM: existing?.cardioElevationGainM,
@@ -1062,6 +1074,18 @@ export function mergePartialDailyLog(
     hrv: existing?.hrv,
     caloriesKcal: draft.caloriesKcal,
     proteinGrams: draft.proteinGrams,
+    proteinAutoFilled:
+      draft.proteinGrams !== undefined &&
+      (draft.proteinAutoFilled === true ||
+        (draft.proteinAutoFilled !== false &&
+          existing?.proteinAutoFilled === true &&
+          existing?.proteinGrams === draft.proteinGrams))
+        ? true
+        : undefined,
+    proteinAutoSkipped:
+      draft.proteinGrams === undefined && draft.proteinAutoSkipped === true
+        ? true
+        : undefined,
     cardioDistanceKm: draft.cardioDistanceKm,
     cardioDurationMinutes: draft.cardioDurationMinutes,
     cardioElevationGainM: existing?.cardioElevationGainM,
@@ -1141,6 +1165,8 @@ type OptionalDailyLogField =
   | 'hrv'
   | 'caloriesKcal'
   | 'proteinGrams'
+  | 'proteinAutoFilled'
+  | 'proteinAutoSkipped'
   | 'cardioDistanceKm'
   | 'cardioDurationMinutes'
   | 'cardioElevationGainM'
@@ -1211,6 +1237,29 @@ export function mergeUnifiedDailyLog(
   const hasSex = (mergedSexCount ?? 0) >= 1;
   const hasMultipleSex = (mergedSexCount ?? 0) >= 2;
 
+  const mergedProteinGrams = pick('proteinGrams');
+  const mergedProteinAutoFilled: boolean | undefined =
+    mergedProteinGrams === undefined
+      ? undefined
+      : draft.proteinAutoFilled === true
+        ? true
+        : draft.proteinAutoFilled === false
+          ? undefined
+          : draft.proteinGrams === undefined
+            ? existing?.proteinAutoFilled
+            : existing?.proteinAutoFilled === true &&
+                existing?.proteinGrams === draft.proteinGrams
+              ? true
+              : undefined;
+  const mergedProteinAutoSkipped: boolean | undefined =
+    mergedProteinGrams !== undefined
+      ? undefined
+      : draft.proteinAutoSkipped === true
+        ? true
+        : clearedFields?.has('proteinGrams') && existing?.proteinAutoFilled === true
+          ? true
+          : existing?.proteinAutoSkipped;
+
   return {
     date: draft.date,
     weightKg: pick('weightKg'),
@@ -1223,7 +1272,9 @@ export function mergeUnifiedDailyLog(
     restingHr: pick('restingHr'),
     hrv: pick('hrv'),
     caloriesKcal: pick('caloriesKcal'),
-    proteinGrams: pick('proteinGrams'),
+    proteinGrams: mergedProteinGrams,
+    proteinAutoFilled: mergedProteinAutoFilled,
+    proteinAutoSkipped: mergedProteinAutoSkipped,
     cardioDistanceKm: pick('cardioDistanceKm'),
     cardioDurationMinutes: pick('cardioDurationMinutes'),
     cardioElevationGainM: pick('cardioElevationGainM'),

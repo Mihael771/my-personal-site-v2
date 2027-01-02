@@ -7,7 +7,7 @@ import type {
   WebKnowledgeSourceName,
 } from '../types/fitness';
 import type { AppPage } from './navigation';
-import { deleteWebKnowledgeItemsBulk } from './imageVault';
+import { moveWebKnowledgeToTrashVault } from './imageVault';
 
 export type FeatureToggleKey = keyof FeatureTogglesConfig;
 
@@ -895,6 +895,8 @@ export async function executeSelectiveWebKnowledgeCleanup(
   if (deletedIds.length === 0) {
     return { deletedCount: 0, deletedIds: [] };
   }
-  const deletedCount = await deleteWebKnowledgeItemsBulk(deletedIds);
-  return { deletedCount, deletedIds };
+  const idSet = new Set(deletedIds);
+  const matchedItems = webKnowledge.filter((item) => idSet.has(item.id));
+  await moveWebKnowledgeToTrashVault(matchedItems, 'selective_cleanup');
+  return { deletedCount: matchedItems.length, deletedIds };
 }

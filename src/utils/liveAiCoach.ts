@@ -872,6 +872,9 @@ export function buildUserBiometricContext(
   const proteinVals = recentLogs
     .map((l) => l.proteinGrams)
     .filter((v): v is number => isValidNumber(v) && v > 0);
+  const hasAutoFilledProtein = recentLogs.some(
+    (l) => isValidNumber(l.proteinGrams) && l.proteinGrams > 0 && l.proteinAutoFilled === true,
+  );
 
   const bodyParts: string[] = [];
   if (stepsVals.length > 0) {
@@ -886,7 +889,9 @@ export function buildUserBiometricContext(
     bodyParts.push(`${Math.round(average(calorieVals)!)} kcal`);
   }
   if (proteinVals.length > 0) {
-    bodyParts.push(`протеин ${Math.round(average(proteinVals)!)}г`);
+    bodyParts.push(
+      `протеин ${Math.round(average(proteinVals)!)}г${hasAutoFilledProtein ? ' (вкл. авто)' : ''}`,
+    );
   }
   if (bodyParts.length > 0) {
     lines.push(`- Тяло/Хранене: ${bodyParts.join(' | ')}`);

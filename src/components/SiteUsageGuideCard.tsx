@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowUpRight, CheckCircle2, Circle, Clock } from 'lucide-react';
 import type {
+  AutoProteinConfig,
   DailyBiometricLog,
   DailyExecutionState,
   DetailedGoalsAndRoutineProfile,
@@ -21,6 +22,7 @@ export interface SiteUsageGuideCardProps {
   hevyWorkouts: HevyWorkout[];
   intradayHealthCheckins?: IntradayHealthCheckin[];
   illnessEpisodes?: IllnessEpisode[];
+  autoProteinConfig?: AutoProteinConfig;
   onJumpToModule?: (moduleId: string) => void;
 }
 
@@ -32,6 +34,7 @@ export function SiteUsageGuideCard({
   hevyWorkouts,
   intradayHealthCheckins = [],
   illnessEpisodes = [],
+  autoProteinConfig,
   onJumpToModule,
 }: SiteUsageGuideCardProps) {
   const [nowMinutes, setNowMinutes] = useState<number>(() => getCurrentLocalMinutes());
@@ -53,9 +56,10 @@ export function SiteUsageGuideCard({
         hevyWorkouts,
         intradayHealthCheckins,
         illnessEpisodes,
+        autoProteinConfig,
         nowMinutes,
       }),
-    [profile, execution, todayKey, dailyLogs, hevyWorkouts, intradayHealthCheckins, illnessEpisodes, nowMinutes],
+    [profile, execution, todayKey, dailyLogs, hevyWorkouts, intradayHealthCheckins, illnessEpisodes, autoProteinConfig, nowMinutes],
   );
 
   return (

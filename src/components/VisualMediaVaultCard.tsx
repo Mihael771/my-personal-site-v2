@@ -17,8 +17,8 @@ import type { MediaGalleryItem, MediaGalleryTag } from '../types/fitness';
 import {
   buildImageDataUrl,
   compressImageFile,
-  deleteImageFromVault,
   getImageFromVault,
+  moveImageToTrashVault,
   saveImageToVault,
 } from '../utils/imageVault';
 
@@ -136,13 +136,14 @@ export function VisualMediaVaultCard({
   }
 
   async function handleDeleteItem(item: MediaGalleryItem) {
-    await deleteImageFromVault(item.imageId);
+    await moveImageToTrashVault(item, 'manual');
     await onSaveMediaGallery(mediaGallery.filter((m) => m.id !== item.id));
     setThumbs((prev) => {
       const next = { ...prev };
       delete next[item.imageId];
       return next;
     });
+    setStatusMessage('Снимката е преместена в Кошчето (IndexedDB) — можеш да я възстановиш.');
   }
 
   function handleDrop(e: ReactDragEvent<HTMLDivElement>) {

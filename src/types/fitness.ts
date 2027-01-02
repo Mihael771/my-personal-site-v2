@@ -186,6 +186,23 @@ export interface UserSettings {
   targetProteinPerKg?: number;
 }
 
+export type AutoProteinApplyTrigger =
+  | 'immediately_today'
+  | 'after_hour'
+  | 'missed_days_only';
+
+export interface AutoProteinConfig {
+  enabled: boolean;                    // по подразбиране false, докато потребителят не си въведе стойността и го включи
+  defaultProteinGrams: number;         // зададеното от потребителя количество (напр. 160)
+  useSplitForWorkoutDays?: boolean;    // опционално: различен протеин в тренировъчен vs. почивен ден (по подразбиране false)
+  workoutDayProteinGrams?: number;     // напр. 170
+  restDayProteinGrams?: number;        // напр. 150
+  applyTrigger: AutoProteinApplyTrigger; // по подразбиране 'immediately_today' (попълва автоматично днешния и пропуснатите дни след включването)
+  applyAfterHour?: number;             // напр. 20 (20:00 ч.), използва се при 'after_hour'
+  pauseOnActiveIllness?: boolean;      // опционално (по подразбиране false): ако е true, не авто-попълва в дни с активна болест/температура
+  enabledSinceDate?: string;           // YYYY-MM-DD — от коя дата да попълва пропуснатите дни автоматично
+}
+
 export type WorkoutEnvironment = 'gym' | 'street' | 'home';
 
 export interface HevyWorkout {
@@ -276,6 +293,8 @@ export interface DailyBiometricLog {
   hrv?: number; // Heart Rate Variability (ms, e.g. rMSSD/SDNN from smartwatch)
   caloriesKcal?: number; // food intake (kcal)
   proteinGrams?: number;
+  proteinAutoFilled?: boolean; // true когато proteinGrams е попълнено автоматично от AutoProteinConfig
+  proteinAutoSkipped?: boolean; // true когато потребителят изрично е изтрил авто-попълнения протеин за тази дата
   cardioDistanceKm?: number;
   cardioDurationMinutes?: number;
   cardioElevationGainM?: number; // elevation gain (m) from watch Run/TrailRun/Hike/Walk
@@ -1065,6 +1084,9 @@ export interface DiaryState {
   geminiExportPrefs?: GeminiCustomExportConfig;
   detailedGoalsProfile?: DetailedGoalsAndRoutineProfile;
   dailyExecution?: DailyExecutionState;
+  workspaceLayout?: WorkspaceLayoutConfig;
+  autoProteinConfig?: AutoProteinConfig;
+  recycleBin?: SiteRecycleBinConfig;
 }
 
 export type GeminiExportScopeMode = 'all' | 'last_n_days' | 'custom_range';
@@ -1501,4 +1523,72 @@ export interface DailyExecutionState {
   customAdjustmentsNote?: string;
   aiAdjustedScheduleBlocks?: DailyScheduleBlock[];
 }
+
+export interface WorkspaceFolder {
+  id: string;
+  title: string;
+  icon?: string;
+  collapsedByDefault?: boolean; // при true папката стартира сгъната и НЕ монтира модулите вътре до отваряне
+  columns?: 1 | 2;              // подредба вътре в папката (1 или 2 колони)
+  moduleIds: string[];          // точен ред на модулите в папката
+}
+
+export interface WorkspaceTab {
+  id: string;
+  title: string;
+  icon: string;
+  hidden?: boolean;             // скрит таб (не се показва в менюто и модулите му не се зареждат)
+  folders: WorkspaceFolder[];
+}
+
+export interface WorkspaceLayoutPreset {
+  id: string;
+  name: string;
+  savedAt: string;
+  tabs: WorkspaceTab[];
+  hiddenModuleIds: string[];
+  customTitles?: Record<string, string>;
+  moduleSizes?: Record<string, 'full' | 'half'>;
+}
+
+export interface WorkspaceLayoutConfig {
+  version: number;
+  defaultTabId?: string;
+  uiDensity?: 'normal' | 'compact';
+  sidebarVisibleByDefault?: boolean;
+  tabs: WorkspaceTab[];
+  hiddenModuleIds: string[];              // скрити модули — НЕ се монтират и НЕ пускат фонови процеси
+  customTitles?: Record<string, string>;  // ръчно преименувани модули
+  moduleSizes?: Record<string, 'full' | 'half'>; // цяла или половин ширина
+  presets?: WorkspaceLayoutPreset[];
+}
+
+export type RecycleBinCategory =
+  | 'workspace_tab'
+  | 'workspace_folder'
+  | 'workspace_preset'
+  | 'brain_rule'
+  | 'codex_rule'
+  | 'decision_log'
+  | 'experiment'
+  | 'coach_protocol'
+  | 'other_record';
+
+export interface RecycleBinEntry {
+  trashId: string;
+  category: RecycleBinCategory;
+  title: string;                 // четимо име на български за списъка в кошчето
+  subtitle?: string;             // кратко описание (напр. „Папка от таб Днес • 4 модула“)
+  deletedAt: string;             // ISO дата
+  originalParentId?: string;     // напр. tabId за изтрита папка или път за възстановяване
+  originalIndex?: number;
+  payload: unknown;              // оригиналният лек обект за 100% точно възстановяване
+}
+
+export interface SiteRecycleBinConfig {
+  retentionDays: 7 | 30 | 90 | 0; // по подразбиране 30 (0 = никога не чисти автоматично)
+  entries: RecycleBinEntry[];
+}
+
+
 

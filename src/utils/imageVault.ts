@@ -6,9 +6,12 @@ import type {
 } from '../types/fitness';
 
 const DB_NAME = 'SiteBrainVault';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_IMAGES = 'images';
 const STORE_WEB_KNOWLEDGE = 'webKnowledge';
+const STORE_TRASH_VAULT = 'trashVault';
+
+export const TRASH_VAULT_CHANGED_EVENT = 'site-trash-vault-changed';
 
 export interface CompressedImageData {
   base64: string;
@@ -42,9 +45,43 @@ export interface WebKnowledgeStats {
   lastLearnedAt: string | null;
 }
 
+export type VaultTrashKind = 'media_image' | 'web_knowledge';
+export type VaultTrashSource = 'manual' | 'auto_prune' | 'selective_cleanup';
+
+export interface VaultTrashImagePayload {
+  galleryItem: MediaGalleryItem;
+  vaultImage: StoredVaultImage | null;
+}
+
+export interface VaultTrashWebKnowledgePayload {
+  webItem: WebKnowledgeItem;
+}
+
+export interface VaultTrashEntry {
+  trashId: string;
+  kind: VaultTrashKind;
+  title: string;
+  subtitle?: string;
+  deletedAt: string;
+  sizeBytes: number;
+  source?: VaultTrashSource;
+  payload: VaultTrashImagePayload | VaultTrashWebKnowledgePayload;
+}
+
 // In-memory fallback used automatically in Node test runs or restricted contexts without IndexedDB
 const memoryImages = new Map<string, StoredVaultImage>();
 const memoryWebKnowledge = new Map<string, WebKnowledgeItem>();
+const memoryTrashVault = new Map<string, VaultTrashEntry>();
+
+function notifyTrashVaultChanged(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    try {
+      window.dispatchEvent(new CustomEvent(TRASH_VAULT_CHANGED_EVENT));
+    } catch {
+      // Ignore in restricted environments
+    }
+  }
+}
 
 let dbPromise: Promise<IDBDatabase | null> | null = null;
 
@@ -69,6 +106,10 @@ function openVaultDb(): Promise<IDBDatabase | null> {
           store.createIndex('domain', 'domain', { unique: false });
           store.createIndex('sourceName', 'sourceName', { unique: false });
           store.createIndex('url', 'url', { unique: false });
+        }
+        // CRITICAL: Never delete existing 'images' or 'webKnowledge' stores on upgrade.
+        if (!db.objectStoreNames.contains(STORE_TRASH_VAULT)) {
+          db.createObjectStore(STORE_TRASH_VAULT, { keyPath: 'trashId' });
         }
       };
       req.onsuccess = () => {
@@ -656,6 +697,8 @@ export interface VaultStorageRawMetrics {
   webKnowledgeCount: number;
   imagesBytes: number;
   imagesCount: number;
+  trashVaultBytes?: number;
+  trashVaultCount?: number;
 }
 
 export async function getVaultStorageRawMetrics(): Promise<VaultStorageRawMetrics> {
@@ -663,6 +706,7 @@ export async function getVaultStorageRawMetrics(): Promise<VaultStorageRawMetric
   const webKnowledgeBytes = webItems.length > 0 ? measureJsonUtf8Bytes(webItems) : 0;
 
   let storedImages: StoredVaultImage[] = [];
+  let trashEntries: VaultTrashEntry[] = [];
   const db = await openVaultDb();
   if (db) {
     try {
@@ -674,8 +718,20 @@ export async function getVaultStorageRawMetrics(): Promise<VaultStorageRawMetric
     } catch {
       storedImages = Array.from(memoryImages.values());
     }
+    try {
+      if (db.objectStoreNames.contains(STORE_TRASH_VAULT)) {
+        const tx = db.transaction(STORE_TRASH_VAULT, 'readonly');
+        const rawTrash = await reqToPromise(tx.objectStore(STORE_TRASH_VAULT).getAll());
+        if (Array.isArray(rawTrash)) {
+          trashEntries = rawTrash as VaultTrashEntry[];
+        }
+      }
+    } catch {
+      trashEntries = Array.from(memoryTrashVault.values());
+    }
   } else {
     storedImages = Array.from(memoryImages.values());
+    trashEntries = Array.from(memoryTrashVault.values());
   }
 
   const imagesBytes =
@@ -688,12 +744,290 @@ export async function getVaultStorageRawMetrics(): Promise<VaultStorageRawMetric
         }, 0)
       : 0;
 
+  const trashVaultBytes =
+    trashEntries.length > 0
+      ? trashEntries.reduce((sum, entry) => sum + Math.max(0, entry.sizeBytes || 0), 0)
+      : 0;
+
   return {
     webKnowledgeBytes,
     webKnowledgeCount: webItems.length,
     imagesBytes,
     imagesCount: storedImages.length,
+    trashVaultBytes,
+    trashVaultCount: trashEntries.length,
   };
+}
+
+// ============================================================================
+// Heavy Trash Vault (IndexedDB: SiteBrainVault -> trashVault)
+// Stores deleted gallery images and webKnowledge items locally ONLY (never in database.json).
+// ============================================================================
+
+function createVaultTrashId(kind: VaultTrashKind): string {
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `vtrash-${kind}-${Date.now()}-${rand}`;
+}
+
+export async function getAllTrashVaultEntries(): Promise<VaultTrashEntry[]> {
+  const db = await openVaultDb();
+  let items: VaultTrashEntry[] = [];
+
+  if (db && db.objectStoreNames.contains(STORE_TRASH_VAULT)) {
+    try {
+      const tx = db.transaction(STORE_TRASH_VAULT, 'readonly');
+      const raw = await reqToPromise(tx.objectStore(STORE_TRASH_VAULT).getAll());
+      if (Array.isArray(raw)) {
+        items = raw as VaultTrashEntry[];
+        memoryTrashVault.clear();
+        for (const item of items) {
+          if (item && typeof item.trashId === 'string') {
+            memoryTrashVault.set(item.trashId, item);
+          }
+        }
+      }
+    } catch {
+      items = Array.from(memoryTrashVault.values());
+    }
+  } else {
+    items = Array.from(memoryTrashVault.values());
+  }
+
+  return items.sort((a, b) => b.deletedAt.localeCompare(a.deletedAt));
+}
+
+async function putTrashVaultEntriesBulk(entries: VaultTrashEntry[]): Promise<void> {
+  if (entries.length === 0) return;
+  for (const entry of entries) {
+    memoryTrashVault.set(entry.trashId, entry);
+  }
+
+  const db = await openVaultDb();
+  if (db && db.objectStoreNames.contains(STORE_TRASH_VAULT)) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_TRASH_VAULT, 'readwrite');
+        const store = tx.objectStore(STORE_TRASH_VAULT);
+        for (const entry of entries) {
+          store.put(entry);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('Failed to write trashVault entries'));
+      });
+    } catch {
+      // Kept in memoryTrashVault as fallback
+    }
+  }
+  notifyTrashVaultChanged();
+}
+
+export async function moveImageToTrashVault(
+  galleryItem: MediaGalleryItem,
+  source: VaultTrashSource = 'manual',
+): Promise<VaultTrashEntry> {
+  const storedImage = await getImageFromVault(galleryItem.imageId);
+  const payload: VaultTrashImagePayload = {
+    galleryItem: { ...galleryItem },
+    vaultImage: storedImage ? { ...storedImage } : null,
+  };
+  const sizeBytes = storedImage
+    ? measureJsonUtf8Bytes(storedImage)
+    : measureJsonUtf8Bytes(galleryItem);
+
+  const entry: VaultTrashEntry = {
+    trashId: createVaultTrashId('media_image'),
+    kind: 'media_image',
+    title: galleryItem.note?.trim()
+      ? `${galleryItem.tag}: ${galleryItem.note.trim().slice(0, 80)}`
+      : `Снимка (${galleryItem.tag}) • ${galleryItem.date}`,
+    subtitle: `${galleryItem.date} • ${galleryItem.tag}${storedImage ? ` • ${storedImage.sizeKb} KB` : ''}`,
+    deletedAt: new Date().toISOString(),
+    sizeBytes,
+    source,
+    payload,
+  };
+
+  await putTrashVaultEntriesBulk([entry]);
+  await deleteImageFromVault(galleryItem.imageId);
+  return entry;
+}
+
+export async function moveWebKnowledgeToTrashVault(
+  items: WebKnowledgeItem[],
+  source: VaultTrashSource = 'manual',
+): Promise<VaultTrashEntry[]> {
+  if (!Array.isArray(items) || items.length === 0) return [];
+  const deletedAt = new Date().toISOString();
+  const sourceSuffix =
+    source === 'auto_prune'
+      ? ' • Авто-чистене (30д)'
+      : source === 'selective_cleanup'
+        ? ' • Селективно чистене'
+        : '';
+
+  const entries: VaultTrashEntry[] = items.map((webItem) => ({
+    trashId: createVaultTrashId('web_knowledge'),
+    kind: 'web_knowledge',
+    title: webItem.title.slice(0, 180),
+    subtitle: `${webItem.sourceName} • ${webItem.domain}${sourceSuffix}`,
+    deletedAt,
+    sizeBytes: measureJsonUtf8Bytes(webItem),
+    source,
+    payload: { webItem },
+  }));
+
+  await putTrashVaultEntriesBulk(entries);
+  await deleteWebKnowledgeItemsBulk(items.map((item) => item.id));
+  return entries;
+}
+
+export async function deleteTrashVaultEntryPermanently(trashId: string): Promise<void> {
+  if (!trashId) return;
+  memoryTrashVault.delete(trashId);
+
+  const db = await openVaultDb();
+  if (db && db.objectStoreNames.contains(STORE_TRASH_VAULT)) {
+    try {
+      const tx = db.transaction(STORE_TRASH_VAULT, 'readwrite');
+      await reqToPromise(tx.objectStore(STORE_TRASH_VAULT).delete(trashId));
+    } catch {
+      // Ignore
+    }
+  }
+  notifyTrashVaultChanged();
+}
+
+export type RestoreTrashVaultResult =
+  | { kind: 'media_image'; galleryItem: MediaGalleryItem; restoredImage: boolean }
+  | { kind: 'web_knowledge'; webItem: WebKnowledgeItem }
+  | null;
+
+export async function restoreTrashVaultEntry(
+  trashId: string,
+): Promise<RestoreTrashVaultResult> {
+  const all = await getAllTrashVaultEntries();
+  const entry = all.find((item) => item.trashId === trashId);
+  if (!entry) return null;
+
+  if (entry.kind === 'media_image') {
+    const payload = entry.payload as VaultTrashImagePayload;
+    let restoredImage = false;
+    if (payload.vaultImage) {
+      memoryImages.set(payload.vaultImage.id, payload.vaultImage);
+      const db = await openVaultDb();
+      if (db) {
+        try {
+          const tx = db.transaction(STORE_IMAGES, 'readwrite');
+          await reqToPromise(tx.objectStore(STORE_IMAGES).put(payload.vaultImage));
+        } catch {
+          // Kept in memoryImages fallback
+        }
+      }
+      restoredImage = true;
+    }
+    await deleteTrashVaultEntryPermanently(trashId);
+    return {
+      kind: 'media_image',
+      galleryItem: payload.galleryItem,
+      restoredImage,
+    };
+  }
+
+  if (entry.kind === 'web_knowledge') {
+    const payload = entry.payload as VaultTrashWebKnowledgePayload;
+    const restoredItem: WebKnowledgeItem = {
+      ...payload.webItem,
+      lastUsedAt: new Date().toISOString(),
+    };
+    memoryWebKnowledge.set(restoredItem.id, restoredItem);
+    const db = await openVaultDb();
+    if (db) {
+      try {
+        const tx = db.transaction(STORE_WEB_KNOWLEDGE, 'readwrite');
+        await reqToPromise(tx.objectStore(STORE_WEB_KNOWLEDGE).put(restoredItem));
+      } catch {
+        // Kept in memoryWebKnowledge fallback
+      }
+    }
+    await deleteTrashVaultEntryPermanently(trashId);
+    return {
+      kind: 'web_knowledge',
+      webItem: restoredItem,
+    };
+  }
+
+  return null;
+}
+
+export async function emptyTrashVault(): Promise<number> {
+  const current = await getAllTrashVaultEntries();
+  const count = current.length;
+  memoryTrashVault.clear();
+
+  const db = await openVaultDb();
+  if (db && db.objectStoreNames.contains(STORE_TRASH_VAULT)) {
+    try {
+      const tx = db.transaction(STORE_TRASH_VAULT, 'readwrite');
+      await reqToPromise(tx.objectStore(STORE_TRASH_VAULT).clear());
+    } catch {
+      // Ignore
+    }
+  }
+  notifyTrashVaultChanged();
+  return count;
+}
+
+export async function purgeExpiredTrashVaultEntries(
+  retentionDays: 7 | 30 | 90 | 0,
+  nowMs = Date.now(),
+): Promise<number> {
+  if (retentionDays === 0) return 0;
+  const maxAgeMs = retentionDays * 24 * 60 * 60 * 1000;
+  const all = await getAllTrashVaultEntries();
+  const expiredIds = all
+    .filter((entry) => {
+      const parsed = Date.parse(entry.deletedAt);
+      return !Number.isNaN(parsed) && nowMs - parsed > maxAgeMs;
+    })
+    .map((entry) => entry.trashId);
+
+  if (expiredIds.length === 0) return 0;
+
+  for (const id of expiredIds) {
+    memoryTrashVault.delete(id);
+  }
+
+  const db = await openVaultDb();
+  if (db && db.objectStoreNames.contains(STORE_TRASH_VAULT)) {
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_TRASH_VAULT, 'readwrite');
+        const store = tx.objectStore(STORE_TRASH_VAULT);
+        for (const id of expiredIds) {
+          store.delete(id);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error ?? new Error('Failed to purge expired trashVault entries'));
+      });
+    } catch {
+      // Already deleted from memory
+    }
+  }
+
+  notifyTrashVaultChanged();
+  return expiredIds.length;
+}
+
+export async function clearTrashVaultForTests(): Promise<void> {
+  memoryTrashVault.clear();
+  const db = await openVaultDb();
+  if (!db || !db.objectStoreNames.contains(STORE_TRASH_VAULT)) return;
+  try {
+    const tx = db.transaction(STORE_TRASH_VAULT, 'readwrite');
+    await reqToPromise(tx.objectStore(STORE_TRASH_VAULT).clear());
+  } catch {
+    // Ignore
+  }
 }
 
 export async function clearWebKnowledgeForTests(): Promise<void> {

@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { HevyAutoSyncResult } from '../services/hevyAutoSync';
 import type {
+  AutoProteinConfig,
   BiaMeasurementCondition,
   DailyBiometricLog,
   EnergyRoiStatus,
@@ -93,6 +94,7 @@ import { VitalsIllnessTriageCard } from './VitalsIllnessTriageCard';
 import { IntradayHealthTrackerCard } from './IntradayHealthTrackerCard';
 import { DailyExecutionPlannerCard } from './DailyExecutionPlannerCard';
 import { SiteUsageGuideCard } from './SiteUsageGuideCard';
+import { AutoProteinSettingsStrip } from './AutoProteinSettingsStrip';
 import { detectEarlyIllnessWarning } from '../utils/vitalsTriageEngine';
 import { buildDefaultDetailedGoalsProfile } from '../utils/dailyPlannerEngine';
 
@@ -135,6 +137,14 @@ interface DailyCheckInPageProps {
   onToggleEmergencyReset?: (nextActive: boolean) => Promise<void> | void;
   uiAdaptation?: UiAdaptationState;
   featureToggles?: ResolvedFeatureToggles;
+  /** When true, renders only the core daily check-in form, 7-day strip & history (standalone cards are rendered as independent Workspace modules) */
+  workspaceCoreOnly?: boolean;
+  autoProteinConfig?: AutoProteinConfig;
+  targetProteinPerKg?: number;
+  onSaveAutoProteinConfig?: (
+    next: AutoProteinConfig,
+    options?: { fromDateOverride?: string },
+  ) => Promise<{ filledCount: number; updatedCount: number }>;
 }
 
 const FRESHNESS_LABELS: Record<number, string> = {
@@ -201,6 +211,10 @@ export function DailyCheckInPage({
   onToggleEmergencyReset,
   uiAdaptation,
   featureToggles = DEFAULT_FEATURE_TOGGLES,
+  workspaceCoreOnly = false,
+  autoProteinConfig,
+  targetProteinPerKg,
+  onSaveAutoProteinConfig,
 }: DailyCheckInPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -282,6 +296,7 @@ export function DailyCheckInPage({
   const [hrvStr, setHrvStr] = useState('');
   const [caloriesStr, setCaloriesStr] = useState('');
   const [proteinStr, setProteinStr] = useState('');
+  const [proteinManuallyEdited, setProteinManuallyEdited] = useState(false);
   const [cardioKmStr, setCardioKmStr] = useState('');
   const [cardioMinStr, setCardioMinStr] = useState('');
   const [cardioElevationStr, setCardioElevationStr] = useState('');
@@ -440,6 +455,15 @@ export function DailyCheckInPage({
       hrv: parseNumInput(hrvStr),
       caloriesKcal: parseNumInput(caloriesStr),
       proteinGrams: parseNumInput(proteinStr),
+      proteinAutoFilled: proteinManuallyEdited
+        ? false
+        : baseExisting?.proteinAutoFilled,
+      proteinAutoSkipped:
+        proteinManuallyEdited &&
+        parseNumInput(proteinStr) === undefined &&
+        baseExisting?.proteinAutoFilled === true
+          ? true
+          : undefined,
       cardioDistanceKm: parseNumInput(cardioKmStr),
       cardioDurationMinutes: parseNumInput(cardioMinStr),
       cardioElevationGainM: parseNumInput(cardioElevationStr),
@@ -698,16 +722,25 @@ export function DailyCheckInPage({
         setHydratedFormDate(selectedDate);
         return;
       }
-      const currentSnapshot = JSON.stringify(
-        buildDraftEntryForDate(selectedDate, existingEntry, clearedFields),
-      );
-      if (
-        pendingAutoSaveRef.current !== null ||
-        (lastSavedSnapshotRef.current !== '' &&
-          currentSnapshot !== lastSavedSnapshotRef.current)
-      ) {
-        setHydratedFormDate(selectedDate);
-        return;
+      const externalAutoProteinChanged =
+        existingEntry?.proteinAutoFilled === true &&
+        pendingAutoSaveRef.current === null &&
+        !proteinManuallyEdited &&
+        !clearedFields.has('proteinGrams') &&
+        parseNumInput(proteinStr) !== existingEntry.proteinGrams;
+
+      if (!externalAutoProteinChanged) {
+        const currentSnapshot = JSON.stringify(
+          buildDraftEntryForDate(selectedDate, existingEntry, clearedFields),
+        );
+        if (
+          pendingAutoSaveRef.current !== null ||
+          (lastSavedSnapshotRef.current !== '' &&
+            currentSnapshot !== lastSavedSnapshotRef.current)
+        ) {
+          setHydratedFormDate(selectedDate);
+          return;
+        }
       }
     }
 
@@ -808,6 +841,7 @@ export function DailyCheckInPage({
       setBiaQuickFeedback(null);
     }
     setClearedFields(new Set());
+    setProteinManuallyEdited(false);
 
     const initialDraft: DailyBiometricLog = existingEntry
       ? {
@@ -819,6 +853,8 @@ export function DailyCheckInPage({
           hrv: parseNumInput(toInputStr(existingEntry.hrv)),
           caloriesKcal: parseNumInput(toInputStr(existingEntry.caloriesKcal)),
           proteinGrams: parseNumInput(toInputStr(existingEntry.proteinGrams)),
+          proteinAutoFilled: existingEntry.proteinAutoFilled,
+          proteinAutoSkipped: existingEntry.proteinAutoSkipped,
           cardioDistanceKm: parseNumInput(toInputStr(existingEntry.cardioDistanceKm)),
           cardioDurationMinutes: parseNumInput(toInputStr(existingEntry.cardioDurationMinutes)),
           cardioElevationGainM: parseNumInput(toInputStr(existingEntry.cardioElevationGainM)),
@@ -986,6 +1022,7 @@ export function DailyCheckInPage({
     biaWaterUnit,
     biaBmrStr,
     biaMeasuredAt,
+    proteinManuallyEdited,
     clearedFields,
   ]);
 
@@ -1210,6 +1247,7 @@ export function DailyCheckInPage({
 
     if (copied.proteinGrams !== undefined) {
       setProteinStr(String(copied.proteinGrams));
+      setProteinManuallyEdited(true);
       markFieldTouched('proteinGrams', false);
       copiedParts.push(`${formatNumberBg(copied.proteinGrams)} g протеин`);
     }
@@ -1526,6 +1564,15 @@ export function DailyCheckInPage({
       hrv: parseNumInput(hrvStr),
       caloriesKcal: parseNumInput(caloriesStr),
       proteinGrams: parseNumInput(proteinStr),
+      proteinAutoFilled: proteinManuallyEdited
+        ? false
+        : existingEntry?.proteinAutoFilled,
+      proteinAutoSkipped:
+        proteinManuallyEdited &&
+        parseNumInput(proteinStr) === undefined &&
+        existingEntry?.proteinAutoFilled === true
+          ? true
+          : undefined,
       cardioDistanceKm: parseNumInput(cardioKmStr),
       cardioDurationMinutes: parseNumInput(cardioMinStr),
       cardioElevationGainM: parseNumInput(cardioElevationStr),
@@ -1694,7 +1741,7 @@ export function DailyCheckInPage({
       aria-label="Дневен запис"
       className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6"
     >
-      {featureToggles.moduleAntiSpiral && onToggleEmergencyReset && (
+      {!workspaceCoreOnly && featureToggles.moduleAntiSpiral && onToggleEmergencyReset && (
         <AntiSpiralResetBanner
           todayKey={todayKey}
           active={emergencyResetActive}
@@ -2918,9 +2965,22 @@ export function DailyCheckInPage({
               <div>
                 <label
                   htmlFor="checkin-protein-input"
-                  className="mb-1 flex items-center justify-between text-xs font-medium text-slate-300"
+                  className="mb-1 flex items-center justify-between gap-1 text-xs font-medium text-slate-300"
                 >
-                  <span>Протеин (g)</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <span>Протеин (g)</span>
+                    {existingEntry?.proteinAutoFilled === true &&
+                      !proteinManuallyEdited &&
+                      parseNumInput(proteinStr) !== undefined && (
+                        <span
+                          data-testid="checkin-protein-auto-badge"
+                          title="Автоматично попълнен стандартен протеин (въведи друго число за ръчен запис)"
+                          className="rounded bg-emerald-500/15 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-emerald-300"
+                        >
+                          Авто
+                        </span>
+                      )}
+                  </span>
                   {liveProteinPerKg !== null && (
                     <span
                       data-testid="checkin-protein-per-kg"
@@ -2942,14 +3002,26 @@ export function DailyCheckInPage({
                   step="1"
                   min={0}
                   max={1000}
-                  placeholder="160"
+                  placeholder={
+                    autoProteinConfig?.enabled
+                      ? `авто ${autoProteinConfig.defaultProteinGrams}`
+                      : '160'
+                  }
                   value={proteinStr}
                   onChange={(e) => {
                     setProteinStr(e.target.value);
+                    setProteinManuallyEdited(true);
                     markFieldTouched('proteinGrams', e.target.value.trim() === '');
                   }}
                   className="min-h-[44px] w-full rounded-lg border border-white/15 bg-[#141B27] px-3 font-mono text-base tabular-nums text-white placeholder:text-slate-500 focus:border-[var(--accent)] md:min-h-[36px] md:h-9 md:px-2.5 md:text-sm"
                 />
+                {existingEntry?.proteinAutoFilled === true &&
+                  !proteinManuallyEdited &&
+                  parseNumInput(proteinStr) !== undefined && (
+                    <p className="mt-1 text-[10px] text-slate-400">
+                      Авто-попълнено · въведи число за ръчен запис
+                    </p>
+                  )}
               </div>
 
               <div>
@@ -3061,6 +3133,22 @@ export function DailyCheckInPage({
                 </span>
               )}
             </div>
+
+            {onSaveAutoProteinConfig && (
+              <AutoProteinSettingsStrip
+                config={autoProteinConfig}
+                todayKey={todayKey}
+                suggestedGrams={(() => {
+                  const refW =
+                    parseNumInput(weightStr) ??
+                    getLatestDailyWeight(dailyLogs, profileWeightKg);
+                  if (!refW || refW <= 0) return undefined;
+                  const perKg = targetProteinPerKg ?? proteinThresholdGPerKg;
+                  return Math.round((refW * perKg) / 5) * 5;
+                })()}
+                onSaveConfig={onSaveAutoProteinConfig}
+              />
+            )}
           </div>
 
           {/* =============================================================== */}
@@ -3693,6 +3781,7 @@ export function DailyCheckInPage({
         {/* =============================================================== */}
         {/* КАРТА 5: Тестостерон, Либидо и Съдова кондиция (винаги видима)  */}
         {/* =============================================================== */}
+        {!workspaceCoreOnly && (
         <div
           data-testid="card-male-health-checkin"
           className="rounded-2xl border border-white/10 bg-[#0F141F] p-4 sm:p-5"
@@ -4055,6 +4144,7 @@ export function DailyCheckInPage({
             </div>
           )}
         </div>
+        )}
 
         {/* Един голям бутон за запазване най-долу */}
         <div className="flex flex-wrap items-center gap-3">
@@ -4088,7 +4178,7 @@ export function DailyCheckInPage({
       </form>
 
       {/* Интерактивен модул: 🗓️ План на деня + ⏱️ Кога да влизам в сайта */}
-      {featureToggles.moduleDailyPlannerAndGuide && (
+      {!workspaceCoreOnly && featureToggles.moduleDailyPlannerAndGuide && (
         <div className="mt-6 space-y-6">
           <DailyExecutionPlannerCard
             todayKey={todayKey}
@@ -4116,13 +4206,14 @@ export function DailyCheckInPage({
             hevyWorkouts={hevyWorkouts}
             intradayHealthCheckins={intradayHealthCheckins}
             illnessEpisodes={illnessEpisodes}
+            autoProteinConfig={autoProteinConfig}
             onJumpToModule={onJumpToModule}
           />
         </div>
       )}
 
       {/* Интерактивен API асистент: 🩺 Болен ли съм или недоспал? */}
-      {featureToggles.aiVitalsTriageAndChat && (
+      {!workspaceCoreOnly && featureToggles.aiVitalsTriageAndChat && (
         <div className="mt-6">
           <VitalsIllnessTriageCard
             dailyLogs={dailyLogs}
@@ -4160,7 +4251,7 @@ export function DailyCheckInPage({
       )}
 
       {/* Почасов здравен чекин & Интерактивен чат за лечение (100% локално + Gemini API) */}
-      {featureToggles.aiVitalsTriageAndChat && (
+      {!workspaceCoreOnly && featureToggles.aiVitalsTriageAndChat && (
         <div className="mt-6">
           <IntradayHealthTrackerCard
             todayKey={todayKey}
@@ -4280,7 +4371,7 @@ export function DailyCheckInPage({
       </div>
 
       {/* SVG Графики: Дневни крачки и Приети vs Изгорени калории (TDEE) */}
-      {featureToggles.moduleActivityCharts && (
+      {!workspaceCoreOnly && featureToggles.moduleActivityCharts && (
         <div data-module-id="checkin-activity-charts">
           <DailyActivityEnergyCharts
             dailyLogs={dailyLogs}
@@ -4404,9 +4495,21 @@ export function DailyCheckInPage({
                           : '—'}
                       </td>
                       <td className="py-2 pr-4 text-right font-mono tabular-nums text-slate-200 whitespace-nowrap">
-                        {log.proteinGrams !== undefined
-                          ? `${formatNumberBg(log.proteinGrams)} g`
-                          : '—'}
+                        {log.proteinGrams !== undefined ? (
+                          <span>
+                            {formatNumberBg(log.proteinGrams)} g
+                            {log.proteinAutoFilled ? (
+                              <span
+                                title="Автоматично попълнен протеин"
+                                className="ml-1 text-[10px] text-emerald-400/80"
+                              >
+                                (авто)
+                              </span>
+                            ) : null}
+                          </span>
+                        ) : (
+                          '—'
+                        )}
                       </td>
                       <td className="py-2 pr-4 text-right font-mono tabular-nums text-slate-300 whitespace-nowrap">
                         {log.completedHabits.length}

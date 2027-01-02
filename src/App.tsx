@@ -1,31 +1,15 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AnalysisPreparationPage } from './components/AnalysisPreparationPage';
 import { AntiSpiralResetBanner } from './components/AntiSpiralResetBanner';
-import { BiaBodyCompositionPanel } from './components/BiaBodyCompositionPanel';
-import { BodyComparisonStage } from './components/BodyComparisonStage';
-import { DailyCheckInPage } from './components/DailyCheckInPage';
-import { DatabaseHistoryTable } from './components/DatabaseHistoryTable';
-import { DetailedGoalsInterviewPanel } from './components/DetailedGoalsInterviewPanel';
-import { GoalsSection } from './components/GoalsSection';
 import { HeaderBar } from './components/HeaderBar';
-import { HevyWorkoutsPage } from './components/HevyWorkoutsPage';
-import { IntelligentCoachPage } from './components/IntelligentCoachPage';
-import {
-  LiveCoachPage,
-  type LiveCoachPendingPrompt,
-} from './components/LiveCoachPage';
-import { MaleHealthTabPage } from './components/MaleHealthTabPage';
-import { ManualBackupBar } from './components/ManualBackupBar';
-import { MuscleGroupCards } from './components/MuscleGroupCards';
-import { MuscleGrowthChart } from './components/MuscleGrowthChart';
-import { PastDayCalendarPanel } from './components/PastDayCalendarPanel';
-import { ProfileSleepToolbar } from './components/ProfileSleepToolbar';
-import { SleepRecoveryAdvicePanel } from './components/SleepRecoveryAdvicePanel';
+import { type LiveCoachPendingPrompt } from './components/LiveCoachPage';
 import { WeeklyScorecardBanner } from './components/WeeklyScorecardBanner';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { FeatureLegendSidebar } from './components/FeatureLegendSidebar';
 import { ModuleControlCenterModal } from './components/ModuleControlCenterModal';
 import { OfflineStatusBanner } from './components/PWAInstallButton';
+import { WorkspaceCustomizerModal } from './components/WorkspaceCustomizerModal';
+import { type WorkspaceModuleContext } from './components/WorkspaceModuleRenderer';
+import { WorkspaceView } from './components/WorkspaceView';
 import {
   LEGEND_MODULES,
   type LegendModuleItem,
@@ -100,6 +84,7 @@ import {
   syncLegacyFieldsFromDetailedProfile,
 } from './utils/dailyPlannerEngine';
 import type {
+  AutoProteinConfig,
   BodyView,
   CoachSubPriority,
   CustomExerciseMapping,
@@ -138,15 +123,29 @@ import type {
   UiAdaptationState,
   UserProfile,
   WebKnowledgeItem,
+  WorkspaceLayoutConfig,
 } from './types/fitness';
 import {
   buildSelectiveStateCleanupPatch,
   executeSelectiveWebKnowledgeCleanup,
-  isPageEnabled,
   resolveFeatureToggles,
   sanitizeSiteUiMode,
   type SelectiveCleanupTargetId,
 } from './utils/moduleToggleManager';
+import {
+  applyFeatureTogglesToWorkspaceLayout,
+  findModuleLocation,
+  getActiveWorkspaceTab,
+  getEffectiveModuleTitle,
+  isBackgroundProcessAllowed,
+  moveModuleToTab,
+  reorderWorkspaceTabs,
+  resolveWorkspaceLayout,
+  resolveWorkspaceModuleId,
+  sanitizeWorkspaceLayout,
+  showModuleInBestFolder,
+  updateWorkspaceTab,
+} from './utils/workspaceLayoutEngine';
 import { sanitizeAiModelSelection } from './utils/aiModelRegistry';
 import { sanitizeApiQuotaState, saveLocalApiQuotaState } from './utils/quotaTracker';
 import { sanitizeIllnessEpisodes } from './utils/vitalsTriageEngine';
@@ -166,7 +165,13 @@ import {
   sanitizeLocalBrainRules,
   sanitizeWebAutoLearnSettings,
 } from './utils/localBrain';
-import { getAllWebKnowledge, sanitizeMediaGallery } from './utils/imageVault';
+import {
+  getAllTrashVaultEntries,
+  getAllWebKnowledge,
+  purgeExpiredTrashVaultEntries,
+  sanitizeMediaGallery,
+  TRASH_VAULT_CHANGED_EVENT,
+} from './utils/imageVault';
 import {
   executeBrainPrune,
   formatBytesCompact,
@@ -210,6 +215,27 @@ import {
   computeMuscleAndHealthReport,
   resolveMuscleGrowthSettings,
 } from './utils/muscleAndHealthEngine';
+import {
+  applyAutoProteinRollover,
+  sanitizeAutoProteinConfig,
+} from './utils/autoProteinEngine';
+import {
+  appendRecycleBinEntries,
+  createCoachProtocolTrashEntry,
+  createDailyBiometricLogTrashEntry,
+  createDecisionLogTrashEntry,
+  createLegacyDayLogTrashEntry,
+  createPersonalWinTrashEntry,
+  emptyLightRecycleBin,
+  extractDeletedBrainRuleTrashEntries,
+  extractDeletedCodexRuleTrashEntries,
+  extractDeletedWorkspaceTrashEntries,
+  purgeExpiredLightRecycleBinEntries,
+  removeRecycleBinEntry,
+  resolveRecycleBinConfig,
+  restoreLightRecycleBinEntry,
+  updateRecycleBinRetentionDays,
+} from './utils/recycleBinEngine';
 
 export default function App() {
   const todayKey = useMemo(() => getLocalDateKey(), []);
@@ -220,6 +246,7 @@ export default function App() {
 
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [vaultTrashCount, setVaultTrashCount] = useState(0);
 
   const [bodyView, setBodyView] = useState<BodyView>('front');
   const [pastDate, setPastDate] = useState<string>(() => shiftDateKey(todayKey, -1));
@@ -236,28 +263,84 @@ export default function App() {
     () => loadPreviousLocation(),
   );
 
-  const activePage: AppPage = activeLocation.page;
-
   const featureToggles = useMemo(
     () => resolveFeatureToggles(state.siteUiMode),
     [state.siteUiMode],
   );
 
+  const workspaceLayout = useMemo(
+    () => resolveWorkspaceLayout(state.workspaceLayout, state.siteUiMode),
+    [state.workspaceLayout, state.siteUiMode],
+  );
+
+  const [activeWorkspaceTabId, setActiveWorkspaceTabId] = useState<string | null>(() => {
+    if (typeof window !== 'undefined') {
+      const m = window.location.hash.match(/^#\/ws\/([^/?#]+)/);
+      if (m?.[1]) {
+        try {
+          return decodeURIComponent(m[1]);
+        } catch {
+          return m[1];
+        }
+      }
+    }
+    return null;
+  });
+
+  const activeWorkspaceTab = useMemo(
+    () => getActiveWorkspaceTab(workspaceLayout, activeWorkspaceTabId),
+    [workspaceLayout, activeWorkspaceTabId],
+  );
+
+  const [workspaceEditMode, setWorkspaceEditMode] = useState(false);
+  const [workspaceStudioOpen, setWorkspaceStudioOpen] = useState(false);
+  const [forceExpandedFolderIds, setForceExpandedFolderIds] = useState<
+    Record<string, boolean>
+  >({});
+  const [draggingModuleId, setDraggingModuleId] = useState<string | null>(null);
+  const [workspaceToast, setWorkspaceToast] = useState<{
+    id: number;
+    message: string;
+    prevLayout?: WorkspaceLayoutConfig;
+  } | null>(null);
+  const workspaceToastTimerRef = useRef<number | null>(null);
+  const workspaceSaveDebounceRef = useRef<number | null>(null);
+  const pendingWorkspaceSaveStateRef = useRef<DiaryState | null>(null);
+
+  const isHevyBackgroundAllowed = useMemo(
+    () =>
+      isBackgroundProcessAllowed(
+        workspaceLayout,
+        'hevy-workouts',
+        featureToggles.moduleHevyWorkouts,
+      ),
+    [workspaceLayout, featureToggles.moduleHevyWorkouts],
+  );
+
+  const isUiAdaptationBackgroundAllowed = useMemo(
+    () =>
+      isBackgroundProcessAllowed(
+        workspaceLayout,
+        'ui-adaptation-panel',
+        featureToggles.moduleUiAdaptation,
+      ),
+    [workspaceLayout, featureToggles.moduleUiAdaptation],
+  );
+
   const [weeklyBannerDismissed, setWeeklyBannerDismissed] = useState(false);
   const showWeeklyBanner = useMemo(
     () =>
-      featureToggles.moduleWeeklyScorecard &&
-      !weeklyBannerDismissed &&
-      !(
-        activeLocation.page === 'analysis' &&
-        activeLocation.analysisSubTab === 'weekly-review'
+      isBackgroundProcessAllowed(
+        workspaceLayout,
+        'weekly-auto-audit',
+        featureToggles.moduleWeeklyScorecard,
       ) &&
-      activeLocation.page !== 'weekly' &&
+      !weeklyBannerDismissed &&
       isWeeklyReviewBannerDay(todayKey),
     [
+      workspaceLayout,
       featureToggles.moduleWeeklyScorecard,
       weeklyBannerDismissed,
-      activeLocation,
       todayKey,
     ],
   );
@@ -458,6 +541,15 @@ export default function App() {
           enqueuePersist(resolvedState);
         }
 
+        const autoProteinRolled = applyAutoProteinRollover(
+          resolvedState,
+          todayKey,
+        );
+        if (autoProteinRolled.changed) {
+          resolvedState = autoProteinRolled.state;
+          enqueuePersist(resolvedState);
+        }
+
         const mergedUiAdaptation = mergeUiAdaptationStates(
           resolvedState.uiAdaptation,
           loadCachedUiAdaptation(),
@@ -492,9 +584,27 @@ export default function App() {
         setActualStartupLoadMs(measuredStartupMs);
         setLoaded(true);
 
-        // Background non-blocking 30-day automatic brain retention check
+        // Background non-blocking 30-day automatic brain retention + Recycle Bin expiry check
         void (async () => {
           try {
+            // 1. Recycle Bin retention auto-purge (light + IndexedDB trashVault)
+            const currentBin = resolveRecycleBinConfig(resolvedState.recycleBin);
+            const { nextConfig: purgedBin, purgedCount: purgedLightCount } =
+              purgeExpiredLightRecycleBinEntries(currentBin);
+            if (purgedLightCount > 0) {
+              const updatedBinState: DiaryState = {
+                ...stateRef.current,
+                recycleBin: purgedBin,
+              };
+              stateRef.current = updatedBinState;
+              if (active) setState(updatedBinState);
+              enqueuePersist(updatedBinState);
+            }
+            await purgeExpiredTrashVaultEntries(currentBin.retentionDays);
+            const currentVaultTrash = await getAllTrashVaultEntries();
+            if (active) setVaultTrashCount(currentVaultTrash.length);
+
+            // 2. 30-day automatic brain retention check
             const currentRetention = resolveBrainRetentionSettings(
               resolvedState.brainRetentionSettings,
             );
@@ -525,7 +635,7 @@ export default function App() {
               enqueuePersist(updatedState);
               if (active && pruneRes.removedCount > 0) {
                 setBrainPruneNotice(
-                  `Автоматично 30-дневно почистване на мозъка: изтрити ${pruneRes.removedCount} неизползвани теми, освободени ${formatBytesCompact(pruneRes.freedBytes)} (~${pruneRes.savedLoadMs} ms по-бързо зареждане).`,
+                  `Автоматично 30-дневно почистване на мозъка: преместени в Кошчето ${pruneRes.removedCount} неизползвани теми (${formatBytesCompact(pruneRes.freedBytes)}, ~${pruneRes.savedLoadMs} ms по-бързо зареждане).`,
                 );
               }
             }
@@ -651,6 +761,23 @@ export default function App() {
     return () => window.clearInterval(timerId);
   }, [loaded, state.autoAccrueDaily]);
 
+  useEffect(() => {
+    if (!loaded || !state.autoProteinConfig?.enabled) return;
+    const timerId = window.setInterval(() => {
+      const now = new Date();
+      const currentKey = getLocalDateKey(now);
+      const rolled = applyAutoProteinRollover(stateRef.current, currentKey, {
+        currentHour: now.getHours(),
+      });
+      if (rolled.changed) {
+        stateRef.current = rolled.state;
+        setState(rolled.state);
+        enqueuePersist(rolled.state);
+      }
+    }, 60000);
+    return () => window.clearInterval(timerId);
+  }, [loaded, state.autoProteinConfig?.enabled]);
+
   function showHevySyncBanner(message: string, isNew: boolean) {
     setHevyAutoSyncNotice({ message, isNew });
     if (hevyAutoSyncToastTimerRef.current !== null) {
@@ -702,9 +829,16 @@ export default function App() {
     }
   }
 
-  // Автоматично засичане и импорт на workout/hevy *.csv от Downloads САМО на локалния сървър (localhost/127.0.0.1)
+  // Автоматично засичане и импорт на workout/hevy *.csv от Downloads САМО на локалния сървър И САМО когато Hevy модулът е активен (не е скрит)
   useEffect(() => {
-    if (!loaded || typeof window === 'undefined' || !isLocalServerHost()) return;
+    if (
+      !loaded ||
+      !isHevyBackgroundAllowed ||
+      typeof window === 'undefined' ||
+      !isLocalServerHost()
+    ) {
+      return;
+    }
     let active = true;
 
     async function runHevyDownloadsCheck() {
@@ -743,15 +877,17 @@ export default function App() {
         window.clearTimeout(hevyAutoSyncToastTimerRef.current);
       }
     };
-  }, [loaded]);
+  }, [loaded, isHevyBackgroundAllowed]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-accent', state.themeAccent);
   }, [state.themeAccent]);
 
-  // Behavioral UI Adaptation: delegated module interaction listener, active dwell tracker, and 45s batch flush
+  // Behavioral UI Adaptation: delegated module interaction listener, active dwell tracker, and 45s batch flush (runs ONLY when ui-adaptation-panel is active)
   useEffect(() => {
-    if (!loaded || typeof window === 'undefined') return;
+    if (!loaded || !isUiAdaptationBackgroundAllowed || typeof window === 'undefined') {
+      return;
+    }
 
     function handleMainInteraction(e: Event) {
       const target = e.target as HTMLElement | null;
@@ -817,13 +953,20 @@ export default function App() {
       window.clearInterval(batchFlushTimerId);
       document.removeEventListener('visibilitychange', handleVisibilityFlush);
     };
-  }, [loaded]);
+  }, [loaded, isUiAdaptationBackgroundAllowed]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
     function syncLocationFromHash() {
-      const next = parseLocationFromHash(window.location.hash);
+      const rawHash = window.location.hash || '';
+      const wsMatch = rawHash.match(/^#\/ws\/([^/?#]+)/);
+      if (wsMatch) {
+        const decodedTabId = decodeURIComponent(wsMatch[1]);
+        setActiveWorkspaceTabId(decodedTabId);
+        return;
+      }
+      const next = parseLocationFromHash(rawHash);
       const current = activeLocationRef.current;
       if (getLocationKey(next) !== getLocationKey(current)) {
         setPreviousLocation(current);
@@ -838,6 +981,8 @@ export default function App() {
         '',
         getLocationHash(activeLocationRef.current),
       );
+    } else if (window.location.hash.startsWith('#/ws/')) {
+      syncLocationFromHash();
     }
 
     window.addEventListener('hashchange', syncLocationFromHash);
@@ -850,6 +995,44 @@ export default function App() {
       }
     };
   }, []);
+
+  function handleSelectWorkspaceTab(tabId: string, skipScrollTop: boolean = false) {
+    setActiveWorkspaceTabId(tabId);
+    if (typeof window !== 'undefined') {
+      const nextHash = `#/ws/${encodeURIComponent(tabId)}`;
+      if (window.location.hash !== nextHash) {
+        window.history.pushState(null, '', nextHash);
+      }
+      if (!skipScrollTop) {
+        window.scrollTo({ top: 0, behavior: 'auto' });
+      }
+    }
+  }
+
+  function mapNavLocationToWorkspaceModuleId(loc: NavLocation): string {
+    if (loc.page === 'hevy') return 'hevy-workouts';
+    if (loc.page === 'overview') return 'body-overview-3d';
+    if (loc.page === 'muscles') return 'muscles-growth';
+    if (loc.page === 'goals') return 'goals-tracker';
+    if (loc.page === 'calendar') return 'system-calendar';
+    if (loc.page === 'history') return 'system-database-history';
+    if (loc.page === 'live-coach') return 'live-ai-coach';
+    if (loc.page === 'coach') {
+      if (loc.coachSubTab === 'weekly-plan') return 'coach-training-lab';
+      if (loc.coachSubTab === 'habit-detective') return 'coach-habits-lab';
+      if (loc.coachSubTab === 'testosterone-anabolic') return 'coach-anabolic-env';
+      return 'coach-readiness-hub';
+    }
+    if (loc.page === 'analysis') {
+      if (loc.analysisSubTab === 'weekly-review') return 'weekly-auto-audit';
+      if (loc.analysisSubTab === 'biorhythm-body') return 'analysis-mev-mrv';
+      if (loc.analysisSubTab === 'acwr') return 'analysis-mountain-cardio';
+      if (loc.analysisSubTab === 'beat-log') return 'analysis-beat-log';
+      if (loc.analysisSubTab === 'supplements') return 'analysis-supplements';
+      return 'analysis-strength-boxing';
+    }
+    return 'checkin-daily-form';
+  }
 
   function navigateToLocation(
     rawLocation: NavLocation,
@@ -864,7 +1047,6 @@ export default function App() {
     if (isTabSwitch) {
       setPreviousLocation(current);
       savePreviousLocation(current);
-      // Batch-sync accumulated UI telemetry on tab switch
       if (uiAdaptationDirtyRef.current) {
         flushUiAdaptationToDatabase();
       }
@@ -876,12 +1058,19 @@ export default function App() {
     activeLocationRef.current = next;
     setActiveLocation(next);
 
-    if (typeof window !== 'undefined') {
-      const nextHash = getLocationHash(next);
-      if (window.location.hash !== nextHash) {
-        window.history.pushState(null, '', nextHash);
+    // Route seamlessly to the user's Workspace tab & folder holding that module
+    if (!fromLegendJump) {
+      const targetModId = mapNavLocationToWorkspaceModuleId(next);
+      const loc = findModuleLocation(workspaceLayout, targetModId);
+      if (loc && !loc.tabHidden) {
+        handleSelectWorkspaceTab(loc.tabId, true);
+        if (loc.folderCollapsedByDefault) {
+          setForceExpandedFolderIds((prev) => ({ ...prev, [loc.folderId]: true }));
+        }
       }
+    }
 
+    if (typeof window !== 'undefined') {
       if (scrollTimerRef.current !== null) {
         window.clearTimeout(scrollTimerRef.current);
       }
@@ -895,14 +1084,117 @@ export default function App() {
               el.focus({ preventScroll: true });
             }
           }
-        }, 40);
+        }, 80);
       } else if (!skipScrollTop) {
         window.scrollTo({ top: 0, behavior: 'auto' });
       }
     }
   }
 
+  function focusWorkspaceModuleElement(moduleId: string) {
+    if (typeof window === 'undefined') return;
+    for (const t of moduleScrollRetryTimersRef.current) {
+      window.clearTimeout(t);
+    }
+    moduleScrollRetryTimersRef.current = [];
+    moduleHighlightCleanupRef.current?.();
+    moduleHighlightCleanupRef.current = null;
+
+    const applyFocus = (el: HTMLElement) => {
+      el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      el.classList.remove('module-legend-highlight');
+      void el.offsetWidth;
+      el.classList.add('module-legend-highlight');
+
+      const cleanupTimer = window.setTimeout(() => {
+        el.classList.remove('module-legend-highlight');
+      }, 2050);
+
+      moduleHighlightCleanupRef.current = () => {
+        window.clearTimeout(cleanupTimer);
+        el.classList.remove('module-legend-highlight');
+      };
+    };
+
+    const tryFind = (): boolean => {
+      const el =
+        document.querySelector<HTMLElement>(
+          `[data-workspace-module-id="${moduleId}"]`,
+        ) ?? document.querySelector<HTMLElement>(`[data-module-id="${moduleId}"]`);
+      if (el) {
+        applyFocus(el);
+        return true;
+      }
+      return false;
+    };
+
+    const delays = [50, 160, 340];
+    delays.forEach((delay, idx) => {
+      const tid = window.setTimeout(() => {
+        if (tryFind()) {
+          // Found & highlighted — cancel any remaining retry timers
+          for (let j = idx + 1; j < moduleScrollRetryTimersRef.current.length; j += 1) {
+            window.clearTimeout(moduleScrollRetryTimersRef.current[j]);
+          }
+        }
+      }, delay);
+      moduleScrollRetryTimersRef.current.push(tid);
+    });
+  }
+
+  function handleSelectWorkspaceModule(
+    moduleId: string,
+    meta?: { viaSearch: boolean },
+    layoutOverride?: WorkspaceLayoutConfig,
+  ) {
+    const activeLayout = layoutOverride ?? workspaceLayout;
+    const resolvedId = resolveWorkspaceModuleId(moduleId) ?? moduleId;
+    const loc = findModuleLocation(activeLayout, resolvedId);
+    if (!loc || loc.tabHidden) return;
+
+    trackModuleUsage(resolvedId, { viaSearch: meta?.viaSearch, force: true });
+    setActiveLegendModuleId(resolvedId);
+    handleSelectWorkspaceTab(loc.tabId, true);
+    setForceExpandedFolderIds((prev) => ({ ...prev, [loc.folderId]: true }));
+    focusWorkspaceModuleElement(resolvedId);
+  }
+
+  function handleRestoreAndOpenHiddenModule(moduleId: string) {
+    const resolvedId = resolveWorkspaceModuleId(moduleId) ?? moduleId;
+    const prevLayout = workspaceLayout;
+    let nextLayout = workspaceLayout;
+    const existingLoc = findModuleLocation(workspaceLayout, resolvedId);
+
+    if (existingLoc && existingLoc.tabHidden) {
+      // Unhide its tab so it becomes immediately accessible
+      nextLayout = updateWorkspaceTab(workspaceLayout, existingLoc.tabId, {
+        hidden: false,
+      });
+    } else {
+      nextLayout = showModuleInBestFolder(
+        workspaceLayout,
+        resolvedId,
+        activeWorkspaceTab?.id,
+      );
+    }
+
+    const title = getEffectiveModuleTitle(nextLayout, resolvedId);
+    handleSaveWorkspaceLayout(nextLayout, {
+      prevLayout,
+      undoLabel: `Върнат модул „${title}“`,
+    });
+    handleSelectWorkspaceModule(resolvedId, { viaSearch: true }, nextLayout);
+  }
+
   function handleJumpToLegendModuleId(moduleId: string) {
+    const resolvedId = resolveWorkspaceModuleId(moduleId);
+    if (resolvedId) {
+      const loc = findModuleLocation(workspaceLayout, resolvedId);
+      if (loc && !loc.tabHidden) {
+        handleSelectWorkspaceModule(resolvedId, { viaSearch: false });
+        return;
+      }
+    }
     const mod = LEGEND_MODULES.find((m) => m.id === moduleId);
     if (mod) {
       handleSelectLegendModule(mod, { viaSearch: false });
@@ -932,6 +1224,16 @@ export default function App() {
       seq,
     });
 
+    // Switch to the exact Workspace Tab & auto-expand the folder containing this module
+    const resolvedWorkspaceId = resolveWorkspaceModuleId(mod.id);
+    if (resolvedWorkspaceId) {
+      const loc = findModuleLocation(workspaceLayout, resolvedWorkspaceId);
+      if (loc && !loc.tabHidden) {
+        handleSelectWorkspaceTab(loc.tabId, true);
+        setForceExpandedFolderIds((prev) => ({ ...prev, [loc.folderId]: true }));
+      }
+    }
+
     navigateToLocation(mod.location, undefined, false, true, true);
 
     if (typeof window === 'undefined') return;
@@ -947,7 +1249,6 @@ export default function App() {
     const focusTargetElement = (el: HTMLElement) => {
       el.scrollIntoView({ behavior: 'smooth', block: 'center' });
       el.classList.remove('module-legend-highlight');
-      // Force reflow so re-clicking the same module restarts the 2s glow animation
       void el.offsetWidth;
       el.classList.add('module-legend-highlight');
 
@@ -962,9 +1263,13 @@ export default function App() {
     };
 
     const tryFindAndFocus = (allowFallback: boolean): boolean => {
-      const primary = document.querySelector<HTMLElement>(
-        `[data-module-id="${mod.id}"]`,
-      );
+      const primary =
+        document.querySelector<HTMLElement>(`[data-module-id="${mod.id}"]`) ??
+        (resolvedWorkspaceId
+          ? document.querySelector<HTMLElement>(
+              `[data-workspace-module-id="${resolvedWorkspaceId}"]`,
+            )
+          : null);
       if (primary) {
         focusTargetElement(primary);
         return true;
@@ -986,10 +1291,10 @@ export default function App() {
         if (!tryFindAndFocus(false)) {
           const t2 = window.setTimeout(() => {
             tryFindAndFocus(true);
-          }, 140);
+          }, 160);
           moduleScrollRetryTimersRef.current.push(t2);
         }
-      }, 100);
+      }, 110);
       moduleScrollRetryTimersRef.current.push(t1);
     });
   }
@@ -1626,9 +1931,17 @@ export default function App() {
 
   function handleDeleteDayLog(dateKey: string) {
     commitState((prev) => {
+      const removed = prev.logs[dateKey];
       const nextLogs = { ...prev.logs };
       delete nextLogs[dateKey];
-      return { ...prev, logs: nextLogs };
+      const nextRecycleBin = removed
+        ? appendRecycleBinEntries(prev.recycleBin, [createLegacyDayLogTrashEntry(removed)])
+        : prev.recycleBin;
+      return {
+        ...prev,
+        logs: nextLogs,
+        ...(nextRecycleBin ? { recycleBin: nextRecycleBin } : {}),
+      };
     });
   }
 
@@ -1650,12 +1963,22 @@ export default function App() {
 
   async function handleSaveHevyWorkouts(nextWorkouts: HevyWorkout[]) {
     const prevState = stateRef.current;
-    const nextState: DiaryState = {
+    let nextState: DiaryState = {
       ...prevState,
       ...(nextWorkouts.length > 0 ? { hevyWorkouts: nextWorkouts } : {}),
     };
     if (nextWorkouts.length === 0) {
       delete nextState.hevyWorkouts;
+    }
+
+    if (
+      nextState.autoProteinConfig?.enabled &&
+      nextState.autoProteinConfig.useSplitForWorkoutDays
+    ) {
+      const proteinSync = applyAutoProteinRollover(nextState, todayKey);
+      if (proteinSync.changed) {
+        nextState = proteinSync.state;
+      }
     }
 
     stateRef.current = nextState;
@@ -1737,13 +2060,19 @@ export default function App() {
 
   async function handleDeleteDailyBiometricLog(dateKey: string) {
     const prevState = stateRef.current;
-    const nextDailyLogs = deleteDailyBiometricLog(
-      prevState.dailyLogs ?? [],
-      dateKey,
-    );
+    const prevList = prevState.dailyLogs ?? [];
+    const removedIdx = prevList.findIndex((d) => d.date === dateKey);
+    const removedEntry = removedIdx >= 0 ? prevList[removedIdx] : undefined;
+    const nextDailyLogs = deleteDailyBiometricLog(prevList, dateKey);
+    const nextRecycleBin = removedEntry
+      ? appendRecycleBinEntries(prevState.recycleBin, [
+          createDailyBiometricLogTrashEntry(removedEntry, removedIdx),
+        ])
+      : prevState.recycleBin;
     const nextState: DiaryState = {
       ...prevState,
       ...(nextDailyLogs.length > 0 ? { dailyLogs: nextDailyLogs } : {}),
+      ...(nextRecycleBin ? { recycleBin: nextRecycleBin } : {}),
     };
     if (nextDailyLogs.length === 0) {
       delete nextState.dailyLogs;
@@ -1967,6 +2296,44 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  async function handleSaveAutoProteinConfig(
+    nextConfig: AutoProteinConfig,
+    options?: { fromDateOverride?: string },
+  ): Promise<{ filledCount: number; updatedCount: number }> {
+    const prevState = stateRef.current;
+    const normalizedInput: AutoProteinConfig = {
+      ...nextConfig,
+      enabledSinceDate:
+        nextConfig.enabled && !nextConfig.enabledSinceDate
+          ? prevState.autoProteinConfig?.enabledSinceDate ?? todayKey
+          : nextConfig.enabledSinceDate,
+    };
+    const cleaned = sanitizeAutoProteinConfig(normalizedInput);
+    let nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { autoProteinConfig: cleaned } : {}),
+    };
+    if (!cleaned) {
+      delete nextState.autoProteinConfig;
+    }
+
+    let filledCount = 0;
+    let updatedCount = 0;
+    if (cleaned?.enabled) {
+      const rolled = applyAutoProteinRollover(nextState, todayKey, {
+        fromDateOverride: options?.fromDateOverride,
+      });
+      if (rolled.changed) {
+        nextState = rolled.state;
+        filledCount = rolled.filledDates.length;
+        updatedCount = rolled.updatedDates.length;
+      }
+    }
+
+    await persistFullStateWithRollback(nextState);
+    return { filledCount, updatedCount };
+  }
+
   async function handleSaveGeminiApiKey(nextKey: string) {
     const prevState = stateRef.current;
     const cleanedKey = sanitizeGeminiApiKey(nextKey);
@@ -2115,13 +2482,20 @@ export default function App() {
 
   async function handleDeleteDecisionLog(decisionId: string) {
     const prevState = stateRef.current;
-    const remaining = (prevState.decisionLogs ?? []).filter(
-      (d) => d.id !== decisionId,
-    );
+    const prevList = prevState.decisionLogs ?? [];
+    const removedIdx = prevList.findIndex((d) => d.id === decisionId);
+    const removedEntry = removedIdx >= 0 ? prevList[removedIdx] : undefined;
+    const remaining = prevList.filter((d) => d.id !== decisionId);
     const cleaned = sanitizeDecisionLogs(remaining);
+    const nextRecycleBin = removedEntry
+      ? appendRecycleBinEntries(prevState.recycleBin, [
+          createDecisionLogTrashEntry(removedEntry, removedIdx),
+        ])
+      : prevState.recycleBin;
     const nextState: DiaryState = {
       ...prevState,
       ...(cleaned ? { decisionLogs: cleaned } : {}),
+      ...(nextRecycleBin ? { recycleBin: nextRecycleBin } : {}),
     };
     if (!cleaned) {
       delete nextState.decisionLogs;
@@ -2132,9 +2506,18 @@ export default function App() {
   async function handleSavePersonalCodex(nextRules: DiaryState['personalCodex']) {
     const prevState = stateRef.current;
     const cleaned = sanitizePersonalCodex(nextRules ?? []);
+    const trashedCodex = extractDeletedCodexRuleTrashEntries(
+      prevState.personalCodex,
+      cleaned ?? [],
+    );
+    const nextRecycleBin =
+      trashedCodex.length > 0
+        ? appendRecycleBinEntries(prevState.recycleBin, trashedCodex)
+        : prevState.recycleBin;
     const nextState: DiaryState = {
       ...prevState,
       ...(cleaned ? { personalCodex: cleaned } : {}),
+      ...(nextRecycleBin ? { recycleBin: nextRecycleBin } : {}),
     };
     if (!cleaned) {
       delete nextState.personalCodex;
@@ -2145,9 +2528,18 @@ export default function App() {
   async function handleSaveLocalBrainRules(nextRules: DiaryState['localBrainRules']) {
     const prevState = stateRef.current;
     const cleaned = sanitizeLocalBrainRules(nextRules ?? []);
+    const trashedRules = extractDeletedBrainRuleTrashEntries(
+      prevState.localBrainRules,
+      cleaned ?? [],
+    );
+    const nextRecycleBin =
+      trashedRules.length > 0
+        ? appendRecycleBinEntries(prevState.recycleBin, trashedRules)
+        : prevState.recycleBin;
     const nextState: DiaryState = {
       ...prevState,
       ...(cleaned ? { localBrainRules: cleaned } : {}),
+      ...(nextRecycleBin ? { recycleBin: nextRecycleBin } : {}),
     };
     if (!cleaned) {
       delete nextState.localBrainRules;
@@ -2382,13 +2774,20 @@ export default function App() {
 
   async function handleDeleteCoachProtocol(protocolId: string) {
     const prevState = stateRef.current;
-    const remaining = (prevState.savedCoachProtocols ?? []).filter(
-      (p) => p.id !== protocolId,
-    );
+    const prevList = prevState.savedCoachProtocols ?? [];
+    const removedIdx = prevList.findIndex((p) => p.id === protocolId);
+    const removedEntry = removedIdx >= 0 ? prevList[removedIdx] : undefined;
+    const remaining = prevList.filter((p) => p.id !== protocolId);
     const cleaned = sanitizeSavedCoachProtocols(remaining);
+    const nextRecycleBin = removedEntry
+      ? appendRecycleBinEntries(prevState.recycleBin, [
+          createCoachProtocolTrashEntry(removedEntry, removedIdx),
+        ])
+      : prevState.recycleBin;
     const nextState: DiaryState = {
       ...prevState,
       ...(cleaned ? { savedCoachProtocols: cleaned } : {}),
+      ...(nextRecycleBin ? { recycleBin: nextRecycleBin } : {}),
     };
     if (!cleaned) {
       delete nextState.savedCoachProtocols;
@@ -2415,13 +2814,20 @@ export default function App() {
 
   async function handleDeletePersonalWin(winId: string) {
     const prevState = stateRef.current;
-    const remaining = (prevState.personalWins ?? []).filter(
-      (w) => w.id !== winId,
-    );
+    const prevList = prevState.personalWins ?? [];
+    const removedIdx = prevList.findIndex((w) => w.id === winId);
+    const removedEntry = removedIdx >= 0 ? prevList[removedIdx] : undefined;
+    const remaining = prevList.filter((w) => w.id !== winId);
     const cleaned = sanitizePersonalWins(remaining);
+    const nextRecycleBin = removedEntry
+      ? appendRecycleBinEntries(prevState.recycleBin, [
+          createPersonalWinTrashEntry(removedEntry, removedIdx),
+        ])
+      : prevState.recycleBin;
     const nextState: DiaryState = {
       ...prevState,
       ...(cleaned ? { personalWins: cleaned } : {}),
+      ...(nextRecycleBin ? { recycleBin: nextRecycleBin } : {}),
     };
     if (!cleaned) {
       delete nextState.personalWins;
@@ -2485,12 +2891,158 @@ export default function App() {
     await persistFullStateWithRollback(nextState);
   }
 
+  function showWorkspaceToastBanner(
+    message: string,
+    prevLayout?: WorkspaceLayoutConfig,
+  ) {
+    if (workspaceToastTimerRef.current !== null) {
+      window.clearTimeout(workspaceToastTimerRef.current);
+    }
+    const id = Date.now();
+    setWorkspaceToast({ id, message, prevLayout });
+    workspaceToastTimerRef.current = window.setTimeout(() => {
+      setWorkspaceToast((current) => (current?.id === id ? null : current));
+      workspaceToastTimerRef.current = null;
+    }, 5000);
+  }
+
+  function handleSaveWorkspaceLayout(
+    nextLayout: WorkspaceLayoutConfig,
+    meta?: {
+      undoLabel?: string;
+      prevLayout?: WorkspaceLayoutConfig;
+      toastMessage?: string;
+      immediate?: boolean;
+      skipRecycleBin?: boolean;
+    },
+  ) {
+    const cleaned = sanitizeWorkspaceLayout(nextLayout);
+    if (!cleaned) return;
+    const prevState = stateRef.current;
+    const trashedWorkspace = meta?.skipRecycleBin
+      ? []
+      : extractDeletedWorkspaceTrashEntries(prevState.workspaceLayout, cleaned);
+    const nextRecycleBin =
+      trashedWorkspace.length > 0
+        ? appendRecycleBinEntries(prevState.recycleBin, trashedWorkspace)
+        : prevState.recycleBin;
+    const nextState: DiaryState = {
+      ...prevState,
+      workspaceLayout: cleaned,
+      ...(nextRecycleBin ? { recycleBin: nextRecycleBin } : {}),
+    };
+    if (
+      !isBackgroundProcessAllowed(
+        cleaned,
+        'local-self-learning-brain',
+        featureToggles.aiBackgroundWebLearning,
+      )
+    ) {
+      resourceGuard.stopAllBackgroundNow();
+    }
+
+    // Immediate optimistic UI update so Drag & Drop and live controls are 60fps instant
+    stateRef.current = nextState;
+    setState(nextState);
+    pendingWorkspaceSaveStateRef.current = nextState;
+
+    if (meta?.undoLabel && meta?.prevLayout) {
+      showWorkspaceToastBanner(meta.undoLabel, meta.prevLayout);
+    } else if (meta?.toastMessage) {
+      showWorkspaceToastBanner(meta.toastMessage);
+    }
+
+    // Debounced auto-save to database.json (~400ms) to avoid writing on every mouse move
+    if (workspaceSaveDebounceRef.current !== null) {
+      window.clearTimeout(workspaceSaveDebounceRef.current);
+      workspaceSaveDebounceRef.current = null;
+    }
+
+    const flushSave = () => {
+      const latestToSave = pendingWorkspaceSaveStateRef.current;
+      pendingWorkspaceSaveStateRef.current = null;
+      if (latestToSave) {
+        void persistFullStateWithRollback(latestToSave);
+      }
+    };
+
+    if (meta?.immediate) {
+      flushSave();
+    } else {
+      workspaceSaveDebounceRef.current = window.setTimeout(() => {
+        workspaceSaveDebounceRef.current = null;
+        flushSave();
+      }, 400);
+    }
+  }
+
+  // Flush any pending debounced workspace layout save when page hides
+  useEffect(() => {
+    const flushPending = () => {
+      if (workspaceSaveDebounceRef.current !== null) {
+        window.clearTimeout(workspaceSaveDebounceRef.current);
+        workspaceSaveDebounceRef.current = null;
+      }
+      const pending = pendingWorkspaceSaveStateRef.current;
+      if (pending) {
+        pendingWorkspaceSaveStateRef.current = null;
+        void persistFullStateWithRollback(pending);
+      }
+    };
+    const onVisChange = () => {
+      if (document.visibilityState === 'hidden') flushPending();
+    };
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('beforeunload', flushPending);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('beforeunload', flushPending);
+      flushPending();
+    };
+  }, []);
+
+  function handleDropModuleOnHeaderTab(moduleId: string, targetTabId: string) {
+    const prevLayout = workspaceLayout;
+    const { layout: next, targetTabTitle } = moveModuleToTab(
+      workspaceLayout,
+      moduleId,
+      targetTabId,
+    );
+    setDraggingModuleId(null);
+    if (!targetTabTitle) return;
+    const modTitle = getEffectiveModuleTitle(next, moduleId);
+    handleSaveWorkspaceLayout(next, {
+      prevLayout,
+      undoLabel: `„${modTitle}“ е преместен в таб „${targetTabTitle}“`,
+    });
+  }
+
+  function handleReorderHeaderWorkspaceTabs(fromTabId: string, toTabId: string) {
+    const fromIdx = workspaceLayout.tabs.findIndex((t) => t.id === fromTabId);
+    const toIdx = workspaceLayout.tabs.findIndex((t) => t.id === toTabId);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const next = reorderWorkspaceTabs(workspaceLayout, fromIdx, toIdx);
+    handleSaveWorkspaceLayout(next, {
+      toastMessage: 'Редът на табовете е обновен.',
+    });
+  }
+
   async function handleSaveSiteUiMode(nextMode: SiteUiModeConfig) {
     const cleaned = sanitizeSiteUiMode(nextMode);
     const prevState = stateRef.current;
+    const currentWorkspace = resolveWorkspaceLayout(
+      prevState.workspaceLayout,
+      prevState.siteUiMode,
+    );
+    const syncedWorkspace = applyFeatureTogglesToWorkspaceLayout(
+      currentWorkspace,
+      prevState.siteUiMode,
+      cleaned ?? nextMode,
+    );
     const nextState: DiaryState = {
       ...prevState,
       siteUiMode: cleaned,
+      workspaceLayout: syncedWorkspace,
     };
     const nextResolved = resolveFeatureToggles(cleaned);
     if (!nextResolved.aiBackgroundWebLearning) {
@@ -2518,17 +3070,37 @@ export default function App() {
       webKnowledgeSnapshot,
       targets,
     );
+    const prevState = stateRef.current;
     const {
-      nextState,
+      nextState: patchedState,
       removedRulesCount,
       removedProtocolsCount,
       resetTelemetry,
       resetCursors,
       stateChanged,
-    } = buildSelectiveStateCleanupPatch(stateRef.current, targets);
+    } = buildSelectiveStateCleanupPatch(prevState, targets);
 
     if (stateChanged) {
-      await persistFullStateWithRollback(nextState);
+      const trashedRules = extractDeletedBrainRuleTrashEntries(
+        prevState.localBrainRules,
+        patchedState.localBrainRules ?? [],
+      );
+      const nextProtocolIds = new Set(
+        (patchedState.savedCoachProtocols ?? []).map((p) => p.id),
+      );
+      const trashedProtocols = (prevState.savedCoachProtocols ?? [])
+        .map((p, idx) => ({ p, idx }))
+        .filter(({ p }) => !nextProtocolIds.has(p.id))
+        .map(({ p, idx }) => createCoachProtocolTrashEntry(p, idx));
+      const allTrashed = [...trashedRules, ...trashedProtocols];
+      const finalState: DiaryState =
+        allTrashed.length > 0
+          ? {
+              ...patchedState,
+              recycleBin: appendRecycleBinEntries(prevState.recycleBin, allTrashed),
+            }
+          : patchedState;
+      await persistFullStateWithRollback(finalState);
     }
 
     return {
@@ -2538,6 +3110,116 @@ export default function App() {
       resetTelemetry,
       resetCursors,
     };
+  }
+
+  // Keep live IndexedDB trash count badge synced across the app
+  useEffect(() => {
+    let active = true;
+    const refreshVaultTrashCount = () => {
+      void getAllTrashVaultEntries()
+        .then((items) => {
+          if (active) setVaultTrashCount(items.length);
+        })
+        .catch(() => undefined);
+    };
+    refreshVaultTrashCount();
+    if (typeof window === 'undefined') return;
+    window.addEventListener(TRASH_VAULT_CHANGED_EVENT, refreshVaultTrashCount);
+    return () => {
+      active = false;
+      window.removeEventListener(TRASH_VAULT_CHANGED_EVENT, refreshVaultTrashCount);
+    };
+  }, []);
+
+  const totalRecycleBinCount =
+    (state.recycleBin?.entries?.length ?? 0) + vaultTrashCount;
+
+  function handleOpenRecycleBin() {
+    const loc = findModuleLocation(workspaceLayout, 'site-recycle-bin');
+    if (loc && !loc.tabHidden) {
+      handleSelectWorkspaceModule('site-recycle-bin', { viaSearch: false });
+    } else {
+      handleRestoreAndOpenHiddenModule('site-recycle-bin');
+    }
+  }
+
+  async function handleRestoreLightTrashEntry(
+    trashId: string,
+  ): Promise<{ ok: boolean; message: string }> {
+    const prevState = stateRef.current;
+    const result = restoreLightRecycleBinEntry(prevState, trashId);
+    if (!result.ok) {
+      return {
+        ok: false,
+        message: result.error ?? 'Неуспешно възстановяване.',
+      };
+    }
+    await persistFullStateWithRollback(result.nextState);
+    return {
+      ok: true,
+      message: `Възстановено успешно: „${result.restoredTitle ?? 'Елемент'}“.`,
+    };
+  }
+
+  async function handleDeleteLightTrashEntryPermanently(trashId: string) {
+    const prevState = stateRef.current;
+    const nextBin = removeRecycleBinEntry(prevState.recycleBin, trashId);
+    await persistFullStateWithRollback({
+      ...prevState,
+      recycleBin: nextBin,
+    });
+  }
+
+  async function handleEmptyLightTrashBin() {
+    const prevState = stateRef.current;
+    const nextBin = emptyLightRecycleBin(prevState.recycleBin);
+    await persistFullStateWithRollback({
+      ...prevState,
+      recycleBin: nextBin,
+    });
+  }
+
+  async function handlePurgeExpiredLightTrashBin(): Promise<number> {
+    const prevState = stateRef.current;
+    const { nextConfig, purgedCount } = purgeExpiredLightRecycleBinEntries(
+      prevState.recycleBin,
+    );
+    if (purgedCount > 0) {
+      await persistFullStateWithRollback({
+        ...prevState,
+        recycleBin: nextConfig,
+      });
+    }
+    return purgedCount;
+  }
+
+  async function handleUpdateRecycleBinRetentionDays(days: 7 | 30 | 90 | 0) {
+    const prevState = stateRef.current;
+    const nextBin = updateRecycleBinRetentionDays(prevState.recycleBin, days);
+    await persistFullStateWithRollback({
+      ...prevState,
+      recycleBin: nextBin,
+    });
+  }
+
+  async function handleRestoreVaultMediaGalleryItem(
+    galleryItem: NonNullable<DiaryState['mediaGallery']>[number],
+  ) {
+    const prevState = stateRef.current;
+    const existing = (prevState.mediaGallery ?? []).filter(
+      (item) => item.id !== galleryItem.id,
+    );
+    const cleaned = sanitizeMediaGallery([galleryItem, ...existing]);
+    const nextState: DiaryState = {
+      ...prevState,
+      ...(cleaned ? { mediaGallery: cleaned } : {}),
+    };
+    await persistFullStateWithRollback(nextState);
+  }
+
+  async function handleRefreshWebKnowledgeFromTrash() {
+    const items = await getAllTrashVaultEntries();
+    setVaultTrashCount(items.length);
   }
 
   function handleResetAll() {
@@ -2586,10 +3268,139 @@ export default function App() {
       ?.emergencyResetActive,
   );
 
-  const activePageEnabled = isPageEnabled(activePage, featureToggles);
+  const workspaceModuleCtx: WorkspaceModuleContext = {
+    state,
+    todayKey,
+    todayStats,
+    todayEntry,
+    todayTrained,
+    todayEmergencyResetActive,
+    loggedDaysCount,
+    pastDate,
+    onPastDateChange: setPastDate,
+    availablePastDates,
+    pastStats,
+    bodyView,
+    onBodyViewChange: setBodyView,
+    allocationConfig,
+    activeBioDailyMap,
+    baseMuscleMassKg: muscleGrowthSettingsResolved.baseMuscleMassKg,
+    muscleAndHealthReport,
+    latestBodyWeightKg,
+    activeTrainingGoal,
+    calendarTargetDate,
+    onCalendarTargetDateConsumed: () => setCalendarTargetDate(null),
+    onSelectCalendarDateForEdit: (dateKey) => {
+      setCalendarTargetDate(dateKey);
+      handleJumpToLegendModuleId('system-calendar');
+    },
+    featureToggles,
+    uiAdaptation,
+    moduleFocusRequest,
+    pendingCoachPrompt,
+    onConsumePendingCoachPrompt: () => setPendingCoachPrompt(null),
+    onHandoffToLiveCoach: (promptText, mode = 'training') => {
+      coachPromptSeqRef.current += 1;
+      setPendingCoachPrompt({
+        mode,
+        question: promptText,
+        seq: coachPromptSeqRef.current,
+      });
+      handleJumpToLegendModuleId('live-ai-coach');
+    },
+    actualStartupLoadMs,
+    onNavigateLocation: (loc) => navigateToLocation(loc),
+    onNavigatePage: (page, scrollTargetId) => navigateToPage(page, scrollTargetId),
+    onJumpToModule: handleJumpToLegendModuleId,
+    onOpenModuleControlCenter: () => setModuleControlCenterOpen(true),
+    onProfileChange: handleProfileChange,
+    onTodaySleepChange: handleTodaySleepChange,
+    onTodayHuaweiScoreChange: handleTodayHuaweiScoreChange,
+    onTodayRecoveryModeChange: handleTodayRecoveryModeChange,
+    onDailyBaseGainChange: handleDailyBaseGainChange,
+    onTodayMuscleGainModeChange: handleTodayMuscleGainModeChange,
+    onApplyHuaweiImport: handleApplyHuaweiImport,
+    onToggleTodayTrained: handleToggleTodayTrained,
+    onAutoAccrueDailyChange: handleAutoAccrueDailyChange,
+    onAccrueOnRestDaysChange: handleAccrueOnRestDaysChange,
+    onApplyBulkBackfill: handleApplyBulkBackfill,
+    onUpdateMuscleGrowthSettings: handleUpdateMuscleGrowthSettings,
+    onToggleTodayMuscle: handleToggleTodayMuscle,
+    onLoadSampleWeek: handleLoadSampleWeek,
+    onAllocationChange: handleAllocationChange,
+    onTodayPerMuscleManualChange: handleTodayPerMuscleManualChange,
+    onClearTodayPerMuscleManual: handleClearTodayPerMuscleManual,
+    onSaveBiaMeasurement: handleSaveBiaMeasurement,
+    onDeleteBiaMeasurement: handleDeleteBiaMeasurement,
+    onUpdateGoal: handleUpdateGoal,
+    onSaveDayLog: handleSaveDayLog,
+    onDeleteDayLog: handleDeleteDayLog,
+    onToggleDateTrained: handleToggleDateTrained,
+    onSimulateNextDay: handleSimulateNextDay,
+    onAfterRestore: handleReloadAfterRestore,
+    onResetAll: handleResetAll,
+    onSaveHevyWorkouts: handleSaveHevyWorkouts,
+    onSaveCustomExerciseMapping: handleSaveCustomExerciseMapping,
+    onUpdatePainInjuries: handleUpdatePainInjuries,
+    onCheckHevyDownloads: () => triggerHevyDownloadsSync(true),
+    onSaveAiModelSelection: handleSaveAiModelSelection,
+    onSaveApiQuotaState: handleSaveApiQuotaState,
+    onSaveIntradayHealthCheckins: handleSaveIntradayHealthCheckins,
+    onSaveIntervalsApiKey: handleUpdateIntervalsApiKey,
+    onSaveDailyBiometricLog: handleSaveDailyBiometricLog,
+    onDeleteDailyBiometricLog: handleDeleteDailyBiometricLog,
+    onUpdateHabitItems: handleUpdateHabitItems,
+    onUpdateDailyStepsGoal: handleUpdateDailyStepsGoal,
+    onSaveIllnessEpisode: handleSaveIllnessEpisode,
+    onUpdateIllnessEpisodes: handleUpdateIllnessEpisodes,
+    onToggleTodayEmergencyReset: handleToggleTodayEmergencyReset,
+    onSaveDailyExecution: handleSaveDailyExecution,
+    onSaveDetailedGoalsProfile: handleSaveDetailedGoalsProfile,
+    onChangeTrainingGoal: handleUpdateTrainingGoal,
+    onChangeSubPriorities: handleUpdateSubPriorities,
+    onSavePersonalWin: handleSavePersonalWin,
+    onDeletePersonalWin: handleDeletePersonalWin,
+    onSaveDecisionLog: handleSaveDecisionLog,
+    onDeleteDecisionLog: handleDeleteDecisionLog,
+    onSavePersonalCodex: handleSavePersonalCodex,
+    onSaveSupplementCycle: handleSaveSupplementCycle,
+    onSaveAnalysisManualWeight: handleSaveAnalysisManualWeight,
+    onUpdateTargetWeight: handleUpdateTargetWeight,
+    onUpdateNutritionSettings: handleUpdateNutritionSettings,
+    onSaveAutoProteinConfig: handleSaveAutoProteinConfig,
+    onSaveGeminiApiKey: handleSaveGeminiApiKey,
+    onSaveExternalGeminiFitnessUrl: handleSaveExternalGeminiFitnessUrl,
+    onSaveCoachProtocol: handleSaveCoachProtocol,
+    onDeleteCoachProtocol: handleDeleteCoachProtocol,
+    onSaveDatingProfile: handleSaveDatingProfile,
+    onDeleteDatingProfile: handleDeleteDatingProfile,
+    onSaveLocalBrainRules: handleSaveLocalBrainRules,
+    onSaveBrainTelemetry: handleSaveBrainTelemetry,
+    onSaveMediaGallery: handleSaveMediaGallery,
+    onSaveWebAutoLearnSettings: handleSaveWebAutoLearnSettings,
+    onSaveBrainRetentionSettings: handleSaveBrainRetentionSettings,
+    onSaveAiToneMode: handleSaveAiToneMode,
+    onSaveAutopilotEnabled: handleSaveAutopilotEnabled,
+    onSaveResourceControlSettings: handleSaveResourceControlSettings,
+    onSaveSiteLimitsConfig: handleSaveSiteLimitsConfig,
+    onSaveGeminiExportPrefs: handleSaveGeminiExportPrefs,
+    onUpdateUiAdaptation: handleUpdateUiAdaptation,
+    onResetUiAdaptation: handleResetUiAdaptation,
+    onRestoreLightTrashEntry: handleRestoreLightTrashEntry,
+    onDeleteLightTrashEntryPermanently: handleDeleteLightTrashEntryPermanently,
+    onEmptyLightTrashBin: handleEmptyLightTrashBin,
+    onPurgeExpiredLightTrashBin: handlePurgeExpiredLightTrashBin,
+    onUpdateRecycleBinRetentionDays: handleUpdateRecycleBinRetentionDays,
+    onRestoreVaultMediaGalleryItem: handleRestoreVaultMediaGalleryItem,
+    onRefreshWebKnowledgeFromTrash: handleRefreshWebKnowledgeFromTrash,
+  };
+
+  const antiSpiralMountedInActiveTab = Boolean(
+    activeWorkspaceTab?.folders.some((f) => f.moduleIds.includes('anti-spiral-reset')),
+  );
 
   return (
-    <div id="top" className="flex min-h-screen flex-col bg-[#080B11] text-slate-100">
+    <div id="top" className="flex min-h-screen flex-col overflow-x-clip bg-[#080B11] text-slate-100">
       <HeaderBar
         activeLocation={activeLocation}
         previousLocation={previousLocation}
@@ -2603,6 +3414,15 @@ export default function App() {
         onToggleEmergencyReset={() => void handleToggleTodayEmergencyReset()}
         featureToggles={featureToggles}
         onOpenModuleControlCenter={() => setModuleControlCenterOpen(true)}
+        workspaceLayout={workspaceLayout}
+        activeWorkspaceTabId={activeWorkspaceTab?.id ?? null}
+        onSelectWorkspaceTab={(tabId) => handleSelectWorkspaceTab(tabId)}
+        workspaceEditMode={workspaceEditMode}
+        onToggleWorkspaceEditMode={() => setWorkspaceEditMode((prev) => !prev)}
+        onOpenWorkspaceStudio={() => setWorkspaceStudioOpen(true)}
+        draggingModuleId={draggingModuleId}
+        onDropModuleOnTab={handleDropModuleOnHeaderTab}
+        onReorderWorkspaceTabs={handleReorderHeaderWorkspaceTabs}
       />
 
       <OfflineStatusBanner />
@@ -2667,10 +3487,7 @@ export default function App() {
           todayKey={todayKey}
           dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
           onOpenWeeklyScorecard={() =>
-            navigateToLocation({
-              page: 'analysis',
-              analysisSubTab: 'weekly-review',
-            })
+            handleJumpToLegendModuleId('weekly-auto-audit')
           }
           onDismiss={() => setWeeklyBannerDismissed(true)}
         />
@@ -2683,21 +3500,33 @@ export default function App() {
           onCloseMobile={() => setLegendMobileOpen(false)}
           onOpenMobile={() => setLegendMobileOpen(true)}
           onSelectModule={handleSelectLegendModule}
+          onSelectWorkspaceModule={(modId, meta) =>
+            handleSelectWorkspaceModule(modId, meta)
+          }
+          onRestoreAndOpenHiddenModule={handleRestoreAndOpenHiddenModule}
           onSearchFilterStart={() => startNavigationStopwatch(true)}
           forcedActiveModuleId={activeLegendModuleId}
           uiAdaptation={uiAdaptation}
           featureToggles={featureToggles}
           onOpenModuleControlCenter={() => setModuleControlCenterOpen(true)}
+          onOpenRecycleBin={handleOpenRecycleBin}
+          recycleBinCount={totalRecycleBinCount}
+          workspaceLayout={workspaceLayout}
+          activeWorkspaceTabId={activeWorkspaceTab?.id ?? null}
         />
 
         <main
           ref={mainContentRef}
           className="min-w-0 flex-1 [&>section:first-child]:border-t-0"
         >
-          {featureToggles.moduleAntiSpiral &&
+          {isBackgroundProcessAllowed(
+            workspaceLayout,
+            'anti-spiral-reset',
+            featureToggles.moduleAntiSpiral,
+          ) &&
             todayEmergencyResetActive &&
-            activePage !== 'checkin' && (
-              <div className="mx-auto max-w-[1280px] px-4 pt-4 sm:px-6">
+            !antiSpiralMountedInActiveTab && (
+              <div className="mx-auto max-w-[1440px] px-4 pt-4 sm:px-6">
                 <AntiSpiralResetBanner
                   todayKey={todayKey}
                   active
@@ -2706,512 +3535,70 @@ export default function App() {
               </div>
             )}
 
-          {!activePageEnabled && (
-            <section
-              data-testid="hidden-module-placeholder"
-              className="mx-auto max-w-[780px] px-4 py-12 sm:px-6"
-            >
-              <div className="rounded-2xl border border-white/10 bg-[#0F141F] p-7 text-center">
-                <div className="mx-auto inline-flex h-11 w-11 items-center justify-center rounded-xl border border-sky-400/30 bg-sky-500/10 text-sky-300 text-lg">
-                  🎛️
-                </div>
-                <h2 className="mt-3 text-lg font-bold text-white">
-                  Този модул е временно скрит от Контролния център
-                </h2>
-                <p className="mt-2 text-sm text-slate-300">
-                  Всички твои фитнес, здравни и Vitals данни са 100% запазени и
-                  непокътнати в базата данни. Можеш да включиш този модул отново
-                  по всяко време.
-                </p>
-                <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-                  <button
-                    type="button"
-                    onClick={() => navigateToLocation({ page: 'checkin' })}
-                    className="inline-flex h-10 items-center rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90"
-                  >
-                    Върни към Дневен запис
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setModuleControlCenterOpen(true)}
-                    className="inline-flex h-10 items-center rounded-lg border border-sky-400/35 bg-sky-500/15 px-4 text-xs font-semibold text-sky-200 transition-colors hover:bg-sky-500/25"
-                  >
-                    Отвори Контролен център за модули
-                  </button>
-                </div>
-              </div>
-            </section>
-          )}
-
-          {activePageEnabled && activePage === 'overview' && (
-            <div data-module-id="body-overview-3d">
-              <ProfileSleepToolbar
-                todayKey={todayKey}
-                logs={state.logs}
-                profile={state.profile}
-                onProfileChange={handleProfileChange}
-                sleepHours={todayStats.sleepHours}
-                onSleepChange={handleTodaySleepChange}
-                huaweiSleepScore={todayEntry?.huaweiSleepScore}
-                onHuaweiScoreChange={handleTodayHuaweiScoreChange}
-                recoveryMode={todayStats.recovery.mode}
-                manualRecoveryPercent={todayEntry?.manualRecoveryPercent}
-                onRecoveryModeChange={handleTodayRecoveryModeChange}
-                dailyBaseGainGrams={state.dailyMuscleGainGrams}
-                onDailyBaseGainChange={handleDailyBaseGainChange}
-                todayGainMode={todayStats.gainMode}
-                manualTodayGainGrams={todayEntry?.manualGainGrams}
-                onTodayGainModeChange={handleTodayMuscleGainModeChange}
-                onApplyHuaweiImport={handleApplyHuaweiImport}
-                recovery={todayStats.recovery}
-                gainedTodayGrams={todayStats.gainedOnDateTotal}
-                totalCumulativeGrams={todayStats.totalCumulativeGrams}
-                loggedDaysCount={loggedDaysCount}
-                todayTrained={todayTrained}
-                onToggleTodayTrained={handleToggleTodayTrained}
-                autoAccrueDaily={Boolean(state.autoAccrueDaily)}
-                onAutoAccrueDailyChange={handleAutoAccrueDailyChange}
-                accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-                onAccrueOnRestDaysChange={handleAccrueOnRestDaysChange}
-                allocationConfig={allocationConfig}
-                onApplyBackfill={handleApplyBulkBackfill}
-                onJumpToAllocation={() => navigateToPage('muscles', 'muscle-allocation')}
-                muscleGrowthReport={muscleAndHealthReport}
-                muscleGrowthSettings={state.muscleGrowthSettings}
-                onUpdateMuscleGrowthSettings={handleUpdateMuscleGrowthSettings}
-              />
-
-              <BodyComparisonStage
-                bodyView={bodyView}
-                onViewChange={setBodyView}
-                pastDate={pastDate}
-                onPastDateChange={setPastDate}
-                availablePastDates={availablePastDates}
-                pastStats={pastStats}
-                todayStats={todayStats}
-                todayKey={todayKey}
-                onToggleTodayMuscle={handleToggleTodayMuscle}
-                onLoadSampleWeek={handleLoadSampleWeek}
-              />
-            </div>
-          )}
-
-          {activePageEnabled && activePage === 'muscles' && (
-            <div data-module-id="muscles-growth">
-              <MuscleGroupCards
-                todayStats={todayStats}
-                todayEntry={todayEntry}
-                dailyBaseGainGrams={state.dailyMuscleGainGrams}
-                accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-                allocationConfig={allocationConfig}
-                onToggleMuscle={handleToggleTodayMuscle}
-                onAllocationChange={handleAllocationChange}
-                onTodayPerMuscleManualChange={handleTodayPerMuscleManualChange}
-                onClearTodayPerMuscleManual={handleClearTodayPerMuscleManual}
-                muscleGrowthReport={muscleAndHealthReport}
-                muscleGrowthSettings={state.muscleGrowthSettings}
-                onUpdateMuscleGrowthSettings={handleUpdateMuscleGrowthSettings}
-              />
-
-              <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
-                <BiaBodyCompositionPanel
-                  dailyLogs={state.dailyLogs ?? []}
-                  legacyLogs={state.logs}
-                  todayKey={todayKey}
-                  profileWeightKg={
-                    typeof state.profile.weightKg === 'number'
-                      ? state.profile.weightKg
-                      : undefined
-                  }
-                  muscleReport={muscleAndHealthReport}
-                  onSaveBiaMeasurement={handleSaveBiaMeasurement}
-                  onDeleteBiaMeasurement={handleDeleteBiaMeasurement}
-                />
-              </div>
-
-              <MuscleGrowthChart
-                logs={state.logs}
-                todayKey={todayKey}
-                dailyBaseGainGrams={state.dailyMuscleGainGrams}
-                accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-                allocationConfig={allocationConfig}
-                bioDailyMap={activeBioDailyMap}
-                baseMuscleMassKg={muscleGrowthSettingsResolved.baseMuscleMassKg}
-              />
-            </div>
-          )}
-
-          {activePageEnabled && activePage === 'goals' && (
-            <div data-module-id="goals-tracker">
-              <div className="mx-auto max-w-[1280px] px-4 pt-6 sm:px-6">
-                <DetailedGoalsInterviewPanel
-                  diaryState={state}
-                  dailyLogs={state.dailyLogs ?? []}
-                  hevyWorkouts={state.hevyWorkouts ?? []}
-                  painInjuries={state.painInjuries ?? []}
-                  geminiApiKey={
-                    state.userSettings?.geminiApiKey ?? state.geminiApiKey ?? ''
-                  }
-                  aiModelSelection={state.aiModelSelection}
-                  apiQuotaState={state.apiQuotaState}
-                  geminiApiEnabled={featureToggles.aiGeminiApiEngine}
-                  onSaveApiQuotaState={handleSaveApiQuotaState}
-                  onSaveProfile={handleSaveDetailedGoalsProfile}
-                  onJumpToModule={handleJumpToLegendModuleId}
-                  onHandoffToLiveCoach={
-                    featureToggles.aiGeneralFitnessCoach
-                      ? (promptText) => {
-                          setPendingCoachPrompt({
-                            mode: 'training',
-                            question: promptText,
-                            seq: Date.now(),
-                          });
-                          navigateToLocation({ page: 'live-coach' });
-                        }
-                      : undefined
-                  }
-                />
-              </div>
-
-              <GoalsSection
-                state={state}
-                todayKey={todayKey}
-                onUpdateGoal={handleUpdateGoal}
-                reportOverride={muscleAndHealthReport}
-              />
-
-              <section className="mx-auto max-w-[1280px] px-4 py-4 sm:px-6">
-                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-[#0F141F] px-5 py-4">
-                  <p className="text-sm text-slate-300">
-                    Всички ръчни данни за тегло, сън, хранене, крачки и навици се въвеждат централизирано в <strong className="text-white">„Дневен запис“</strong>.
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => navigateToPage('checkin')}
-                    className="inline-flex h-9 items-center rounded-lg bg-[var(--accent)] px-4 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
-                  >
-                    Отвори Дневен запис
-                  </button>
-                </div>
-              </section>
-
-              <SleepRecoveryAdvicePanel
-                logs={state.logs}
-                todayKey={todayKey}
-                dailyBaseGainGrams={state.dailyMuscleGainGrams}
-                accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-                allocationConfig={allocationConfig}
-                onJumpToSleep={() => navigateToPage('checkin')}
-              />
-            </div>
-          )}
-
-          {activePageEnabled && activePage === 'calendar' && (
-            <PastDayCalendarPanel
-              logs={state.logs}
-              todayKey={todayKey}
-              defaultDailyBaseGainGrams={state.dailyMuscleGainGrams}
-              accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-              allocationConfig={allocationConfig}
-              bioDailyMap={activeBioDailyMap}
-              selectedDateOverride={calendarTargetDate}
-              onSelectedDateOverrideConsumed={() => setCalendarTargetDate(null)}
-              onSaveDayLog={handleSaveDayLog}
-              onDeleteDayLog={handleDeleteDayLog}
-              onInspectInComparison={(dateKey) => {
-                setPastDate(dateKey);
-                navigateToPage('overview', 'comparison');
-              }}
-            />
-          )}
-
-          {activePageEnabled && activePage === 'history' && (
-            <>
-              <div data-module-id="system-database-history">
-                <DatabaseHistoryTable
-                  logs={state.logs}
-                  dailyBaseGainGrams={state.dailyMuscleGainGrams}
-                  accrueOnRestDays={Boolean(state.accrueOnRestDays)}
-                  allocationConfig={allocationConfig}
-                  bioDailyMap={activeBioDailyMap}
-                  onToggleTrained={handleToggleDateTrained}
-                  onSelectDateForEdit={(dateKey) => {
-                    setCalendarTargetDate(dateKey);
-                    navigateToPage('calendar', 'calendar');
-                  }}
-                  onDeleteDayLog={handleDeleteDayLog}
-                  onSimulateNextDay={handleSimulateNextDay}
-                />
-              </div>
-
-              <div data-module-id="system-manual-backup">
-                <ManualBackupBar
-                  state={state}
-                  onAfterRestore={handleReloadAfterRestore}
-                  onLoadSampleWeek={handleLoadSampleWeek}
-                  onResetAll={handleResetAll}
-                  onOpenGeminiExporter={
-                    featureToggles.aiGeminiExportAndBridge
-                      ? () => handleJumpToLegendModuleId('gemini-file-export')
-                      : undefined
-                  }
-                />
-              </div>
-            </>
-          )}
-
-          {activePageEnabled && activePage === 'hevy' && (
-            <HevyWorkoutsPage
-              workouts={state.hevyWorkouts ?? []}
-              bodyWeightKg={latestBodyWeightKg}
-              dailyLogs={state.dailyLogs ?? []}
-              illnessEpisodes={state.illnessEpisodes ?? []}
-              painInjuries={state.painInjuries ?? []}
-              customExerciseMappings={state.customExerciseMappings}
-              onSaveWorkouts={handleSaveHevyWorkouts}
-              onSaveCustomExerciseMapping={handleSaveCustomExerciseMapping}
-              onUpdatePainInjuries={handleUpdatePainInjuries}
-              onCheckHevyDownloads={
-                isLocalServerHost()
-                  ? () => triggerHevyDownloadsSync(true)
-                  : undefined
-              }
-              moduleFocusRequest={moduleFocusRequest}
-            />
-          )}
-
-          {activePageEnabled && activePage === 'checkin' && (
-            <DailyCheckInPage
-              dailyLogs={state.dailyLogs ?? []}
-              habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
-              hevyWorkouts={state.hevyWorkouts ?? []}
-              profileWeightKg={state.profile.weightKg}
-              profileHeightCm={state.profile.heightCm}
-              dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
-              trainingGoal={activeTrainingGoal}
-              intervalsApiKey={state.userSettings?.intervalsApiKey ?? ''}
-              geminiApiKey={
-                state.userSettings?.geminiApiKey ?? state.geminiApiKey ?? ''
-              }
-              externalGeminiFitnessUrl={
-                state.externalGeminiFitnessUrl ??
-                state.userSettings?.externalGeminiFitnessUrl ??
-                ''
-              }
-              aiModelSelection={state.aiModelSelection}
-              apiQuotaState={state.apiQuotaState}
-              illnessEpisodes={state.illnessEpisodes ?? []}
-              intradayHealthCheckins={state.intradayHealthCheckins ?? []}
-              localBrainRules={state.localBrainRules ?? []}
-              onSaveAiModelSelection={handleSaveAiModelSelection}
-              onSaveApiQuotaState={handleSaveApiQuotaState}
-              onSaveIntradayHealthCheckins={handleSaveIntradayHealthCheckins}
-              onHandoffToLiveCoach={(promptText) => {
-                setPendingCoachPrompt({
-                  mode: 'recovery',
-                  question: promptText,
-                  seq: Date.now(),
-                });
-                navigateToLocation({ page: 'live-coach' });
-              }}
-              onSaveIntervalsApiKey={handleUpdateIntervalsApiKey}
-              onSaveDailyLog={handleSaveDailyBiometricLog}
-              onDeleteDailyLog={handleDeleteDailyBiometricLog}
-              onUpdateHabitItems={handleUpdateHabitItems}
-              onUpdateStepsGoal={handleUpdateDailyStepsGoal}
-              onSaveHevyWorkouts={handleSaveHevyWorkouts}
-              onCheckHevyDownloads={
-                isLocalServerHost()
-                  ? () => triggerHevyDownloadsSync(true)
-                  : undefined
-              }
-              onSaveIllnessEpisode={handleSaveIllnessEpisode}
-              onOpenVitalsMonitor={() => handleJumpToLegendModuleId('extended-vitals-monitor')}
-              onOpenBiaPanel={() => handleJumpToLegendModuleId('bia-body-composition')}
-              emergencyResetActive={todayEmergencyResetActive}
-              onToggleEmergencyReset={handleToggleTodayEmergencyReset}
-              detailedGoalsProfile={state.detailedGoalsProfile}
-              dailyExecution={state.dailyExecution}
-              painInjuries={state.painInjuries ?? []}
-              onSaveDailyExecution={handleSaveDailyExecution}
-              onJumpToModule={handleJumpToLegendModuleId}
-              uiAdaptation={uiAdaptation}
-              featureToggles={featureToggles}
-            />
-          )}
-
-          {activePageEnabled && activePage === 'coach' && (
-            <IntelligentCoachPage
-              activeSubTab={activeLocation.coachSubTab ?? 'readiness'}
-              onSelectSubTab={(subTab) =>
-                navigateToLocation({ page: 'coach', coachSubTab: subTab })
-              }
-              hevyWorkouts={state.hevyWorkouts ?? []}
-              dailyLogs={state.dailyLogs ?? []}
-              habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
-              legacyLogs={state.logs}
-              profile={state.profile}
-              dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
-              customExerciseMappings={state.customExerciseMappings}
-              trainingGoal={activeTrainingGoal}
-              subPriorities={state.userSettings?.subPriorities ?? []}
-              targetWeight={state.userSettings?.targetWeight}
-              onChangeTrainingGoal={handleUpdateTrainingGoal}
-              onChangeSubPriorities={handleUpdateSubPriorities}
-              onNavigateLocation={(loc) => navigateToLocation(loc)}
-              onNavigate={(page) => navigateToPage(page)}
-              painInjuries={state.painInjuries ?? []}
-              onUpdatePainInjuries={handleUpdatePainInjuries}
-              moduleFocusRequest={moduleFocusRequest}
-              uiAdaptation={uiAdaptation}
-            />
-          )}
-
-          {activePageEnabled && activePage === 'analysis' && (
-            <AnalysisPreparationPage
-              activeSubTab={activeLocation.analysisSubTab ?? 'strength-boxing'}
-              onSelectSubTab={(subTab) =>
-                navigateToLocation({ page: 'analysis', analysisSubTab: subTab })
-              }
-              hevyWorkouts={state.hevyWorkouts ?? []}
-              dailyLogs={state.dailyLogs ?? []}
-              habitItems={state.habitItems ?? DEFAULT_HABIT_ITEMS}
-              supplementCycles={state.supplementCycles ?? {}}
-              profile={state.profile}
-              dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
-              trainingGoal={activeTrainingGoal}
-              analysisManualWeightKg={state.analysisManualWeightKg}
-              targetWeight={state.userSettings?.targetWeight}
-              userSettings={state.userSettings}
-              externalGeminiFitnessUrl={
-                state.externalGeminiFitnessUrl ??
-                state.userSettings?.externalGeminiFitnessUrl
-              }
-              customExerciseMappings={state.customExerciseMappings}
-              personalWins={state.personalWins ?? []}
-              onAddPersonalWin={handleSavePersonalWin}
-              onDeletePersonalWin={handleDeletePersonalWin}
-              decisionLogs={state.decisionLogs ?? []}
-              onSaveDecisionLog={handleSaveDecisionLog}
-              onDeleteDecisionLog={handleDeleteDecisionLog}
-              personalCodex={state.personalCodex ?? []}
-              onSavePersonalCodex={handleSavePersonalCodex}
-              onSaveCycleConfig={handleSaveSupplementCycle}
-              onUpdateHabitItems={handleUpdateHabitItems}
-              onSaveManualWeight={handleSaveAnalysisManualWeight}
-              onSaveTargetWeight={handleUpdateTargetWeight}
-              onSaveNutritionSettings={handleUpdateNutritionSettings}
-              onNavigateLocation={(loc) => navigateToLocation(loc)}
-              onNavigate={(page) => navigateToPage(page)}
-              illnessEpisodes={state.illnessEpisodes ?? []}
-              intradayHealthCheckins={state.intradayHealthCheckins ?? []}
-              painInjuries={state.painInjuries ?? []}
-              legacyLogs={state.logs}
-              muscleGrowthSettings={state.muscleGrowthSettings}
-              onUpdateMuscleGrowthSettings={handleUpdateMuscleGrowthSettings}
-              muscleAndHealthReport={muscleAndHealthReport}
-              onUpdateIllnessEpisodes={handleUpdateIllnessEpisodes}
-              onOpenVitalsTriage={() => handleJumpToLegendModuleId('vitals-illness-triage')}
-              moduleFocusRequest={moduleFocusRequest}
-              uiAdaptation={uiAdaptation}
-              featureToggles={featureToggles}
-            />
-          )}
-
-          {activePageEnabled && activePage === 'male-health' && (
-            <MaleHealthTabPage
-              dailyLogs={state.dailyLogs ?? []}
-              hevyWorkouts={state.hevyWorkouts ?? []}
-              customExerciseMappings={state.customExerciseMappings}
-              bodyWeightKg={latestBodyWeightKg ?? null}
-              dailyStepsGoal={state.dailyStepsGoal ?? DEFAULT_DAILY_STEPS_GOAL}
-              datePrepPlan={state.datePrepPlan}
-              datingProfiles={state.datingProfiles ?? []}
-              onSaveDailyLog={handleSaveDailyBiometricLog}
-              onSaveDatePrepPlan={handleSaveDatePrepPlan}
-              onAskAiCoach={({ mode, question }) => {
-                coachPromptSeqRef.current += 1;
-                setPendingCoachPrompt({
-                  mode,
-                  question,
-                  seq: coachPromptSeqRef.current,
-                });
-                navigateToLocation({ page: 'live-coach' });
-              }}
-              moduleFocusRequest={moduleFocusRequest}
-              uiAdaptation={uiAdaptation}
-            />
-          )}
-
-          {activePageEnabled && activePage === 'live-coach' && (
-            <LiveCoachPage
-              dailyLogs={state.dailyLogs ?? []}
-              hevyWorkouts={state.hevyWorkouts ?? []}
-              geminiApiKey={
-                state.userSettings?.geminiApiKey ?? state.geminiApiKey ?? ''
-              }
-              externalGeminiFitnessUrl={
-                state.externalGeminiFitnessUrl ??
-                state.userSettings?.externalGeminiFitnessUrl ??
-                ''
-              }
-              savedProtocols={state.savedCoachProtocols ?? []}
-              datingProfiles={state.datingProfiles ?? []}
-              localBrainRules={state.localBrainRules ?? []}
-              brainTelemetry={state.brainTelemetry}
-              mediaGallery={state.mediaGallery ?? []}
-              webAutoLearnSettings={state.webAutoLearnSettings}
-              brainRetentionSettings={state.brainRetentionSettings}
-              aiToneMode={state.aiToneMode}
-              autopilotEnabled={state.autopilotEnabled}
-              resourceControlSettings={state.resourceControlSettings}
-              siteLimitsConfig={state.siteLimitsConfig}
-              aiModelSelection={state.aiModelSelection}
-              apiQuotaState={state.apiQuotaState}
-              intradayHealthCheckins={state.intradayHealthCheckins ?? []}
-              diaryState={state}
-              actualStartupLoadMs={actualStartupLoadMs}
-              onSaveGeminiApiKey={handleSaveGeminiApiKey}
-              onSaveExternalGeminiFitnessUrl={handleSaveExternalGeminiFitnessUrl}
-              onSaveProtocol={handleSaveCoachProtocol}
-              onDeleteProtocol={handleDeleteCoachProtocol}
-              onSaveDatingProfile={handleSaveDatingProfile}
-              onDeleteDatingProfile={handleDeleteDatingProfile}
-              onSaveLocalBrainRules={handleSaveLocalBrainRules}
-              onSaveBrainTelemetry={handleSaveBrainTelemetry}
-              onSaveMediaGallery={handleSaveMediaGallery}
-              onSaveWebAutoLearnSettings={handleSaveWebAutoLearnSettings}
-              onSaveBrainRetentionSettings={handleSaveBrainRetentionSettings}
-              onSaveAiToneMode={handleSaveAiToneMode}
-              onSaveAutopilotEnabled={handleSaveAutopilotEnabled}
-              onSaveResourceControlSettings={handleSaveResourceControlSettings}
-              onSaveSiteLimitsConfig={handleSaveSiteLimitsConfig}
-              onSaveAiModelSelection={handleSaveAiModelSelection}
-              onSaveApiQuotaState={handleSaveApiQuotaState}
-              onSaveIntradayHealthCheckins={handleSaveIntradayHealthCheckins}
-              onSaveGeminiExportPrefs={handleSaveGeminiExportPrefs}
-              uiAdaptation={uiAdaptation}
-              onUpdateUiAdaptation={handleUpdateUiAdaptation}
-              onResetUiAdaptation={handleResetUiAdaptation}
-              onJumpToModule={(moduleId) => {
-                const mod = LEGEND_MODULES.find((m) => m.id === moduleId);
-                if (mod) {
-                  handleSelectLegendModule(mod, { viaSearch: false });
-                }
-              }}
-              moduleFocusRequest={moduleFocusRequest}
-              pendingPrompt={pendingCoachPrompt}
-              onConsumePendingPrompt={() => setPendingCoachPrompt(null)}
-              featureToggles={featureToggles}
-              onOpenModuleControlCenter={() => setModuleControlCenterOpen(true)}
-            />
-          )}
+          <WorkspaceView
+            layout={workspaceLayout}
+            activeTab={activeWorkspaceTab}
+            editMode={workspaceEditMode}
+            onToggleEditMode={() => setWorkspaceEditMode((prev) => !prev)}
+            onOpenCustomizer={() => setWorkspaceStudioOpen(true)}
+            onSelectActiveTab={(tabId) => handleSelectWorkspaceTab(tabId)}
+            onChangeLayout={(nextLayout, meta) =>
+              handleSaveWorkspaceLayout(nextLayout, meta)
+            }
+            forceExpandedFolderIds={forceExpandedFolderIds}
+            draggingModuleId={draggingModuleId}
+            onDraggingModuleChange={setDraggingModuleId}
+            moduleCtx={workspaceModuleCtx}
+          />
         </main>
       </div>
 
+      {/* 5-секунден Undo / Потвърдителен Toast за скриване и Drag & Drop */}
+      {workspaceToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="workspace-undo-toast"
+          className="fixed bottom-4 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-xl border border-white/15 bg-[#121A2B]/95 px-4 py-2.5 text-xs font-medium text-white shadow-2xl backdrop-blur-md"
+        >
+          <span>{workspaceToast.message}</span>
+          {workspaceToast.prevLayout && (
+            <button
+              type="button"
+              data-testid="workspace-undo-btn"
+              onClick={() => {
+                const restore = workspaceToast.prevLayout;
+                setWorkspaceToast(null);
+                if (workspaceToastTimerRef.current !== null) {
+                  window.clearTimeout(workspaceToastTimerRef.current);
+                  workspaceToastTimerRef.current = null;
+                }
+                if (restore) {
+                  handleSaveWorkspaceLayout(restore, {
+                    toastMessage: 'Промяната е отменена.',
+                    skipRecycleBin: true,
+                  });
+                }
+              }}
+              className="rounded-lg bg-[var(--accent)] px-2.5 py-1 text-[11px] font-bold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 whitespace-nowrap"
+            >
+              Отмени
+            </button>
+          )}
+          <button
+            type="button"
+            aria-label="Затвори известието"
+            onClick={() => setWorkspaceToast(null)}
+            className="text-slate-400 hover:text-white"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
       <footer className="border-t border-white/10 py-6 text-center text-xs text-slate-500">
         <div className="mx-auto max-w-[1280px] px-4 sm:px-6">
-          ФизиоПрогрес · Умен личен дневник за мускулна хипертрофия и възстановяване
+          ФизиоПрогрес · Персонализиран личен дневник за фитнес, здраве и Vitals
         </div>
       </footer>
 
@@ -3223,6 +3610,16 @@ export default function App() {
         syncMessage={cloudSyncMessage}
         onSyncStatusChange={handleSyncStatusUpdate}
         onApplySyncedState={handleApplyCloudSyncedState}
+      />
+
+      <WorkspaceCustomizerModal
+        open={workspaceStudioOpen}
+        onClose={() => setWorkspaceStudioOpen(false)}
+        layout={workspaceLayout}
+        activeTabId={activeWorkspaceTab?.id ?? null}
+        onSelectActiveTab={(tabId) => handleSelectWorkspaceTab(tabId)}
+        onSaveLayout={(nextLayout) => void handleSaveWorkspaceLayout(nextLayout)}
+        onOpenLegacyModuleControl={() => setModuleControlCenterOpen(true)}
       />
 
       <ModuleControlCenterModal

@@ -83,6 +83,7 @@ interface IntelligentCoachPageProps {
   onUpdatePainInjuries?: (next: PainInjuryEntry[]) => Promise<void>;
   moduleFocusRequest?: ModuleFocusRequest | null;
   uiAdaptation?: UiAdaptationState;
+  workspaceLockedSubTab?: boolean;
 }
 
 type TierFilter = 'all' | CoachAdviceTier;
@@ -136,6 +137,7 @@ export function IntelligentCoachPage({
   onUpdatePainInjuries,
   moduleFocusRequest,
   uiAdaptation,
+  workspaceLockedSubTab = false,
 }: IntelligentCoachPageProps) {
   const todayKey = useMemo(() => getLocalDateKey(), []);
   const yesterdayKey = useMemo(() => shiftDateKey(todayKey, -1), [todayKey]);
@@ -271,78 +273,82 @@ export function IntelligentCoachPage({
       id="coach"
       data-testid="intelligent-coach-page"
       aria-label="Интелигентен треньор"
-      className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8"
+      className={workspaceLockedSubTab ? 'w-full' : 'mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8'}
     >
-      {/* Заглавие + 3 чисти подменюта */}
-      <div className="flex flex-col gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
-        <div>
-          <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
-            <Brain
-              className="h-4 w-4 text-[var(--accent-text)]"
-              aria-hidden="true"
-            />
-            <span>Многофакторен локален алгоритъм · Гъвкави цели и Бокс + Сила</span>
+      {!workspaceLockedSubTab && (
+        <>
+          {/* Заглавие + 3 чисти подменюта */}
+          <div className="flex flex-col gap-4 border-b border-white/10 pb-5 lg:flex-row lg:items-end lg:justify-between">
+            <div>
+              <div className="flex items-center gap-2 text-xs font-medium text-slate-400">
+                <Brain
+                  className="h-4 w-4 text-[var(--accent-text)]"
+                  aria-hidden="true"
+                />
+                <span>Многофакторен локален алгоритъм · Гъвкави цели и Бокс + Сила</span>
+              </div>
+              <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl text-balance">
+                🧠 Интелигентен треньор
+              </h1>
+              <p className="mt-1 max-w-2xl text-xs sm:text-sm text-slate-400">
+                Днешна готовност, гъвкави приоритети, 7-дневен план (Зала / Навън / Бокс), 60-дневен детектив на навиците и анаболна среда.
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() =>
+                  onNavigateLocation({
+                    page: 'analysis',
+                    analysisSubTab: 'weekly-review',
+                  })
+                }
+                className="inline-flex h-9 items-center rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
+              >
+                🏆 Неделен обзор
+              </button>
+              <button
+                type="button"
+                onClick={() => onNavigateLocation({ page: 'hevy' })}
+                className="inline-flex h-9 items-center rounded-lg border border-white/15 bg-[#141B27] px-3.5 text-xs font-medium text-slate-200 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap shrink-0"
+              >
+                Тренировки (Hevy)
+              </button>
+            </div>
           </div>
-          <h1 className="mt-1 font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl text-balance">
-            🧠 Интелигентен треньор
-          </h1>
-          <p className="mt-1 max-w-2xl text-xs sm:text-sm text-slate-400">
-            Днешна готовност, гъвкави приоритети, 7-дневен план (Зала / Навън / Бокс), 60-дневен детектив на навиците и анаболна среда.
-          </p>
-        </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              onNavigateLocation({
-                page: 'analysis',
-                analysisSubTab: 'weekly-review',
-              })
-            }
-            className="inline-flex h-9 items-center rounded-lg bg-[var(--accent)] px-3.5 text-xs font-semibold text-[var(--accent-contrast)] transition-opacity hover:opacity-90 whitespace-nowrap shrink-0"
+          {/* Подменюта (рендира се САМО активният под-таб) */}
+          <div
+            role="tablist"
+            aria-label="Подраздели на Интелигентен треньор"
+            data-testid="coach-subtabs-bar"
+            className="mt-5 flex flex-nowrap items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-[#0F141F] p-1.5 md:flex-wrap md:overflow-visible"
           >
-            🏆 Неделен обзор
-          </button>
-          <button
-            type="button"
-            onClick={() => onNavigateLocation({ page: 'hevy' })}
-            className="inline-flex h-9 items-center rounded-lg border border-white/15 bg-[#141B27] px-3.5 text-xs font-medium text-slate-200 transition-colors hover:border-white/30 hover:text-white whitespace-nowrap shrink-0"
-          >
-            Тренировки (Hevy)
-          </button>
-        </div>
-      </div>
-
-      {/* Подменюта (рендира се САМО активният под-таб) */}
-      <div
-        role="tablist"
-        aria-label="Подраздели на Интелигентен треньор"
-        data-testid="coach-subtabs-bar"
-        className="mt-5 flex flex-nowrap items-center gap-1.5 overflow-x-auto rounded-xl border border-white/10 bg-[#0F141F] p-1.5 md:flex-wrap md:overflow-visible"
-      >
-        {COACH_SUB_TABS.map((tab) => {
-          const isActive = activeSubTab === tab.id;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              role="tab"
-              aria-selected={isActive}
-              data-testid={`coach-subtab-${tab.id}`}
-              onClick={() => onSelectSubTab(tab.id)}
-              className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 md:min-h-[36px] md:h-9 ${
-                isActive
-                  ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
-                  : 'text-slate-300 hover:bg-white/[0.04] hover:text-white'
-              }`}
-            >
-              <span aria-hidden="true">{tab.emoji}</span>
-              <span>{tab.label}</span>
-            </button>
-          );
-        })}
-      </div>
+            {COACH_SUB_TABS.map((tab) => {
+              const isActive = activeSubTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={isActive}
+                  data-testid={`coach-subtab-${tab.id}`}
+                  onClick={() => onSelectSubTab(tab.id)}
+                  className={`inline-flex min-h-[44px] items-center gap-1.5 rounded-lg px-3.5 text-xs font-medium transition-colors whitespace-nowrap shrink-0 md:min-h-[36px] md:h-9 ${
+                    isActive
+                      ? 'bg-[var(--accent)] text-[var(--accent-contrast)] font-semibold'
+                      : 'text-slate-300 hover:bg-white/[0.04] hover:text-white'
+                  }`}
+                >
+                  <span aria-hidden="true">{tab.emoji}</span>
+                  <span>{tab.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </>
+      )}
 
       {/* ===================================================================== */}
       {/* ПОДМЕНЮ 2.1: ⚡ Днешна готовност и Бокс                               */}

@@ -1168,6 +1168,30 @@ export const LEGEND_MODULES: LegendModuleItem[] = [
     ],
     location: { page: 'checkin' },
   },
+  {
+    id: 'site-recycle-bin',
+    title: '🗑️ Кошче (Recycle Bin)',
+    subtitle: 'Възстановяване на изтрити табове, папки, профили, правила, записи, снимки и AI знания',
+    groupId: 'ai-system',
+    importance: 2,
+    isTopPriority: true,
+    keywords: [
+      'кошче',
+      'recycle bin',
+      'trash',
+      'изтрити',
+      'възстанови',
+      'възстановяване',
+      'undo',
+      'снимки',
+      'знания',
+      'табове',
+      'папки',
+      'профили',
+      'indexeddb',
+    ],
+    location: { page: 'history' },
+  },
 ];
 
 export const LEGEND_MODULE_MAP: ReadonlyMap<string, LegendModuleItem> = new Map(

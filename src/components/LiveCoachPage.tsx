@@ -214,6 +214,7 @@ interface LiveCoachPageProps {
   onSaveGeminiExportPrefs?: (next: GeminiCustomExportConfig) => Promise<void> | void;
   featureToggles?: ResolvedFeatureToggles;
   onOpenModuleControlCenter?: () => void;
+  workspaceSection?: 'all' | 'chat' | 'brain' | 'media';
 }
 
 interface ChatTurn {
@@ -504,6 +505,7 @@ export function LiveCoachPage({
   onSaveGeminiExportPrefs,
   featureToggles = DEFAULT_FEATURE_TOGGLES,
   onOpenModuleControlCenter,
+  workspaceSection = 'all',
 }: LiveCoachPageProps) {
   const effectiveToneMode: AiToneMode = resolveAiToneMode(aiToneMode);
   const effectiveAutopilot = autopilotEnabled ?? true;
@@ -611,8 +613,9 @@ export function LiveCoachPage({
     };
   }, []);
 
-  // Quiet background study while tab stays open (governed by ResourceGuard + featureToggles.aiBackgroundWebLearning)
+  // Quiet background study while tab stays open (governed by ResourceGuard + featureToggles.aiBackgroundWebLearning + brain mounted)
   useEffect(() => {
+    if (workspaceSection !== 'all' && workspaceSection !== 'brain') return;
     if (!featureToggles.aiBackgroundWebLearning || !featureToggles.aiSelfLearningBrain) return;
     if (!effectiveWebSettings.enabled) return;
     if (resourceSnapshot.settings.backgroundMode === 'paused') return;
@@ -646,9 +649,10 @@ export function LiveCoachPage({
     refreshWebKnowledge,
   ]);
 
-  // Daily autonomous study check (non-blocking, governed by ResourceGuard + featureToggles.aiBackgroundWebLearning, 0 Gemini API calls)
+  // Daily autonomous study check (non-blocking, governed by ResourceGuard + featureToggles.aiBackgroundWebLearning + brain mounted, 0 Gemini API calls)
   const dailyAutoTriggeredRef = useRef(false);
   useEffect(() => {
+    if (workspaceSection !== 'all' && workspaceSection !== 'brain') return;
     if (!featureToggles.aiBackgroundWebLearning || !featureToggles.aiSelfLearningBrain) return;
     if (!webKnowledgeLoaded || !effectiveWebSettings.enabled || dailyAutoTriggeredRef.current) return;
     if (resourceSnapshot.settings.backgroundMode === 'paused') return;
@@ -1964,8 +1968,74 @@ export function LiveCoachPage({
     }
   }
 
+  if (workspaceSection === 'brain') {
+    return (
+      <div className="w-full">
+        <LocalBrainCard
+          rules={localBrainRules}
+          dailyLogs={dailyLogs}
+          hevyWorkouts={hevyWorkouts}
+          webKnowledge={webKnowledge}
+          webKnowledgeStats={webKnowledgeStats}
+          brainTelemetry={effectiveTelemetry}
+          botIq={botIq}
+          webAutoLearnSettings={effectiveWebSettings}
+          brainRetentionSettings={brainRetentionSettings}
+          siteLimitsConfig={siteLimitsConfig}
+          geminiApiKey={featureToggles.aiGeminiApiEngine ? geminiApiKey : ''}
+          aiModelSelection={aiModelSelection}
+          apiQuotaState={apiQuotaState}
+          diaryState={diaryState}
+          actualStartupLoadMs={actualStartupLoadMs}
+          backgroundWebLearningEnabled={featureToggles.aiBackgroundWebLearning}
+          onSaveRules={onSaveLocalBrainRules}
+          onSaveBrainTelemetry={(next) => onSaveBrainTelemetry?.(next)}
+          onSaveWebAutoLearnSettings={(next) => onSaveWebAutoLearnSettings?.(next)}
+          onSaveBrainRetentionSettings={(next) => onSaveBrainRetentionSettings?.(next)}
+          onSaveApiQuotaState={(next) => onSaveApiQuotaState?.(next)}
+          onRefreshWebKnowledge={refreshWebKnowledge}
+          onOpenGeminiChatImport={() =>
+            setGeminiImportModal({
+              open: true,
+              target: { type: 'domain', domain: 'general' },
+            })
+          }
+        />
+        <GeminiChatImportModal
+          open={geminiImportModal.open}
+          onClose={() => setGeminiImportModal((prev) => ({ ...prev, open: false }))}
+          datingProfiles={[]}
+          defaultTarget={geminiImportModal.target}
+          currentBotIq={botIq.totalIq}
+          onSaveDatingProfile={onSaveDatingProfile}
+          onRefreshWebKnowledge={refreshWebKnowledge}
+        />
+      </div>
+    );
+  }
+
+  if (workspaceSection === 'media') {
+    return (
+      <div className="w-full">
+        <VisualMediaVaultCard
+          mediaGallery={mediaGallery}
+          onSaveMediaGallery={(next) => onSaveMediaGallery?.(next)}
+          onAnalyzeWithCoach={(item, dataUrl) =>
+            void handleTransferGalleryImageToCoach(item, dataUrl)
+          }
+          onOpenLightbox={(src, caption) => setLightboxData({ src, caption })}
+        />
+        <ImageLightboxModal
+          src={lightboxData?.src ?? null}
+          caption={lightboxData?.caption}
+          onClose={() => setLightboxData(null)}
+        />
+      </div>
+    );
+  }
+
   return (
-    <section className="mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8">
+    <section className={workspaceSection === 'chat' ? 'w-full' : 'mx-auto max-w-[1280px] px-4 py-6 sm:px-6 sm:py-8'}>
       {/* Заглавие, Bot IQ, статус на интернет науката и API ключ */}
       <div className="flex flex-col gap-4 border-b border-white/10 pb-5">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
@@ -2519,7 +2589,10 @@ export function LiveCoachPage({
           aria-label="Режим на AI коуча"
           className="flex flex-wrap items-center gap-1.5 rounded-xl border border-white/10 bg-[#0F141F] p-1.5"
         >
-          {COACH_MODES.map((modeDef) => {
+          {(workspaceSection === 'chat'
+            ? COACH_MODES.filter((m) => m.id !== 'lover')
+            : COACH_MODES
+          ).map((modeDef) => {
             const active = activeMode === modeDef.id;
             return (
               <button
@@ -2564,21 +2637,23 @@ export function LiveCoachPage({
             <MessageSquare className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
             <span>Чат на живо</span>
           </button>
-          <button
-            type="button"
-            role="tab"
-            aria-selected={activeView === 'dating'}
-            data-testid="live-coach-tab-dating"
-            onClick={() => setActiveView('dating')}
-            className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
-              activeView === 'dating'
-                ? 'bg-white/10 text-white'
-                : 'text-slate-400 hover:text-white'
-            }`}
-          >
-            <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-            <span>Социална динамика ({datingProfiles.length})</span>
-          </button>
+          {workspaceSection !== 'chat' && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeView === 'dating'}
+              data-testid="live-coach-tab-dating"
+              onClick={() => setActiveView('dating')}
+              className={`inline-flex min-h-[40px] items-center gap-2 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 tabular-nums ${
+                activeView === 'dating'
+                  ? 'bg-white/10 text-white'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              <Users className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>Социална динамика ({datingProfiles.length})</span>
+            </button>
+          )}
           <button
             type="button"
             role="tab"
@@ -3216,18 +3291,20 @@ export function LiveCoachPage({
               {/* Бърз промпт + прикачване на снимка (📷 / Drag & Drop / Ctrl+V) */}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    data-testid="live-coach-quick-erection-prompt-btn"
-                    disabled={isLoading || isCooldownActive}
-                    onClick={() =>
-                      void sendQuestion(DEFAULT_PROSTATE_ERECTION_QUESTION, 'lover')
-                    }
-                    className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-rose-400/35 bg-rose-500/10 px-3 py-1 text-[11px] font-semibold text-rose-200 transition-colors hover:border-rose-300/60 hover:bg-rose-500/20 hover:text-white disabled:opacity-45"
-                  >
-                    <HeartPulse className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                    <span>План за максимална ерекция &amp; кръвоток днес</span>
-                  </button>
+                  {workspaceSection !== 'chat' && (
+                    <button
+                      type="button"
+                      data-testid="live-coach-quick-erection-prompt-btn"
+                      disabled={isLoading || isCooldownActive}
+                      onClick={() =>
+                        void sendQuestion(DEFAULT_PROSTATE_ERECTION_QUESTION, 'lover')
+                      }
+                      className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-rose-400/35 bg-rose-500/10 px-3 py-1 text-[11px] font-semibold text-rose-200 transition-colors hover:border-rose-300/60 hover:bg-rose-500/20 hover:text-white disabled:opacity-45"
+                    >
+                      <HeartPulse className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>План за максимална ерекция &amp; кръвоток днес</span>
+                    </button>
+                  )}
 
                   <input
                     ref={chatImageInputRef}
@@ -3804,6 +3881,7 @@ export function LiveCoachPage({
       )}
 
       {/* Тракер на квотата + Експорт за Gemini + Самообучаващ се мозък + Галерия + Адаптация */}
+      {workspaceSection === 'all' && (
       <AdaptiveModuleStack
         adaptation={uiAdaptation}
         className="mt-6 space-y-6"
@@ -3964,6 +4042,7 @@ export function LiveCoachPage({
             : []),
         ]}
       />
+      )}
 
       <GeminiChatImportModal
         open={geminiImportModal.open}

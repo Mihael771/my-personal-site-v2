@@ -1,6 +1,7 @@
 import type {
   AiModelSelection,
   ApiQuotaState,
+  AutoProteinConfig,
   DailyBiometricLog,
   DailyExecutionDayType,
   DailyExecutionState,
@@ -2180,6 +2181,7 @@ export function computeSiteUsageTouchpoints(params: {
   hevyWorkouts: HevyWorkout[];
   intradayHealthCheckins?: IntradayHealthCheckin[];
   illnessEpisodes?: IllnessEpisode[];
+  autoProteinConfig?: AutoProteinConfig;
   nowMinutes?: number;
 }): SiteUsageGuideSummary {
   const {
@@ -2190,6 +2192,7 @@ export function computeSiteUsageTouchpoints(params: {
     hevyWorkouts,
     intradayHealthCheckins = [],
     illnessEpisodes = [],
+    autoProteinConfig,
   } = params;
   const nowMin = params.nowMinutes ?? getCurrentLocalMinutes();
   const isWeekend = isWeekendDateIso(todayKey);
@@ -2246,7 +2249,11 @@ export function computeSiteUsageTouchpoints(params: {
   if (todayLog?.steps !== undefined) {
     eveningNutritionBits.push(`${todayLog.steps.toLocaleString('bg-BG')} кр.`);
   }
-  if (todayLog?.proteinGrams !== undefined) eveningNutritionBits.push(`${todayLog.proteinGrams} г протеин`);
+  if (todayLog?.proteinGrams !== undefined) {
+    eveningNutritionBits.push(
+      `${todayLog.proteinGrams} г протеин${todayLog.proteinAutoFilled ? ' (авто)' : ''}`,
+    );
+  }
   if (todayLog?.caloriesKcal !== undefined) eveningNutritionBits.push(`${todayLog.caloriesKcal} kcal`);
 
   const hasHabitsOrNotes = Boolean(
@@ -2362,7 +2369,9 @@ export function computeSiteUsageTouchpoints(params: {
       title: '4. Вечерен баланс (Крачки, Протеин & Калории)',
       durationEstimateBg: '2 мин',
       whatToLookAtBg: `Провери дали си ударил поне ${g.minStepsFloor.toLocaleString('bg-BG')} / ${g.dailyStepsTarget.toLocaleString('bg-BG')} крачки и дневния протеин преди последното хранене.`,
-      whatToLogBg: 'Запиши крайните крачки, калории и протеин за деня.',
+      whatToLogBg: autoProteinConfig?.enabled
+        ? `Запиши крайните крачки и калории (протеинът се авто-попълва на ${autoProteinConfig.defaultProteinGrams} г при пропуск).`
+        : 'Запиши крайните крачки, калории и протеин за деня.',
       autoDone: hasNutritionOrSteps,
       autoStatusTextBg: hasNutritionOrSteps
         ? `Записано (${eveningNutritionBits.join(' · ')})`

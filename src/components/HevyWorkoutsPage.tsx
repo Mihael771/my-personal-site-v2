@@ -65,6 +65,7 @@ interface HevyWorkoutsPageProps {
   onUpdatePainInjuries?: (next: PainInjuryEntry[]) => Promise<void>;
   onCheckHevyDownloads?: () => Promise<HevyAutoSyncResult | null>;
   moduleFocusRequest?: ModuleFocusRequest | null;
+  workspaceSection?: 'history' | 'today-lift' | 'library';
 }
 
 interface ImportFeedback {
@@ -105,6 +106,7 @@ export function HevyWorkoutsPage({
   onUpdatePainInjuries,
   onCheckHevyDownloads,
   moduleFocusRequest,
+  workspaceSection,
 }: HevyWorkoutsPageProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [selectedExercise, setSelectedExercise] = useState<string>('');
@@ -119,19 +121,21 @@ export function HevyWorkoutsPage({
   const [editingExerciseTitle, setEditingExerciseTitle] = useState<string | null>(
     null,
   );
-  const [activeTab, setActiveTab] = useState<'history' | 'today-lift' | 'library'>(
-    moduleFocusRequest?.subAction?.hevyTab ?? 'history',
+  const [internalTab, setActiveTab] = useState<'history' | 'today-lift' | 'library'>(
+    workspaceSection ?? moduleFocusRequest?.subAction?.hevyTab ?? 'history',
   );
+  const activeTab = workspaceSection ?? internalTab;
   const [techniqueQuery, setTechniqueQuery] = useState<string | null>(null);
   const [directTechniqueItem, setDirectTechniqueItem] =
     useState<FreeExerciseDbItem | null>(null);
 
   useEffect(() => {
+    if (workspaceSection) return;
     const reqTab = moduleFocusRequest?.subAction?.hevyTab;
     if (reqTab) {
       setActiveTab(reqTab);
     }
-  }, [moduleFocusRequest?.seq, moduleFocusRequest?.subAction?.hevyTab]);
+  }, [workspaceSection, moduleFocusRequest?.seq, moduleFocusRequest?.subAction?.hevyTab]);
 
   const unrecognizedExercises = useMemo(
     () => findUnrecognizedExercises(workouts, customExerciseMappings),
@@ -307,7 +311,7 @@ export function HevyWorkoutsPage({
             : 'hevy-workouts'
       }
       aria-label="Тренировки (Hevy)"
-      className="mx-auto max-w-[1280px] px-4 py-8 sm:px-6"
+      className={workspaceSection ? 'w-full' : 'mx-auto max-w-[1280px] px-4 py-8 sm:px-6'}
     >
       <input
         ref={fileInputRef}
@@ -319,17 +323,24 @@ export function HevyWorkoutsPage({
       />
 
       {/* Заглавие и бутон за импорт */}
-      <div className="flex flex-col gap-4 border-b border-white/10 pb-6 sm:flex-row sm:items-end sm:justify-between">
+      <div className="flex flex-col gap-4 border-b border-white/10 pb-5 sm:flex-row sm:items-end sm:justify-between">
         <div>
-          <h1 className="font-display text-2xl font-extrabold tracking-tight text-white sm:text-3xl text-balance">
-            Тренировки (Hevy)
-          </h1>
-          <p className="mt-1.5 max-w-2xl text-sm text-slate-400">
-            Импортирай CSV файл директно от Hevy. Всички серии се групират по тренировка и упражнение, а старите тренировки се предпазват автоматично от дублиране.
-          </p>
+          <h2 className="font-display text-xl font-extrabold tracking-tight text-white sm:text-2xl text-balance">
+            {workspaceSection === 'today-lift'
+              ? 'Днешна тренировка & План за серии'
+              : workspaceSection === 'library'
+                ? 'Библиотека упражнения & Мускули'
+                : 'Тренировки (Hevy)'}
+          </h2>
+          {!workspaceSection && (
+            <p className="mt-1.5 max-w-2xl text-sm text-slate-400">
+              Импортирай CSV файл директно от Hevy. Всички серии се групират по тренировка и упражнение, а старите тренировки се предпазват автоматично от дублиране.
+            </p>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2 min-w-0 max-w-full">
+          {!workspaceSection && (
           <div
             role="tablist"
             aria-label="Изглед на раздела Тренировки"
@@ -381,6 +392,7 @@ export function HevyWorkoutsPage({
               <span>Библиотека</span>
             </button>
           </div>
+          )}
 
           {onCheckHevyDownloads && (
             <button
